@@ -260,11 +260,19 @@ pub struct ApplicationUsage {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RankedApplication {
+    pub window_title: String,
+    pub app_class: String,
+    pub minutes: f64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TimelinePoint {
     pub bucket: String,
     pub label: String,
     pub minutes: f64,
-    pub top_applications: Vec<ApplicationUsage>,
+    pub top_applications: Vec<RankedApplication>,
 }
 
 #[derive(Clone, Serialize)]
@@ -352,12 +360,10 @@ pub struct OverviewData {
     pub range: RangePayload,
     pub tracked_minutes: f64,
     pub average_tracked_minutes: f64,
-    pub top_application: Option<ApplicationUsage>,
     pub streak_days: usize,
     pub timeline: Vec<TimelinePoint>,
-    pub applications: Vec<ApplicationUsage>,
-    pub recent_sessions: Vec<ActivitySession>,
-    pub focus_quality: FocusQuality,
+    pub applications: Vec<RankedApplication>,
+    pub application_minutes: f64,
     pub latest_sample_at: Option<String>,
 }
 
@@ -1075,17 +1081,15 @@ fn build_highlights(
     }
 }
 
-fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
-    struct Usage<'a> {
-        first: &'a ActivitySample,
-        last_seen: DateTime<FixedOffset>,
-        minutes: f64,
-        recent_sessions: Vec<ActivitySession>,
-    }
+struct ApplicationMinutes<'a> {
+    first: &'a ActivitySample,
+    last_seen: DateTime<FixedOffset>,
+    minutes: f64,
+}
 
-    let mut entries = Vec::<Usage<'_>>::new();
+fn group_application_minutes(samples: &[ActivitySample]) -> Vec<ApplicationMinutes<'_>> {
+    let mut entries = Vec::<ApplicationMinutes<'_>>::new();
     let mut positions = HashMap::new();
-    let mut total_minutes = 0.0;
     for sample in samples {
         let end = sample
             .ended_at
@@ -1094,11 +1098,10 @@ fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
             .entry((sample.app_class.as_str(), sample.window_title.as_str()))
             .or_insert_with(|| {
                 let index = entries.len();
-                entries.push(Usage {
+                entries.push(ApplicationMinutes {
                     first: sample,
                     last_seen: end,
                     minutes: 0.0,
-                    recent_sessions: Vec::new(),
                 });
                 index
             });
@@ -1106,12 +1109,28 @@ fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
         let usage = &mut entries[position];
         usage.minutes += minutes;
         usage.last_seen = end;
-        total_minutes += minutes;
     }
+    entries
+}
 
+fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
+    let total_minutes: f64 = samples.iter().map(sample_minutes).sum();
+    let entries = group_application_minutes(samples);
+    let positions: HashMap<_, _> = entries
+        .iter()
+        .enumerate()
+        .map(|(index, usage)| {
+            let sample = usage.first;
+            (
+                (sample.app_class.as_str(), sample.window_title.as_str()),
+                index,
+            )
+        })
+        .collect();
+    let mut recent_by_application = vec![Vec::new(); entries.len()];
     for session in build_sessions(samples).into_iter().rev() {
         let position = positions[&(session.app_class.as_str(), session.window_title.as_str())];
-        let recent = &mut entries[position].recent_sessions;
+        let recent = &mut recent_by_application[position];
         if recent.len() < 5 {
             recent.push(session);
         }
@@ -1119,7 +1138,8 @@ fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
 
     let mut applications = entries
         .into_iter()
-        .map(|usage| ApplicationUsage {
+        .zip(recent_by_application)
+        .map(|(usage, recent_sessions)| ApplicationUsage {
             window_title: usage.first.window_title.clone(),
             app_class: usage.first.app_class.clone(),
             minutes: round_minutes(usage.minutes),
@@ -1128,10 +1148,10 @@ fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
             } else {
                 ((usage.minutes / total_minutes) * 10_000.0).round() / 100.0
             },
-            session_count: usage.recent_sessions.len(),
+            session_count: recent_sessions.len(),
             first_seen: format_seconds(usage.first.sampled_at),
             last_seen: format_seconds(usage.last_seen),
-            recent_sessions: usage.recent_sessions,
+            recent_sessions,
         })
         .collect::<Vec<_>>();
 
@@ -1143,6 +1163,29 @@ fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
             .then_with(|| left.window_title.cmp(&right.window_title))
     });
     applications
+}
+
+fn rank_applications(samples: &[ActivitySample]) -> (Vec<RankedApplication>, f64) {
+    let mut applications = group_application_minutes(samples);
+    applications.sort_by(|left, right| {
+        round_minutes(right.minutes)
+            .total_cmp(&round_minutes(left.minutes))
+            .then_with(|| left.first.window_title.cmp(&right.first.window_title))
+    });
+    let total_minutes = applications
+        .iter()
+        .map(|usage| round_minutes(usage.minutes))
+        .sum();
+    let top_five = applications
+        .into_iter()
+        .take(5)
+        .map(|usage| RankedApplication {
+            window_title: usage.first.window_title.clone(),
+            app_class: usage.first.app_class.clone(),
+            minutes: round_minutes(usage.minutes),
+        })
+        .collect();
+    (top_five, total_minutes)
 }
 
 fn build_timeline(samples: &[ActivitySample], range: &EffectiveRange) -> Vec<TimelinePoint> {
@@ -1172,10 +1215,7 @@ fn build_timeline(samples: &[ActivitySample], range: &EffectiveRange) -> Vec<Tim
                 bucket: format!("{}T{hour:02}", range.start.format("%Y-%m-%d")),
                 label,
                 minutes: round_minutes(minutes),
-                top_applications: build_applications(&bucket_samples)
-                    .into_iter()
-                    .take(5)
-                    .collect(),
+                top_applications: Vec::new(),
             });
         }
     } else {
@@ -1194,10 +1234,7 @@ fn build_timeline(samples: &[ActivitySample], range: &EffectiveRange) -> Vec<Tim
                 bucket: start.format("%Y-%m-%d").to_string(),
                 label,
                 minutes: round_minutes(minutes),
-                top_applications: build_applications(&bucket_samples)
-                    .into_iter()
-                    .take(5)
-                    .collect(),
+                top_applications: rank_applications(&bucket_samples).0,
             });
         }
     }
@@ -1291,21 +1328,12 @@ fn calculate_streak(connection: &Connection, end: &DateTime<FixedOffset>) -> Res
 pub fn read_overview(
     database_path: &str,
     range_key: &str,
-    focus_threshold_minutes: f64,
     mapping_rules: &[MappingRule],
 ) -> Result<OverviewData, String> {
     let connection = open_database(database_path)?;
     let range = resolve_range(range_key)?;
     let samples = read_samples(&connection, &range, mapping_rules)?;
-    let applications = build_applications(&samples);
-    let sessions = build_sessions(&samples);
-    let recent_sessions = sessions
-        .iter()
-        .cloned()
-        .into_iter()
-        .rev()
-        .take(6)
-        .collect::<Vec<_>>();
+    let (applications, application_minutes) = rank_applications(&samples);
     let tracked_minutes = round_minutes(samples.iter().map(sample_minutes).sum());
     let streak_days = calculate_streak(&connection, &range.end)?;
     let timeline = build_timeline(&samples, &range);
@@ -1319,12 +1347,10 @@ pub fn read_overview(
         range: range_payload(&range),
         tracked_minutes,
         average_tracked_minutes: average_timeline_minutes(&timeline, &range),
-        top_application: applications.first().cloned(),
         streak_days,
         timeline,
         applications,
-        recent_sessions,
-        focus_quality: calculate_focus_quality(&sessions, focus_threshold_minutes),
+        application_minutes,
         latest_sample_at,
     })
 }

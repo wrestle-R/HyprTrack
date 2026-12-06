@@ -21,7 +21,7 @@ import {
 } from "../lib/format"
 import type { MappingRule } from "../lib/mappings"
 import type {
-  ApplicationUsage,
+  RankedApplication,
   ComparisonValue,
   FocusQuality,
   DailyInsightPoint,
@@ -222,7 +222,7 @@ function ApplicationRankList({
   applications,
   totalMinutes,
 }: {
-  applications: ApplicationUsage[]
+  applications: RankedApplication[]
   totalMinutes: number
 }) {
   if (applications.length === 0) {
@@ -269,12 +269,14 @@ function ApplicationRankList({
 
 export function TimelineTopApplicationsPanel({
   applications,
+  applicationMinutes,
   timeline,
   range,
   selectedPoint,
   onSelectPoint,
 }: {
-  applications: ApplicationUsage[]
+  applications: RankedApplication[]
+  applicationMinutes: number
   timeline: TimelinePoint[]
   range: RangeKey
   selectedPoint?: TimelinePoint | null
@@ -286,10 +288,10 @@ export function TimelineTopApplicationsPanel({
   const visiblePoint = isMultiDay ? activePoint : null
   const visibleApplications = visiblePoint
     ? visiblePoint.topApplications
-    : applications.slice(0, 5)
+    : applications
   const totalMinutes = visiblePoint
     ? visiblePoint.minutes
-    : applications.reduce((total, app) => total + app.minutes, 0)
+    : applicationMinutes
 
   const selectPoint = (point: TimelinePoint | null) => {
     if (selectedPoint === undefined) {
@@ -474,17 +476,12 @@ export function OverviewPage({
   range,
   refreshVersion,
   onOpenDataflow,
-  focusThresholdMinutes,
   mappingRules,
-}: AnalyticsPageProps & { onOpenDataflow: () => void }) {
-  const scopeKey = JSON.stringify([
-    range,
-    focusThresholdMinutes,
-    mappingRules,
-  ])
+}: Omit<AnalyticsPageProps, "focusThresholdMinutes"> & { onOpenDataflow: () => void }) {
+  const scopeKey = JSON.stringify([range, mappingRules])
   const query = useDesktopQuery<OverviewData>(
-    () => getOverview(range, focusThresholdMinutes, mappingRules),
-    [range, refreshVersion, focusThresholdMinutes, mappingRules],
+    () => getOverview(range, mappingRules),
+    [range, refreshVersion, mappingRules],
     scopeKey
   )
   const [selectedTimelinePoint, setSelectedTimelinePoint] =
@@ -517,6 +514,7 @@ export function OverviewPage({
   }
 
   const data = query.data
+  const topApplication = data.applications[0]
   const average = data.averageTrackedMinutes
   const peak = data.timeline.reduce<TimelinePoint | null>(
     (current, point) =>
@@ -558,10 +556,10 @@ export function OverviewPage({
         />
         <Metric
           label="Top application"
-          value={data.topApplication?.windowTitle ?? "None"}
+          value={topApplication?.windowTitle ?? "None"}
           detail={
-            data.topApplication
-              ? `${formatDuration(data.topApplication.minutes)} tracked`
+            topApplication
+              ? `${formatDuration(topApplication.minutes)} tracked`
               : "No activity"
           }
         />
@@ -709,6 +707,7 @@ export function OverviewPage({
       <div className="overview-insight-grid">
         <TimelineTopApplicationsPanel
           applications={data.applications}
+          applicationMinutes={data.applicationMinutes}
           timeline={data.timeline}
           range={range}
           selectedPoint={selectedTimelinePoint}

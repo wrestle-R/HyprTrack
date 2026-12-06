@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
 
-import type { ApplicationUsage, RhythmCell, TimelinePoint } from "../lib/types"
+import type { RankedApplication, RhythmCell, TimelinePoint } from "../lib/types"
 import {
   ActivityTooltip,
   TimelineTopApplicationsPanel,
@@ -10,16 +10,11 @@ import {
   trackedTimeComparisonLabel,
 } from "./analytics-pages"
 
-function appUsage(windowTitle: string, minutes: number): ApplicationUsage {
+function appUsage(windowTitle: string, minutes: number): RankedApplication {
   return {
     windowTitle,
     appClass: windowTitle.toLowerCase().replace(/\s+/g, "-"),
     minutes,
-    share: minutes,
-    sessionCount: 1,
-    firstSeen: "2026-06-14T09:00:00+05:30",
-    lastSeen: "2026-06-14T10:00:00+05:30",
-    recentSessions: [],
   }
 }
 
@@ -79,6 +74,7 @@ describe("timeline top applications panel", () => {
     render(
       <TimelineTopApplicationsPanel
         applications={[appUsage("Chrome", 120)]}
+        applicationMinutes={240}
         timeline={timeline}
         range="7d"
       />
@@ -86,10 +82,12 @@ describe("timeline top applications panel", () => {
 
     expect(screen.getByText("Top 5 applications")).toBeInTheDocument()
     expect(screen.getByText("Chrome")).toBeInTheDocument()
+    expect(screen.getByText("50% of 4h")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: /show jun 13/i }))
 
     expect(screen.getByText("Jun 13")).toBeInTheDocument()
     expect(screen.getByText("Terminal")).toBeInTheDocument()
+    expect(screen.getByText("100% of 30m")).toBeInTheDocument()
     expect(screen.queryByText("Chrome")).not.toBeInTheDocument()
   })
 })

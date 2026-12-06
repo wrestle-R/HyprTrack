@@ -17,12 +17,10 @@ export function getNetwork(range: RangeKey | "all") {
 
 export function getOverview(
   range: RangeKey,
-  focusThresholdMinutes: number,
   mappingRules: MappingRule[]
 ) {
   return invoke<OverviewData>("get_overview", {
     range,
-    focusThresholdMinutes,
     mappingRules,
   })
 }

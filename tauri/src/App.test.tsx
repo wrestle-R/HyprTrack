@@ -35,16 +35,6 @@ vi.mock("@tauri-apps/api/core", () => ({
           },
           trackedMinutes: 120,
           averageTrackedMinutes: 30,
-          topApplication: {
-            windowTitle: "VS Code",
-            appClass: "code",
-            minutes: 60,
-            share: 50,
-            sessionCount: 2,
-            firstSeen: "2026-06-14T09:00:00+05:30",
-            lastSeen: "2026-06-14T10:00:00+05:30",
-            recentSessions: [],
-          },
           streakDays: 2,
           timeline: [],
           applications: [
@@ -52,22 +42,9 @@ vi.mock("@tauri-apps/api/core", () => ({
               windowTitle: "VS Code",
               appClass: "code",
               minutes: 60,
-              share: 50,
-              sessionCount: 2,
-              firstSeen: "2026-06-14T09:00:00+05:30",
-              lastSeen: "2026-06-14T10:00:00+05:30",
-              recentSessions: [],
             },
           ],
-          recentSessions: [],
-          focusQuality: {
-            focusedMinutes: 60,
-            continuityPercent: 50,
-            longestFocusedBlockMinutes: 42,
-            averageSessionMinutes: 20,
-            contextSwitches: 3,
-            switchesPerTrackedHour: 1.5,
-          },
+          applicationMinutes: 120,
           latestSampleAt: "2026-06-14T13:37:43.221+05:30",
         }
       case "get_insights":
@@ -244,16 +221,16 @@ describe("App", () => {
     expect(await screen.findByText("Average tracked/day")).toBeInTheDocument()
   })
 
-  it("persists a changed focus threshold and uses it for overview analytics", async () => {
+  it("uses a changed focus threshold for Insights", async () => {
     const user = userEvent.setup()
 
     render(<App />)
     await user.click(await screen.findByRole("button", { name: "Settings" }))
     await user.click(screen.getByRole("button", { name: "45m" }))
-    await user.click(screen.getByRole("button", { name: "Overview" }))
+    await user.click(screen.getByRole("button", { name: "Insights" }))
 
     expect(invokeMock).toHaveBeenCalledWith(
-      "get_overview",
+      "get_insights",
       expect.objectContaining({
         focusThresholdMinutes: 45,
       })

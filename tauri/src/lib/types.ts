@@ -16,10 +16,13 @@ export type ActivitySession = {
   sampleCount: number
 }
 
-export type ApplicationUsage = {
+export type RankedApplication = {
   windowTitle: string
   appClass: string
   minutes: number
+}
+
+export type ApplicationUsage = RankedApplication & {
   share: number
   sessionCount: number
   firstSeen: string
@@ -31,7 +34,7 @@ export type TimelinePoint = {
   bucket: string
   label: string
   minutes: number
-  topApplications: ApplicationUsage[]
+  topApplications: RankedApplication[]
 }
 
 export type FocusQuality = {
@@ -89,12 +92,10 @@ export type OverviewData = {
   range: EffectiveRange
   trackedMinutes: number
   averageTrackedMinutes: number
-  topApplication: ApplicationUsage | null
   streakDays: number
   timeline: TimelinePoint[]
-  applications: ApplicationUsage[]
-  recentSessions: ActivitySession[]
-  focusQuality: FocusQuality
+  applications: RankedApplication[]
+  applicationMinutes: number
   latestSampleAt: string | null
 }
 

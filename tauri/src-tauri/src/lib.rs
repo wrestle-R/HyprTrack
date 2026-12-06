@@ -47,16 +47,10 @@ fn database_string(state: &AppState) -> String {
 #[tauri::command]
 fn get_overview(
     range: String,
-    focus_threshold_minutes: f64,
     mapping_rules: Vec<MappingRule>,
     state: State<'_, AppState>,
 ) -> Result<OverviewData, String> {
-    read_overview(
-        &database_string(&state),
-        &range,
-        focus_threshold_minutes,
-        &mapping_rules,
-    )
+    read_overview(&database_string(&state), &range, &mapping_rules)
 }
 
 #[tauri::command]

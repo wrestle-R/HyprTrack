@@ -1072,7 +1072,6 @@ function App() {
               range={range}
               refreshVersion={refreshVersion}
               onOpenDataflow={() => setPage("dataflow")}
-              focusThresholdMinutes={preferences.focusThresholdMinutes}
               mappingRules={preferences.mappingRules}
             />
           ) : null}
