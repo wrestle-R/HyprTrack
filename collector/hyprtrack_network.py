@@ -22,6 +22,7 @@ SCHEMA_PATH = Path(__file__).with_name("network-schema.sql")
 CAPTURE_PATH = Path("/usr/local/libexec/hyprtrack/nethogs")
 FLUSH_SECONDS = 5
 MAX_FRAME_PROCESSES = 65536
+MAX_SQLITE_INTEGER = 2**63 - 1
 
 
 def connect(db_path):
@@ -164,8 +165,12 @@ APP_ALIASES = {
 }
 
 
+def is_unknown(executable, pid):
+    return pid == 0 or executable[:7].lower() == "unknown"
+
+
 def app_identity(executable, uid, pid):
-    if pid == 0 or executable.lower().startswith("unknown"):
+    if is_unknown(executable, pid):
         return "unattributed", "Unattributed", "unknown"
     name = Path(executable).name.lower().removesuffix(" (deleted)")
     # Mozilla children can report their helper executable instead of the browser.
@@ -183,10 +188,18 @@ def parse_trace_line(line):
         process, sent, received = line.strip().split("\t")
         executable, pid_text, uid_text = process.rsplit("/", 2)
         pid, uid = int(pid_text), int(uid_text)
-        tx, rx = Decimal(sent), Decimal(received)
-        if pid < 0 or uid < 0 or not tx.is_finite() or not rx.is_finite():
+        if pid < 0 or uid < 0:
             return None
-        if min(tx, rx) < 0 or max(tx, rx) > 2**63 - 1:
+        if (len(sent) <= 19 and sent.isascii() and sent.isdecimal()
+                and len(received) <= 19 and received.isascii() and received.isdecimal()):
+            tx, rx = int(sent), int(received)
+            if tx <= MAX_SQLITE_INTEGER and rx <= MAX_SQLITE_INTEGER:
+                return executable, pid, uid, rx, tx
+            return None
+        tx, rx = Decimal(sent), Decimal(received)
+        if not tx.is_finite() or not rx.is_finite():
+            return None
+        if min(tx, rx) < 0 or max(tx, rx) > MAX_SQLITE_INTEGER:
             return None
         return executable, pid, uid, int(rx), int(tx)
     except (ValueError, InvalidOperation):
@@ -210,7 +223,6 @@ class TraceAccumulator:
     def __init__(self):
         self.previous = {}
         self.pending = defaultdict(lambda: [0, 0])
-        self.frames = 0
         self.frame = {}
 
     def observe(self, row):
@@ -225,12 +237,19 @@ class TraceAccumulator:
         # process. Those older bytes were already counted. Keep their historical
         # ownership unknown instead of counting them a second time under the app.
         def unknown_totals(frame):
-            return [sum(value[axis] for (executable, pid, uid), value in frame.items()
-                        if app_identity(executable, uid, pid)[2] == "unknown") for axis in (0, 1)]
+            rx_total = tx_total = 0
+            for (executable, pid, _), (rx, tx) in frame.items():
+                if is_unknown(executable, pid):
+                    rx_total += rx
+                    tx_total += tx
+            return rx_total, tx_total
+
         previous_unknown, current_unknown = unknown_totals(self.previous), unknown_totals(self.frame)
         credit = [max(0, previous_unknown[axis] - current_unknown[axis]) for axis in (0, 1)]
         for key, current in self.frame.items():
             previous = self.previous.get(key, (0, 0))
+            if current[0] <= previous[0] and current[1] <= previous[1]:
+                continue
             identity = app_identity(key[0], key[2], key[1])
             for axis in (0, 1):
                 delta = max(0, current[axis] - previous[axis])
@@ -238,7 +257,8 @@ class TraceAccumulator:
                     transferred = min(delta, credit[axis])
                     credit[axis] -= transferred
                     delta -= transferred
-                self.pending[identity][axis] += delta
+                if delta:
+                    self.pending[identity][axis] += delta
         self.previous = self.frame
         self.frame = {}
 
@@ -294,7 +314,6 @@ def capture(db_path, stop_event, interfaces):
                                 accumulator.finish_frame()
                             frame_seen = True
                             last_frame = time.monotonic()
-                            accumulator.frames += 1
                         elif frame_seen:
                             row = parse_trace_line(line)
                             if row is not None:
