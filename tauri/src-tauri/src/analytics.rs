@@ -1,6 +1,7 @@
 use chrono::{DateTime, Datelike, Duration, FixedOffset, TimeZone, Timelike, Utc};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 const RANGE_TODAY: &str = "today";
 const RANGE_7D: &str = "7d";
@@ -1075,71 +1076,63 @@ fn build_highlights(
 }
 
 fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
-    let total_minutes: f64 = samples.iter().map(sample_minutes).sum();
-    let sessions = build_sessions(samples);
-    let mut entries: Vec<(String, String, f64, String, String)> = Vec::new();
+    struct Usage<'a> {
+        first: &'a ActivitySample,
+        last_seen: DateTime<FixedOffset>,
+        minutes: f64,
+        recent_sessions: Vec<ActivitySession>,
+    }
 
+    let mut entries = Vec::<Usage<'_>>::new();
+    let mut positions = HashMap::new();
+    let mut total_minutes = 0.0;
     for sample in samples {
+        let end = sample
+            .ended_at
+            .unwrap_or_else(|| add_minute(&sample.sampled_at));
+        let position = *positions
+            .entry((sample.app_class.as_str(), sample.window_title.as_str()))
+            .or_insert_with(|| {
+                let index = entries.len();
+                entries.push(Usage {
+                    first: sample,
+                    last_seen: end,
+                    minutes: 0.0,
+                    recent_sessions: Vec::new(),
+                });
+                index
+            });
         let minutes = sample_minutes(sample);
-        if let Some(entry) = entries
-            .iter_mut()
-            .find(|entry| entry.0 == sample.app_class && entry.1 == sample.window_title)
-        {
-            entry.2 += minutes;
-            entry.4 = format_original_precision(
-                sample
-                    .ended_at
-                    .unwrap_or_else(|| add_minute(&sample.sampled_at)),
-                &entry.4,
-            );
-        } else {
-            let first_seen =
-                format_original_precision(sample.sampled_at, &format_seconds(sample.sampled_at));
-            let last_seen = format_original_precision(
-                sample
-                    .ended_at
-                    .unwrap_or_else(|| add_minute(&sample.sampled_at)),
-                &format_seconds(sample.sampled_at),
-            );
-            entries.push((
-                sample.app_class.clone(),
-                sample.window_title.clone(),
-                minutes,
-                first_seen,
-                last_seen,
-            ));
+        let usage = &mut entries[position];
+        usage.minutes += minutes;
+        usage.last_seen = end;
+        total_minutes += minutes;
+    }
+
+    for session in build_sessions(samples).into_iter().rev() {
+        let position = positions[&(session.app_class.as_str(), session.window_title.as_str())];
+        let recent = &mut entries[position].recent_sessions;
+        if recent.len() < 5 {
+            recent.push(session);
         }
     }
 
     let mut applications = entries
         .into_iter()
-        .map(
-            |(app_class, window_title, minutes, first_seen, last_seen)| {
-                let recent_sessions = sessions
-                    .iter()
-                    .filter(|session| {
-                        session.app_class == app_class && session.window_title == window_title
-                    })
-                    .cloned()
-                    .rev()
-                    .take(5)
-                    .collect::<Vec<_>>();
-                ApplicationUsage {
-                    window_title,
-                    app_class,
-                    minutes: round_minutes(minutes),
-                    share: if total_minutes == 0.0 {
-                        0.0
-                    } else {
-                        ((minutes / total_minutes) * 10_000.0).round() / 100.0
-                    },
-                    session_count: recent_sessions.len(),
-                    first_seen,
-                    last_seen,
-                    recent_sessions,
-                }
+        .map(|usage| ApplicationUsage {
+            window_title: usage.first.window_title.clone(),
+            app_class: usage.first.app_class.clone(),
+            minutes: round_minutes(usage.minutes),
+            share: if total_minutes == 0.0 {
+                0.0
+            } else {
+                ((usage.minutes / total_minutes) * 10_000.0).round() / 100.0
             },
-        )
+            session_count: usage.recent_sessions.len(),
+            first_seen: format_seconds(usage.first.sampled_at),
+            last_seen: format_seconds(usage.last_seen),
+            recent_sessions: usage.recent_sessions,
+        })
         .collect::<Vec<_>>();
 
     applications.sort_by(|left, right| {
