@@ -1,5 +1,5 @@
 use chrono::{DateTime, Datelike, Duration, FixedOffset, TimeZone, Timelike, Utc};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, Row};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -63,6 +63,13 @@ fn table_exists(connection: &Connection, name: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn row_text<'a>(row: &'a Row<'_>, index: usize) -> Result<&'a str, String> {
+    row.get_ref(index)
+        .map_err(|error| error.to_string())?
+        .as_str()
+        .map_err(|error| error.to_string())
+}
+
 pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
     let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|error| error.to_string())?;
@@ -76,12 +83,7 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
         .map_err(|e| e.to_string())?;
     let ist = FixedOffset::east_opt(19_800).unwrap();
     let now = Utc::now().with_timezone(&ist);
-    let fallback = resolve_range("today")?;
-    let mut range = if key == "all" {
-        fallback
-    } else {
-        resolve_range(key)?
-    };
+    let mut range = resolve_range(if key == "all" { "today" } else { key })?;
     let mut data = NetworkData {
         range_label: range.label.clone(),
         rx_bytes: 0,
@@ -162,10 +164,10 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
             dt.format("%Y-%m-%d").to_string()
         }
     };
-    let mut buckets: BTreeMap<String, (DateTime<FixedOffset>, u64, u64, i64)> = BTreeMap::new();
+    let mut buckets = BTreeMap::new();
     let mut cursor = range.start;
     while cursor < range.end {
-        buckets.insert(bucket_key(cursor), (cursor, 0, 0, 0));
+        buckets.insert(cursor.timestamp(), (cursor, 0_u64, 0_u64, 0_i64));
         cursor = if key == "today" {
             cursor + Duration::hours(1)
         } else if monthly {
@@ -181,71 +183,57 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
             cursor + Duration::days(1)
         };
     }
-    let mut apps: BTreeMap<(String, String), NetworkApplication> = BTreeMap::new();
-    let mut add =
-        |timestamp: i64, app_id: String, name: String, scope: String, rx: i64, tx: i64| {
-            let Some(dt) = ist.timestamp_opt(timestamp, 0).single() else {
-                return;
-            };
-            let rx = rx.max(0) as u64;
-            let tx = tx.max(0) as u64;
-            let app = apps
-                .entry((app_id.clone(), scope.clone()))
-                .or_insert(NetworkApplication {
-                    app_id,
-                    app_name: name,
-                    scope,
-                    rx_bytes: 0,
-                    tx_bytes: 0,
-                });
+    let mut apps = BTreeMap::<String, BTreeMap<String, NetworkApplication>>::new();
+    let mut add = |timestamp: i64, row: &Row<'_>| -> Result<(), String> {
+        let app_id = row_text(row, 1)?;
+        let scope = row_text(row, 3)?;
+        let rx: i64 = row.get(4).map_err(|error| error.to_string())?;
+        let tx: i64 = row.get(5).map_err(|error| error.to_string())?;
+        let rx = rx.max(0) as u64;
+        let tx = tx.max(0) as u64;
+        if !apps.contains_key(app_id) {
+            apps.insert(app_id.to_owned(), BTreeMap::new());
+        }
+        let scopes = apps.get_mut(app_id).expect("application exists");
+        if let Some(app) = scopes.get_mut(scope) {
             app.rx_bytes += rx;
             app.tx_bytes += tx;
-            if let Some(bucket) = buckets.get_mut(&bucket_key(dt)) {
-                bucket.1 += rx;
-                bucket.2 += tx;
-            }
-            data.rx_bytes += rx;
-            data.tx_bytes += tx;
-        };
-    let mut statement = connection.prepare("SELECT sampled_at, app_id, app_name, scope, rx_bytes, tx_bytes FROM network_samples WHERE sampled_at>=?1 AND sampled_at<=?2").map_err(|e| e.to_string())?;
-    let rows = statement
-        .query_map([range.start.timestamp(), range.end.timestamp()], |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-            ))
-        })
+        } else {
+            scopes.insert(
+                scope.to_owned(),
+                NetworkApplication {
+                    app_id: app_id.to_owned(),
+                    app_name: row_text(row, 2)?.to_owned(),
+                    scope: scope.to_owned(),
+                    rx_bytes: rx,
+                    tx_bytes: tx,
+                },
+            );
+        }
+        if let Some((_, bucket)) = buckets.range_mut(..=timestamp).next_back() {
+            bucket.1 += rx;
+            bucket.2 += tx;
+        }
+        data.rx_bytes += rx;
+        data.tx_bytes += tx;
+        Ok(())
+    };
+    let mut statement = connection.prepare("SELECT sampled_at, app_id, app_name, scope, rx_bytes, tx_bytes FROM network_samples WHERE sampled_at>=?1 AND sampled_at<=?2 ORDER BY sampled_at, app_id, scope").map_err(|e| e.to_string())?;
+    let mut rows = statement
+        .query([range.start.timestamp(), range.end.timestamp()])
         .map_err(|e| e.to_string())?;
-    for row in rows {
-        let (ts, id, name, scope, rx, tx) = row.map_err(|e| e.to_string())?;
-        add(ts, id, name, scope, rx, tx);
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        add(row.get(0).map_err(|e| e.to_string())?, row)?;
     }
-    let mut statement = connection.prepare("SELECT day, app_id, app_name, scope, rx_bytes, tx_bytes FROM network_daily_summaries WHERE day>=?1 AND day<=?2").map_err(|e| e.to_string())?;
-    let rows = statement
-        .query_map(
-            [
-                range.start.format("%Y-%m-%d").to_string(),
-                range.end.format("%Y-%m-%d").to_string(),
-            ],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, i64>(4)?,
-                    r.get::<_, i64>(5)?,
-                ))
-            },
-        )
+    let mut statement = connection.prepare("SELECT day, app_id, app_name, scope, rx_bytes, tx_bytes FROM network_daily_summaries WHERE day>=?1 AND day<=?2 ORDER BY day, app_id, scope").map_err(|e| e.to_string())?;
+    let mut rows = statement
+        .query([
+            range.start.format("%Y-%m-%d").to_string(),
+            range.end.format("%Y-%m-%d").to_string(),
+        ])
         .map_err(|e| e.to_string())?;
-    for row in rows {
-        let (day, id, name, scope, rx, tx) = row.map_err(|e| e.to_string())?;
-        add(day_start(&day)?.timestamp(), id, name, scope, rx, tx);
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        add(day_start(row_text(row, 0)?)?.timestamp(), row)?;
     }
     drop(add);
     // Coverage intervals are bounded by flush duration; split at chart bucket boundaries.
@@ -263,18 +251,18 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
         let (start, end) = row.map_err(|e| e.to_string())?;
         let mut start = start.max(range.start.timestamp());
         let end = end.min(range.end.timestamp());
-        while start < end {
-            let dt = ist
-                .timestamp_opt(start, 0)
-                .single()
-                .ok_or("Invalid coverage timestamp")?;
-            let next = ((start + 19_800) / 3600 + 1) * 3600 - 19_800;
-            let seconds = (end.min(next) - start).max(0);
-            if let Some(bucket) = buckets.get_mut(&bucket_key(dt)) {
-                bucket.3 += seconds;
+        if start >= end {
+            continue;
+        }
+        data.observed_seconds += end - start;
+        // Find the bucket containing the start, then split only at chart boundaries.
+        if let Some((&bucket_start, _)) = buckets.range(..=start).next_back() {
+            let mut active = buckets.range_mut(bucket_start..end).peekable();
+            while let Some((_, bucket)) = active.next() {
+                let boundary = active.peek().map_or(end, |(&next, _)| next);
+                bucket.3 += boundary - start;
+                start = boundary;
             }
-            data.observed_seconds += seconds;
-            start += seconds;
         }
     }
     let mut statement = connection
@@ -293,7 +281,10 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
         .map_err(|e| e.to_string())?;
     for row in rows {
         let (day, seconds) = row.map_err(|e| e.to_string())?;
-        if let Some(bucket) = buckets.get_mut(&bucket_key(day_start(&day)?)) {
+        if let Some((_, bucket)) = buckets
+            .range_mut(..=day_start(&day)?.timestamp())
+            .next_back()
+        {
             bucket.3 += seconds;
         }
         data.observed_seconds += seconds;
@@ -304,24 +295,24 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
         .clamp(0.0, 1000.0)
         / 10.0;
     data.timeline = buckets
-        .into_iter()
-        .map(|(key, (dt, rx, tx, seconds))| NetworkPoint {
-            label: if key.contains('T') {
+        .into_values()
+        .map(|(dt, rx, tx, seconds)| NetworkPoint {
+            label: if key == "today" {
                 dt.format("%-I %p").to_string()
             } else if monthly {
                 dt.format("%b %Y").to_string()
             } else {
                 dt.format("%d %b").to_string()
             },
-            bucket: key,
+            bucket: bucket_key(dt),
             rx_bytes: (seconds > 0 || rx > 0 || tx > 0).then_some(rx),
             tx_bytes: (seconds > 0 || rx > 0 || tx > 0).then_some(tx),
             observed_seconds: seconds,
         })
         .collect();
-    data.applications = apps.into_values().collect();
+    data.applications = apps.into_values().flat_map(BTreeMap::into_values).collect();
     data.applications
-        .sort_by_key(|app| std::cmp::Reverse(app.rx_bytes + app.tx_bytes));
+        .sort_by_key(|app| std::cmp::Reverse(u128::from(app.rx_bytes) + u128::from(app.tx_bytes)));
     data.archived_days = connection
         .query_row(
             "SELECT COUNT(DISTINCT day) FROM network_daily_summaries",
@@ -373,5 +364,36 @@ mod tests {
         let today = read_network(path.to_str().unwrap(), "today").unwrap();
         assert_eq!(today.rx_bytes, 500);
         assert!(read_network(path.to_str().unwrap(), "invalid").is_err());
+    }
+
+    #[test]
+    fn daily_buckets_split_coverage_at_ist_midnight() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("network.db");
+        initialize_database(&path).unwrap();
+        let connection = Connection::open(&path).unwrap();
+        let range = resolve_range("7d").unwrap();
+        let midnight = (range.start + Duration::days(2)).timestamp();
+        connection
+            .execute(
+                "INSERT INTO network_coverage VALUES (?1, ?2)",
+                [midnight - 2, midnight + 3],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO network_samples VALUES (?1, 'zen', 'Zen', 'app', 6, 8)",
+                [midnight],
+            )
+            .unwrap();
+
+        let week = read_network(path.to_str().unwrap(), "7d").unwrap();
+        assert_eq!(week.observed_seconds, 5);
+        assert_eq!(week.timeline[0].rx_bytes, None);
+        assert_eq!(week.timeline[1].observed_seconds, 2);
+        assert_eq!(week.timeline[1].rx_bytes, Some(0));
+        assert_eq!(week.timeline[2].observed_seconds, 3);
+        assert_eq!(week.timeline[2].rx_bytes, Some(6));
+        assert_eq!(week.timeline[2].tx_bytes, Some(8));
     }
 }
