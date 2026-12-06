@@ -957,53 +957,81 @@ fn build_rhythm(
         .collect()
 }
 
+fn insight_bucket_count(range: &EffectiveRange) -> usize {
+    if range.key == RANGE_TODAY {
+        range.end.hour() as usize + 1
+    } else if range.key == RANGE_7D {
+        7
+    } else {
+        30
+    }
+}
+
+fn add_bucket_minutes(
+    totals: &mut [f64],
+    range: &EffectiveRange,
+    step: Duration,
+    start: DateTime<FixedOffset>,
+    end: DateTime<FixedOffset>,
+) {
+    let start = start.max(range.start);
+    let end = end.min(range.end);
+    let first = ((start - range.start).num_seconds() / step.num_seconds()) as usize;
+    for (index, total) in totals.iter_mut().enumerate().skip(first) {
+        let bucket_start = range.start + step * index as i32;
+        if bucket_start >= end {
+            break;
+        }
+        *total += overlap_minutes(start, end, bucket_start, bucket_start + step);
+    }
+}
+
+fn tracked_bucket_minutes(
+    samples: &[ActivitySample],
+    range: &EffectiveRange,
+    step: Duration,
+) -> Vec<f64> {
+    let mut minutes = vec![0.0; insight_bucket_count(range)];
+    for sample in samples {
+        add_bucket_minutes(
+            &mut minutes,
+            range,
+            step,
+            sample.sampled_at,
+            sample
+                .ended_at
+                .unwrap_or_else(|| add_minute(&sample.sampled_at)),
+        );
+    }
+    minutes
+}
+
 fn build_focus_trend(
     samples: &[ActivitySample],
     sessions: &[ActivitySession],
     range: &EffectiveRange,
     focus_threshold_minutes: f64,
 ) -> Vec<DailyInsightPoint> {
-    let bucket_count = if range.key == RANGE_TODAY {
-        range.end.hour() as usize + 1
-    } else if range.key == RANGE_7D {
-        7
-    } else {
-        30
-    };
     let bucket_duration = if range.key == RANGE_TODAY {
         Duration::hours(1)
     } else {
         Duration::days(1)
     };
-
-    (0..bucket_count)
-        .map(|index| {
+    let tracked = tracked_bucket_minutes(samples, range, bucket_duration);
+    let mut focused = vec![0.0; tracked.len()];
+    for (start, end) in sessions
+        .iter()
+        .filter(|session| session.duration_minutes >= focus_threshold_minutes)
+        .filter_map(session_interval)
+    {
+        add_bucket_minutes(&mut focused, range, bucket_duration, start, end);
+    }
+    tracked
+        .into_iter()
+        .zip(focused)
+        .enumerate()
+        .map(|(index, (tracked_minutes, focused_minutes))| {
             let bucket_start = range.start + bucket_duration * index as i32;
-            let bucket_end = if bucket_start + bucket_duration > range.end {
-                range.end
-            } else {
-                bucket_start + bucket_duration
-            };
-            let tracked_minutes: f64 = samples
-                .iter()
-                .map(|sample| {
-                    overlap_minutes(
-                        sample.sampled_at,
-                        sample
-                            .ended_at
-                            .unwrap_or_else(|| add_minute(&sample.sampled_at)),
-                        bucket_start,
-                        bucket_end,
-                    )
-                })
-                .sum();
-            let focused_minutes: f64 = sessions
-                .iter()
-                .filter(|session| session.duration_minutes >= focus_threshold_minutes)
-                .filter_map(session_interval)
-                .map(|(start, end)| overlap_minutes(start, end, bucket_start, bucket_end))
-                .sum();
-
             DailyInsightPoint {
                 bucket: if range.key == RANGE_TODAY {
                     bucket_start.format("%Y-%m-%dT%H").to_string()
@@ -1372,28 +1400,31 @@ pub fn read_insights(
     let previous_quality = calculate_focus_quality(&previous_sessions, focus_threshold_minutes);
     let tracked_minutes = samples.iter().map(sample_minutes).sum::<f64>();
     let previous_tracked_minutes = previous_samples.iter().map(sample_minutes).sum::<f64>();
-    let current_timeline = build_timeline(&samples, &range);
-    let previous_timeline = build_timeline(&previous_samples, &previous);
     let rhythm = build_rhythm(&samples, &sessions, &range, focus_threshold_minutes);
     let daily_trend = build_focus_trend(&samples, &sessions, &range, focus_threshold_minutes);
     let highlights = build_highlights(&rhythm, &daily_trend, &sessions, &quality);
+    let active_day_average = if range.key == RANGE_TODAY {
+        comparison_value(tracked_minutes, previous_tracked_minutes)
+    } else {
+        let current_days = daily_trend
+            .iter()
+            .map(|point| point.tracked_minutes)
+            .collect::<Vec<_>>();
+        let previous_days = tracked_bucket_minutes(&previous_samples, &previous, Duration::days(1))
+            .into_iter()
+            .map(round_minutes)
+            .collect::<Vec<_>>();
+        comparison_value(
+            average_active_buckets(&current_days),
+            average_active_buckets(&previous_days),
+        )
+    };
 
     let mut data = InsightsData {
         range: range_payload(&range),
         comparisons: InsightComparisons {
             tracked_minutes: comparison_value(tracked_minutes, previous_tracked_minutes),
-            average_tracked_minutes_per_active_day: comparison_value(
-                if range.key == RANGE_TODAY {
-                    tracked_minutes
-                } else {
-                    average_timeline_minutes(&current_timeline, &range)
-                },
-                if previous.key == RANGE_TODAY {
-                    previous_tracked_minutes
-                } else {
-                    average_timeline_minutes(&previous_timeline, &previous)
-                },
-            ),
+            average_tracked_minutes_per_active_day: active_day_average,
             focus_continuity: comparison_value(
                 quality.continuity_percent,
                 previous_quality.continuity_percent,
@@ -1746,6 +1777,29 @@ mod tests {
         assert_eq!(active_day.top_applications[0].minutes, 60.0);
         assert_eq!(active_day.top_applications[1].window_title, "GitHub");
         assert_eq!(active_day.top_applications[1].minutes, 45.0);
+    }
+
+    #[test]
+    fn insights_split_activity_and_focused_sessions_at_midnight() {
+        let range = EffectiveRange {
+            key: RANGE_7D.into(),
+            start: parse_time("2026-06-08T00:00:00+05:30").unwrap(),
+            end: parse_time("2026-06-14T12:00:00+05:30").unwrap(),
+            label: "7 days".into(),
+        };
+        let samples = [ActivitySample {
+            sampled_at: parse_time("2026-06-10T23:50:00+05:30").unwrap(),
+            ended_at: Some(parse_time("2026-06-11T00:20:00+05:30").unwrap()),
+            app_class: "code".into(),
+            window_title: "VS Code".into(),
+        }];
+        let trend = build_focus_trend(&samples, &build_sessions(&samples), &range, 15.0);
+        assert_eq!(trend[2].tracked_minutes, 10.0);
+        assert_eq!(trend[2].focused_minutes, 10.0);
+        assert_eq!(trend[3].tracked_minutes, 20.0);
+        assert_eq!(trend[3].focused_minutes, 20.0);
+        assert_eq!(trend[4].tracked_minutes, 0.0);
+        assert_eq!(trend[4].focused_minutes, 0.0);
     }
 
     #[test]
