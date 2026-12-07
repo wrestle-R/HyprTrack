@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react"
+import { memo, useEffect, useState, type CSSProperties } from "react"
 import {
   Area,
   AreaChart,
@@ -472,6 +472,180 @@ function FocusQualityPanel({ quality, focusThresholdMinutes }: { quality: FocusQ
   )
 }
 
+function samePlottedActivity(previous: TimelinePoint[], next: TimelinePoint[]) {
+  return previous.length === next.length && previous.every((point, index) =>
+    point.bucket === next[index].bucket && point.minutes === next[index].minutes
+  )
+}
+
+const ActivityRhythmChart = memo(function ActivityRhythmChart({
+  range,
+  timeline,
+  average,
+  onSelectBucket,
+}: {
+  range: RangeKey
+  timeline: TimelinePoint[]
+  average: number
+  onSelectBucket: (bucket: string) => void
+}) {
+  const [animation, setAnimation] = useState({ timeline, enabled: true })
+  if (animation.timeline !== timeline) {
+    // The current bucket's time label can advance without its plotted value changing.
+    setAnimation({ timeline, enabled: !samePlottedActivity(animation.timeline, timeline) })
+  }
+
+  const peak = timeline.reduce<TimelinePoint | null>(
+    (current, point) =>
+      current === null || point.minutes > current.minutes ? point : current,
+    null
+  )
+
+  return (
+    <section className="chart-panel panel rhythm-panel">
+      <div className="panel-header">
+        <div>
+          <p className="eyebrow">The shape of your day</p>
+          <h2>Activity rhythm</h2>
+          <p>Tracked minutes across the selected range.</p>
+        </div>
+        <div className="chart-summary">
+          <span>
+            {range === "today"
+              ? "Average per interval"
+              : "Average active day"}
+          </span>
+          <strong>{formatDuration(average)}</strong>
+        </div>
+      </div>
+      <div
+        className="chart-frame"
+        role="img"
+        aria-label="Activity rhythm line chart"
+      >
+        <ResponsiveContainer
+          width="100%"
+          height="100%"
+          minWidth={0}
+          initialDimension={{ width: 900, height: 336 }}
+        >
+          <AreaChart
+            data={timeline}
+            margin={{ top: 28, right: 24, left: -12, bottom: 0 }}
+            onClick={(event) => {
+              if (range === "today") {
+                return
+              }
+              const point = chartEventPoint(event)
+              if (point && point.minutes > 0) {
+                onSelectBucket(point.bucket)
+              }
+            }}
+          >
+            <defs>
+              <linearGradient id="activityArea" x1="0" y1="0" x2="0" y2="1">
+                <stop
+                  offset="0%"
+                  stopColor="var(--primary)"
+                  stopOpacity={0.28}
+                />
+                <stop
+                  offset="72%"
+                  stopColor="var(--primary)"
+                  stopOpacity={0.06}
+                />
+                <stop
+                  offset="100%"
+                  stopColor="var(--primary)"
+                  stopOpacity={0}
+                />
+              </linearGradient>
+            </defs>
+            <CartesianGrid
+              vertical={false}
+              stroke="var(--border)"
+              strokeDasharray="2 7"
+            />
+            <XAxis
+              dataKey="label"
+              tickLine={false}
+              axisLine={false}
+              minTickGap={range === "30d" ? 34 : 24}
+              tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
+            />
+            <YAxis
+              tickLine={false}
+              axisLine={false}
+              width={44}
+              tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
+              tickFormatter={(value) => `${Math.round(value)}m`}
+            />
+            <ReferenceLine
+              y={average}
+              stroke="var(--signal)"
+              strokeDasharray="5 6"
+              label={{
+                value: "Average",
+                position: "insideTopRight",
+                fill: "var(--muted-foreground)",
+                fontSize: 11,
+              }}
+            />
+            {peak && peak.minutes > 0 ? (
+              <ReferenceDot
+                x={peak.label}
+                y={peak.minutes}
+                r={5}
+                fill="var(--card)"
+                stroke="var(--primary)"
+                strokeWidth={3}
+                label={{
+                  value: "Peak",
+                  position: "top",
+                  fill: "var(--foreground)",
+                  fontSize: 11,
+                }}
+              />
+            ) : null}
+            <Tooltip
+              cursor={{
+                stroke: "var(--primary)",
+                strokeOpacity: 0.24,
+                strokeWidth: 1,
+              }}
+              content={<ActivityTooltip average={average} />}
+            />
+            <Area
+              type="monotone"
+              dataKey="minutes"
+              stroke="var(--primary)"
+              fill="url(#activityArea)"
+              strokeWidth={3}
+              activeDot={{
+                r: 6,
+                fill: "var(--card)",
+                stroke: "var(--primary)",
+                strokeWidth: 3,
+              }}
+              dot={false}
+              isAnimationActive={animation.enabled ? "auto" : false}
+              animationDuration={650}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+    </section>
+  )
+}, (previous, next) =>
+  // Recharts animates new point references. Keep the chart when its values match.
+  previous.range === next.range &&
+  previous.average === next.average &&
+  previous.onSelectBucket === next.onSelectBucket &&
+  samePlottedActivity(previous.timeline, next.timeline) &&
+  // The chart emits the bucket. Overview reads its rankings from the latest response.
+  previous.timeline.every((point, index) => point.label === next.timeline[index].label)
+)
+
 export function OverviewPage({
   range,
   refreshVersion,
@@ -513,11 +687,6 @@ export function OverviewPage({
   const data = query.data
   const topApplication = data.applications[0]
   const average = data.averageTrackedMinutes
-  const peak = data.timeline.reduce<TimelinePoint | null>(
-    (current, point) =>
-      current === null || point.minutes > current.minutes ? point : current,
-    null
-  )
 
   return (
     <div className="page-stack overview-layout" aria-busy={query.refreshing}>
@@ -568,138 +737,12 @@ export function OverviewPage({
         <NetworkSummary range={range} refreshVersion={refreshVersion} onOpen={onOpenDataflow} />
       </section>
 
-      <section className="chart-panel panel rhythm-panel">
-        <div className="panel-header">
-          <div>
-            <p className="eyebrow">The shape of your day</p>
-            <h2>Activity rhythm</h2>
-            <p>Tracked minutes across the selected range.</p>
-          </div>
-          <div className="chart-summary">
-            <span>
-              {range === "today"
-                ? "Average per interval"
-                : "Average active day"}
-            </span>
-            <strong>{formatDuration(average)}</strong>
-          </div>
-        </div>
-        <div
-          className="chart-frame"
-          role="img"
-          aria-label="Activity rhythm line chart"
-        >
-          <ResponsiveContainer
-            width="100%"
-            height="100%"
-            minWidth={0}
-            initialDimension={{ width: 900, height: 336 }}
-          >
-            <AreaChart
-              data={data.timeline}
-              margin={{ top: 28, right: 24, left: -12, bottom: 0 }}
-              onClick={(event) => {
-                if (range === "today") {
-                  return
-                }
-                const point = chartEventPoint(event)
-                if (point && point.minutes > 0) {
-                  setSelectedBucket(point.bucket)
-                }
-              }}
-            >
-              <defs>
-                <linearGradient id="activityArea" x1="0" y1="0" x2="0" y2="1">
-                  <stop
-                    offset="0%"
-                    stopColor="var(--primary)"
-                    stopOpacity={0.28}
-                  />
-                  <stop
-                    offset="72%"
-                    stopColor="var(--primary)"
-                    stopOpacity={0.06}
-                  />
-                  <stop
-                    offset="100%"
-                    stopColor="var(--primary)"
-                    stopOpacity={0}
-                  />
-                </linearGradient>
-              </defs>
-              <CartesianGrid
-                vertical={false}
-                stroke="var(--border)"
-                strokeDasharray="2 7"
-              />
-              <XAxis
-                dataKey="label"
-                tickLine={false}
-                axisLine={false}
-                minTickGap={range === "30d" ? 34 : 24}
-                tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
-              />
-              <YAxis
-                tickLine={false}
-                axisLine={false}
-                width={44}
-                tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
-                tickFormatter={(value) => `${Math.round(value)}m`}
-              />
-              <ReferenceLine
-                y={average}
-                stroke="var(--signal)"
-                strokeDasharray="5 6"
-                label={{
-                  value: "Average",
-                  position: "insideTopRight",
-                  fill: "var(--muted-foreground)",
-                  fontSize: 11,
-                }}
-              />
-              {peak && peak.minutes > 0 ? (
-                <ReferenceDot
-                  x={peak.label}
-                  y={peak.minutes}
-                  r={5}
-                  fill="var(--card)"
-                  stroke="var(--primary)"
-                  strokeWidth={3}
-                  label={{
-                    value: "Peak",
-                    position: "top",
-                    fill: "var(--foreground)",
-                    fontSize: 11,
-                  }}
-                />
-              ) : null}
-              <Tooltip
-                cursor={{
-                  stroke: "var(--primary)",
-                  strokeOpacity: 0.24,
-                  strokeWidth: 1,
-                }}
-                content={<ActivityTooltip average={average} />}
-              />
-              <Area
-                type="monotone"
-                dataKey="minutes"
-                stroke="var(--primary)"
-                fill="url(#activityArea)"
-                strokeWidth={3}
-                activeDot={{
-                  r: 6,
-                  fill: "var(--card)",
-                  stroke: "var(--primary)",
-                  strokeWidth: 3,
-                }}
-                dot={false}
-                animationDuration={650}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      </section>
+      <ActivityRhythmChart
+        range={range}
+        timeline={data.timeline}
+        average={average}
+        onSelectBucket={setSelectedBucket}
+      />
 
       <div className="overview-insight-grid">
         <TimelineTopApplicationsPanel
