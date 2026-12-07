@@ -758,6 +758,89 @@ export function OverviewPage({
   )
 }
 
+const FocusTrend = memo(function FocusTrend({ points }: { points: DailyInsightPoint[] }) {
+  return (
+    <section className="panel trend-panel">
+      <div className="panel-header">
+        <div>
+          <p className="eyebrow">Continuity over time</p>
+          <h2>Focus trend</h2>
+          <p>Tracked time compared with qualifying focused time.</p>
+        </div>
+        <div className="chart-legend" aria-label="Chart legend">
+          <span><i className="tracked" />Tracked</span>
+          <span><i className="focused" />Focused</span>
+        </div>
+      </div>
+      <div
+        className="chart-frame insight-chart-frame"
+        role="img"
+        aria-label="Tracked and focused time trend chart"
+      >
+        <ResponsiveContainer
+          width="100%"
+          height="100%"
+          minWidth={0}
+          initialDimension={{ width: 900, height: 304 }}
+        >
+          <LineChart
+            data={points}
+            margin={{ top: 16, right: 18, left: -12, bottom: 0 }}
+          >
+            <CartesianGrid
+              vertical={false}
+              stroke="var(--border)"
+              strokeDasharray="2 7"
+            />
+            <XAxis
+              dataKey="label"
+              tickLine={false}
+              axisLine={false}
+              minTickGap={32}
+              tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
+            />
+            <YAxis
+              tickLine={false}
+              axisLine={false}
+              width={44}
+              tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
+              tickFormatter={(value) => `${Math.round(value)}m`}
+            />
+            <Tooltip content={<TrendTooltip />} />
+            <Line
+              type="monotone"
+              dataKey="trackedMinutes"
+              stroke="var(--muted-foreground)"
+              strokeWidth={2}
+              dot={false}
+              activeDot={{ r: 5 }}
+            />
+            <Line
+              type="monotone"
+              dataKey="focusedMinutes"
+              stroke="var(--primary)"
+              strokeWidth={3}
+              dot={false}
+              activeDot={{ r: 6 }}
+            />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    </section>
+  )
+}, (previous, next) =>
+  previous.points.length === next.points.length &&
+  previous.points.every((point, index) => {
+    const nextPoint = next.points[index]
+    return (
+      point.bucket === nextPoint.bucket &&
+      point.label === nextPoint.label &&
+      point.trackedMinutes === nextPoint.trackedMinutes &&
+      point.focusedMinutes === nextPoint.focusedMinutes
+    )
+  })
+)
+
 export function InsightsPage({
   range,
   refreshVersion,
@@ -851,73 +934,7 @@ export function InsightsPage({
         </section>
       </div>
 
-      <section className="panel trend-panel">
-        <div className="panel-header">
-          <div>
-            <p className="eyebrow">Continuity over time</p>
-            <h2>Focus trend</h2>
-            <p>Tracked time compared with qualifying focused time.</p>
-          </div>
-          <div className="chart-legend" aria-label="Chart legend">
-            <span><i className="tracked" />Tracked</span>
-            <span><i className="focused" />Focused</span>
-          </div>
-        </div>
-        <div
-          className="chart-frame insight-chart-frame"
-          role="img"
-          aria-label="Tracked and focused time trend chart"
-        >
-          <ResponsiveContainer
-            width="100%"
-            height="100%"
-            minWidth={0}
-            initialDimension={{ width: 900, height: 304 }}
-          >
-            <LineChart
-              data={data.dailyTrend}
-              margin={{ top: 16, right: 18, left: -12, bottom: 0 }}
-            >
-              <CartesianGrid
-                vertical={false}
-                stroke="var(--border)"
-                strokeDasharray="2 7"
-              />
-              <XAxis
-                dataKey="label"
-                tickLine={false}
-                axisLine={false}
-                minTickGap={32}
-                tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
-              />
-              <YAxis
-                tickLine={false}
-                axisLine={false}
-                width={44}
-                tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
-                tickFormatter={(value) => `${Math.round(value)}m`}
-              />
-              <Tooltip content={<TrendTooltip />} />
-              <Line
-                type="monotone"
-                dataKey="trackedMinutes"
-                stroke="var(--muted-foreground)"
-                strokeWidth={2}
-                dot={false}
-                activeDot={{ r: 5 }}
-              />
-              <Line
-                type="monotone"
-                dataKey="focusedMinutes"
-                stroke="var(--primary)"
-                strokeWidth={3}
-                dot={false}
-                activeDot={{ r: 6 }}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </section>
+      <FocusTrend points={data.dailyTrend} />
 
       <section className="highlight-grid">
         <Metric
