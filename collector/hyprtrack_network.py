@@ -17,7 +17,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-IST = timezone(timedelta(hours=5, minutes=30))
+IST_OFFSET_SECONDS = 19_800
+IST = timezone(timedelta(seconds=IST_OFFSET_SECONDS))
 SCHEMA_PATH = Path(__file__).with_name("network-schema.sql")
 CAPTURE_PATH = Path("/usr/local/libexec/hyprtrack/nethogs")
 FLUSH_SECONDS = 5
@@ -57,6 +58,23 @@ def day_parts(start, end):
         boundary = min(midnight, stop)
         yield cursor.date().isoformat(), (boundary - cursor).total_seconds()
         cursor = boundary
+
+
+def record_coverage(connection, start, end):
+    """Extend covered time within each IST day, leaving uncovered gaps intact."""
+    while start < end:
+        midnight = (start + IST_OFFSET_SECONDS) // 86_400 * 86_400 - IST_OFFSET_SECONDS
+        boundary = min(end, midnight + 86_400)
+        merged = connection.execute(
+            "UPDATE network_coverage SET ended_at=MAX(ended_at, :end) "
+            "WHERE started_at=(SELECT started_at FROM network_coverage "
+            "WHERE started_at BETWEEN :midnight AND :start ORDER BY started_at DESC LIMIT 1) "
+            "AND ended_at>=:start",
+            {"midnight": midnight, "start": start, "end": boundary},
+        )
+        if not merged.rowcount:
+            connection.execute("INSERT OR IGNORE INTO network_coverage VALUES (?, ?)", (start, boundary))
+        start = boundary
 
 
 def compact_history(db_path, now=None, batch_size=5000):
@@ -278,8 +296,7 @@ class TraceAccumulator:
                         "rx_bytes=rx_bytes+excluded.rx_bytes, tx_bytes=tx_bytes+excluded.tx_bytes",
                         (end, app_id, label, scope, rx, tx),
                     )
-            if end > start:
-                connection.execute("INSERT OR IGNORE INTO network_coverage VALUES (?, ?)", (start, end))
+            record_coverage(connection, start, end)
             connection.execute("INSERT OR REPLACE INTO network_status VALUES (1, 'recording', '', ?)", (end,))
         self.pending.clear()
 

@@ -221,6 +221,21 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT sampled_at FROM network_samples").fetchone()[0], cutoff)
             self.assertEqual(connection.execute("SELECT day FROM network_daily_summaries").fetchone()[0], "2026-09-25")
 
+    def test_coverage_merges_contiguous_writes_but_keeps_gaps_and_ist_midnight(self):
+        now = datetime(2026, 10, 26, 12, tzinfo=network.IST)
+        start = int(datetime(2026, 9, 25, 23, 59, 50, tzinfo=network.IST).timestamp())
+        accumulator = network.TraceAccumulator()
+        for begin, end in ((0, 5), (5, 15), (15, 20), (15, 20)):
+            accumulator.flush(self.path, start + begin, start + end)
+        network.TraceAccumulator().flush(self.path, start + 35, start + 40)
+        with database_connection(self.path) as db:
+            rows = db.execute("SELECT started_at, ended_at FROM network_coverage").fetchall()
+        self.assertEqual(rows, [(start, start + 10), (start + 10, start + 20), (start + 35, start + 40)])
+        self.assertEqual(network.compact_history(self.path, now), 1)
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT * FROM network_daily_coverage").fetchall(), [("2026-09-25", 10)])
+            self.assertEqual(db.execute("SELECT SUM(ended_at - started_at) FROM network_coverage").fetchone(), (15,))
+
     def test_one_collector_records_screen_time_and_network_together(self):
         script = Path(__file__).resolve().parents[1] / "hyprtrack-monitor.py"
         spec = importlib.util.spec_from_file_location("combined_hyprtrack", script)
