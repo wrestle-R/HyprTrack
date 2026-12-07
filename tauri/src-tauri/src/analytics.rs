@@ -1300,19 +1300,19 @@ fn calculate_last_hour_coverage(
 fn calculate_streak(connection: &Connection, end: &DateTime<FixedOffset>) -> Result<usize, String> {
     let mut statement = connection
         .prepare(
-            "SELECT sampled_at FROM activity_samples WHERE sampled_at <= ? ORDER BY sampled_at ASC",
+            "SELECT MIN(sampled_at) FROM activity_samples
+             WHERE sampled_at <= ?
+             GROUP BY substr(sampled_at, 1, 10)",
         )
         .map_err(|error| error.to_string())?;
-    let values = statement
+    let dates = statement
         .query_map([format_seconds(*end)], |row| row.get::<_, String>(0))
-        .map_err(|error| error.to_string())?
-        .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
-
-    let mut days = values
-        .iter()
-        .map(|value| parse_time(value).map(|dt| dt.date_naive()))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut days = Vec::new();
+    for date in dates {
+        let timestamp = date.map_err(|error| error.to_string())?;
+        days.push(parse_time(&timestamp)?.date_naive());
+    }
     let has_archive: bool = connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='activity_daily_summaries')",
@@ -1993,5 +1993,25 @@ mod tests {
         assert_eq!(coverage.coverage_percent, 25.0);
         assert_eq!(coverage.window_start, "2026-06-14T10:00:00+05:30");
         assert_eq!(coverage.window_end, "2026-06-14T11:00:00+05:30");
+    }
+
+    #[test]
+    fn streak_counts_each_recorded_local_date_once_across_offsets_and_archive() {
+        let directory = tempdir().unwrap();
+        let database = directory.path().join("hyprtrack.db");
+        initialize_database(&database).unwrap();
+        let connection = Connection::open(&database).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO activity_daily_summaries VALUES ('2026-06-01', 'code', 60, 1);
+                 INSERT INTO activity_samples (sampled_at, app_class, window_title, window_full)
+                 VALUES ('2026-06-02T01:00:00+05:30', 'code', 'Editor', 'Editor'),
+                        ('2026-06-02T23:45:00Z', 'code', 'Editor', 'Editor'),
+                        ('2026-06-03T10:00:00.500+05:30', 'zen', 'Browser', 'Browser'),
+                        ('2026-06-06T10:00:00+05:30', 'code', 'Editor', 'Editor');",
+            )
+            .unwrap();
+        let end = parse_time("2026-06-03T12:00:00+05:30").unwrap();
+        assert_eq!(calculate_streak(&connection, &end).unwrap(), 3);
     }
 }
