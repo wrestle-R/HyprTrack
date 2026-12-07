@@ -9,10 +9,14 @@ import type {
   RangeKey,
 } from "./types"
 import type { MappingRule } from "./mappings"
-import type { NetworkData } from "./network"
+import type { NetworkData, NetworkSummaryData } from "./network"
 
 export function getNetwork(range: RangeKey | "all") {
   return invoke<NetworkData>("get_network", { range })
+}
+
+export function getNetworkSummary(range: RangeKey) {
+  return invoke<NetworkSummaryData>("get_network_summary", { range })
 }
 
 export function getOverview(

@@ -19,6 +19,8 @@ vi.mock("recharts", async () => {
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock.mockImplementation(async (command: string) => {
     switch (command) {
+      case "get_network_summary":
+        return { rxBytes: 1500, txBytes: 500, measured: true, setupRequired: false }
       case "get_health":
         return {
           status: "connected",
@@ -189,6 +191,17 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Focus quality" })).toBeInTheDocument()
     expect(screen.getByRole("heading", { name: "Focus quality" }).closest("section")).toHaveTextContent("50%")
     expect(screen.queryByRole("heading", { name: "Application usage" })).not.toBeInTheDocument()
+  })
+
+  it("loads only internet totals on Overview and opens full Dataflow on demand", async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText("2 KB")
+    expect(invokeMock).toHaveBeenCalledWith("get_network_summary", { range: "today" })
+    expect(invokeMock.mock.calls.some(([command]) => command === "get_network")).toBe(false)
+
+    await user.click(screen.getByRole("button", { name: "Open Dataflow internet usage" }))
+    expect(invokeMock).toHaveBeenCalledWith("get_network", { range: "today" })
   })
 
   it("loads the Insights page with the configured focus threshold", async () => {

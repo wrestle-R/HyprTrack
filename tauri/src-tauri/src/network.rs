@@ -48,6 +48,15 @@ pub struct NetworkData {
     pub archived_activity_days: i64,
 }
 
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkSummary {
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+    pub measured: bool,
+    pub setup_required: bool,
+}
+
 fn day_start(value: &str) -> Result<DateTime<FixedOffset>, String> {
     DateTime::parse_from_rfc3339(&format!("{value}T00:00:00+05:30"))
         .map_err(|error| error.to_string())
@@ -70,7 +79,7 @@ fn row_text<'a>(row: &'a Row<'_>, index: usize) -> Result<&'a str, String> {
         .map_err(|error| error.to_string())
 }
 
-pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
+fn open_snapshot(database: &str) -> Result<Connection, String> {
     let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|error| error.to_string())?;
     connection
@@ -81,6 +90,68 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
     connection
         .execute_batch("BEGIN DEFERRED")
         .map_err(|e| e.to_string())?;
+    Ok(connection)
+}
+
+pub fn read_network_summary(database: &str, key: &str) -> Result<NetworkSummary, String> {
+    let range = resolve_range(key)?;
+    let connection = open_snapshot(database)?;
+    let mut summary = NetworkSummary::default();
+    if !table_exists(&connection, "network_samples") {
+        return Ok(summary);
+    }
+    let start = range.start.timestamp();
+    let end = range.end.timestamp();
+    let first_day = range.start.format("%Y-%m-%d").to_string();
+    let last_day = range.end.format("%Y-%m-%d").to_string();
+    let bounds = rusqlite::named_params! {
+        ":start": start,
+        ":end": end,
+        ":first_day": first_day,
+        ":last_day": last_day,
+    };
+    let mut statement = connection
+        .prepare(
+            "SELECT rx_bytes, tx_bytes FROM network_samples WHERE sampled_at BETWEEN :start AND :end
+             UNION ALL
+             SELECT rx_bytes, tx_bytes FROM network_daily_summaries WHERE day BETWEEN :first_day AND :last_day",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut rows = statement.query(bounds).map_err(|e| e.to_string())?;
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let rx: i64 = row.get(0).map_err(|e| e.to_string())?;
+        let tx: i64 = row.get(1).map_err(|e| e.to_string())?;
+        summary.rx_bytes += rx.max(0) as u64;
+        summary.tx_bytes += tx.max(0) as u64;
+        summary.measured = true;
+    }
+    if !summary.measured {
+        summary.measured = connection
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM network_coverage
+                    WHERE :start < :end AND ended_at>:start AND started_at<:end AND ended_at>started_at
+                 ) OR EXISTS(
+                    SELECT 1 FROM network_daily_coverage
+                    WHERE day BETWEEN :first_day AND :last_day AND observed_seconds>0
+                 )",
+                bounds,
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    summary.setup_required = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM network_status WHERE id=1 AND state='setup_required')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(summary)
+}
+
+pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
+    let connection = open_snapshot(database)?;
     let ist = FixedOffset::east_opt(19_800).unwrap();
     let now = Utc::now().with_timezone(&ist);
     let mut range = resolve_range(if key == "all" { "today" } else { key })?;
@@ -395,5 +466,78 @@ mod tests {
         assert_eq!(week.timeline[2].observed_seconds, 3);
         assert_eq!(week.timeline[2].rx_bytes, Some(6));
         assert_eq!(week.timeline[2].tx_bytes, Some(8));
+    }
+
+    #[test]
+    fn summary_preserves_coverage_only_and_setup_states() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("network.db");
+        let database = path.to_str().unwrap();
+        let connection = Connection::open(&path).unwrap();
+        assert!(!read_network_summary(database, "7d").unwrap().measured);
+        initialize_database(&path).unwrap();
+        connection
+            .execute(
+                "INSERT INTO network_status VALUES (1, 'setup_required', '', 0)",
+                [],
+            )
+            .unwrap();
+        let summary = read_network_summary(database, "7d").unwrap();
+        assert!(!summary.measured);
+        assert!(summary.setup_required);
+
+        let start = resolve_range("7d").unwrap().start.timestamp();
+        connection
+            .execute(
+                "INSERT INTO network_coverage VALUES (?1, ?2), (?3, ?3)",
+                [start - 5, start, start + 1],
+            )
+            .unwrap();
+        assert!(!read_network_summary(database, "7d").unwrap().measured);
+        connection
+            .execute(
+                "UPDATE network_coverage SET ended_at=?1 WHERE started_at=?2",
+                [start + 2, start - 5],
+            )
+            .unwrap();
+        let summary = read_network_summary(database, "7d").unwrap();
+        assert!(summary.measured);
+        assert_eq!((summary.rx_bytes, summary.tx_bytes), (0, 0));
+    }
+
+    #[test]
+    fn summary_matches_dataflow_for_zero_samples_and_large_raw_and_archived_totals() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("network.db");
+        let database = path.to_str().unwrap();
+        initialize_database(&path).unwrap();
+        let connection = Connection::open(&path).unwrap();
+        let range = resolve_range("7d").unwrap();
+        connection
+            .execute(
+                "INSERT INTO network_samples VALUES (?1, 'zen', 'Zen', 'app', 0, 0)",
+                [range.start.timestamp() + 60],
+            )
+            .unwrap();
+        assert!(read_network_summary(database, "7d").unwrap().measured);
+        connection
+            .execute_batch("UPDATE network_samples SET rx_bytes=5000000000000000000, tx_bytes=35;")
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO network_daily_summaries VALUES (?1, 'zen', 'Zen', 'app', 5000000000000000000, 65)",
+                [range.start.format("%Y-%m-%d").to_string()],
+            )
+            .unwrap();
+        let summary = read_network_summary(database, "7d").unwrap();
+        let dataflow = read_network(database, "7d").unwrap();
+        assert_eq!(
+            (summary.rx_bytes, summary.tx_bytes),
+            (10_000_000_000_000_000_000, 100)
+        );
+        assert_eq!(
+            (summary.rx_bytes, summary.tx_bytes),
+            (dataflow.rx_bytes, dataflow.tx_bytes)
+        );
     }
 }

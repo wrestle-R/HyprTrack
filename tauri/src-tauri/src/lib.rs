@@ -110,6 +110,14 @@ fn get_network(range: String, state: State<'_, AppState>) -> Result<network::Net
 }
 
 #[tauri::command]
+fn get_network_summary(
+    range: String,
+    state: State<'_, AppState>,
+) -> Result<network::NetworkSummary, String> {
+    network::read_network_summary(&database_string(&state), &range)
+}
+
+#[tauri::command]
 fn show_main_window(app: AppHandle) {
     show_main_window_impl(&app);
 }
@@ -284,6 +292,7 @@ pub fn run() {
             get_applications,
             get_health,
             get_network,
+            get_network_summary,
             updater::get_app_info,
             updater::check_app_update,
             updater::install_app_update,
