@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { act, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -219,6 +219,63 @@ describe("App", () => {
 
     await user.click(screen.getByRole("button", { name: "Insights" }))
     expect(await screen.findByText("Average tracked/day")).toBeInTheDocument()
+  })
+
+  it("refreshes the selected day's rankings without clearing the selection", async () => {
+    const user = userEvent.setup()
+    const original = invokeMock.getMockImplementation()!
+    let windowTitle = "Before refresh"
+    await invokeMock.withImplementation(async (command, args) => {
+      const response = await original(command, args)
+      if (command === "get_overview" && args.range === "7d") {
+        return {
+          ...response,
+          timeline: [{
+            bucket: "2026-06-14",
+            label: "Jun 14",
+            minutes: 30,
+            topApplications: [{ windowTitle, appClass: "code", minutes: 30 }],
+          }],
+        }
+      }
+      return response
+    }, async () => {
+      render(<App />)
+      await user.click(await screen.findByRole("button", { name: "7 days" }))
+      await user.click(await screen.findByRole("button", { name: "Show Jun 14 top applications" }))
+      expect(screen.getByText("Before refresh")).toBeInTheDocument()
+
+      windowTitle = "After refresh"
+      await user.click(screen.getByRole("button", { name: "Refresh" }))
+      expect(await screen.findByText("After refresh")).toBeInTheDocument()
+      expect(screen.queryByText("Before refresh")).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole("button", { name: "Today" }))
+      await screen.findByText("Across the selected range")
+      await user.click(screen.getByRole("button", { name: "7 days" }))
+      await screen.findByRole("button", { name: "Show Jun 14 top applications" })
+      expect(screen.getByText("Across the selected range")).toBeInTheDocument()
+    })
+  })
+
+  it("skips automatic reads while hidden and refreshes when focused again", async () => {
+    vi.useFakeTimers()
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")
+    const overviewRequests = () => invokeMock.mock.calls.filter(([command]) => command === "get_overview").length
+    try {
+      await act(async () => { render(<App />) })
+      const initial = overviewRequests()
+      expect(initial).toBeGreaterThan(0)
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      expect(overviewRequests()).toBe(initial)
+
+      visibility.mockReturnValue("visible")
+      await act(async () => { window.dispatchEvent(new Event("focus")) })
+      expect(overviewRequests()).toBe(initial + 1)
+    } finally {
+      visibility.mockRestore()
+      vi.useRealTimers()
+    }
   })
 
   it("uses a changed focus threshold for Insights", async () => {

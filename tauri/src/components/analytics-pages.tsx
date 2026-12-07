@@ -484,19 +484,16 @@ export function OverviewPage({
     [range, refreshVersion, mappingRules],
     scopeKey
   )
-  const [selectedTimelinePoint, setSelectedTimelinePoint] =
-    useState<TimelinePoint | null>(null)
+  const [selectedBucket, setSelectedBucket] = useState<string | null>(null)
+  const selectedTimelinePoint = range === "today"
+    ? null
+    : query.data?.timeline.find((point) => point.bucket === selectedBucket) ?? null
 
   useEffect(() => {
-    if (
-      range === "today" ||
-      !query.data?.timeline.some(
-        (point) => point.bucket === selectedTimelinePoint?.bucket
-      )
-    ) {
-      setSelectedTimelinePoint(null)
+    if (!selectedTimelinePoint) {
+      setSelectedBucket(null)
     }
-  }, [query.data?.timeline, range, selectedTimelinePoint?.bucket])
+  }, [selectedTimelinePoint])
 
   if (query.loading && !query.data) {
     return <DataPageSkeleton variant="overview" />
@@ -607,7 +604,7 @@ export function OverviewPage({
                 }
                 const point = chartEventPoint(event)
                 if (point && point.minutes > 0) {
-                  setSelectedTimelinePoint(point)
+                  setSelectedBucket(point.bucket)
                 }
               }}
             >
@@ -711,7 +708,7 @@ export function OverviewPage({
           timeline={data.timeline}
           range={range}
           selectedPoint={selectedTimelinePoint}
-          onSelectPoint={setSelectedTimelinePoint}
+          onSelectPoint={(point) => setSelectedBucket(point?.bucket ?? null)}
         />
       </div>
     </div>

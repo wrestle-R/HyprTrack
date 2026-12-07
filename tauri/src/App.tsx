@@ -963,7 +963,9 @@ function App() {
       return
     }
 
-    const interval = window.setInterval(requestRefresh, AUTO_REFRESH_INTERVAL_MS)
+    const interval = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") requestRefresh()
+    }, AUTO_REFRESH_INTERVAL_MS)
     return () => window.clearInterval(interval)
   }, [autoRefreshEnabled, page, requestRefresh])
 
