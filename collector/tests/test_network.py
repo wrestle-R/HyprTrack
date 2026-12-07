@@ -101,7 +101,7 @@ class NetworkTests(unittest.TestCase):
                 mock.patch.object(network, "connect", side_effect=lambda path, **_: sqlite3.connect(path, timeout=0)),
                 mock.patch.object(network.TraceAccumulator, "flush", flush_with_one_lock),
             ):
-                network.capture(self.path, stop, ["eth0"])
+                network.capture(self.path, stop, ["eth0"], lambda: None)
         self.assertGreater(attempted[1], attempted[0])
         with database_connection(self.path) as db:
             self.assertEqual(db.execute("SELECT SUM(rx_bytes) FROM network_samples").fetchone(), (attempted[1],))
@@ -238,6 +238,32 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT id FROM activity_samples ORDER BY id").fetchall(), [(1,), (2,), (5,)])
             summaries = db.execute("SELECT day, seconds FROM activity_daily_summaries ORDER BY day").fetchall()
         self.assertEqual(summaries, [("2026-09-03", 2.0), ("2026-09-25", 60.0)])
+
+    def test_worker_only_advances_idle_maintenance_when_the_ist_cutoff_changes(self):
+        begin = int(datetime(2026, 10, 26, tzinfo=network.IST).timestamp())
+        now = begin
+        stop = mock.Mock(wraps=Event())
+        checkpoints = []
+
+        def advance_clock(_delay):
+            nonlocal now
+            with database_connection(self.path) as db:
+                checkpoints.append(db.execute("SELECT completed_at FROM history_maintenance").fetchone()[0])
+            now += 6 * 3600
+            if len(checkpoints) == 5:
+                stop.set()
+
+        stop.wait.side_effect = advance_clock
+        with (
+            mock.patch.object(network, "CAPTURE_PATH", Path(self.directory.name) / "missing"),
+            mock.patch.object(network, "time") as clock,
+            mock.patch.object(network, "datetime", wraps=datetime) as calendar,
+        ):
+            clock.time.side_effect = lambda: now
+            clock.monotonic.side_effect = lambda: now
+            calendar.now.side_effect = lambda _timezone: datetime.fromtimestamp(now, network.IST)
+            network.run_network_worker(self.path, stop)
+        self.assertEqual(checkpoints, [begin] * 4 + [begin + 86_400])
 
     def test_coverage_merges_contiguous_writes_but_keeps_gaps_and_ist_midnight(self):
         now = datetime(2026, 10, 26, 12, tzinfo=network.IST)

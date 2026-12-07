@@ -22,6 +22,7 @@ IST = timezone(timedelta(seconds=IST_OFFSET_SECONDS))
 SCHEMA_PATH = Path(__file__).with_name("network-schema.sql")
 CAPTURE_PATH = Path("/usr/local/libexec/hyprtrack/nethogs")
 FLUSH_SECONDS = 5
+COMPACTION_BATCH_SIZE = 5000
 MAX_FRAME_PROCESSES = 65536
 MAX_SQLITE_INTEGER = 2**63 - 1
 
@@ -77,7 +78,7 @@ def record_coverage(connection, start, end):
         start = boundary
 
 
-def compact_history(db_path, now=None, batch_size=5000):
+def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
     """Summarize then delete in ONE transaction. Retain 30 full IST days + today.
 
     Existing activity detail crossing the cutoff stays until its whole closed
@@ -311,7 +312,7 @@ class TraceAccumulator:
         self.pending.clear()
 
 
-def capture(db_path, stop_event, interfaces):
+def capture(db_path, stop_event, interfaces, maintain_history):
     # Fixed administrator-owned executable. Never sudo or execute an arbitrary
     # environment-provided command from the collector.
     process = subprocess.Popen(
@@ -323,7 +324,6 @@ def capture(db_path, stop_event, interfaces):
     flushed = previous_wall = int(time.time())
     last_frame = time.monotonic()
     next_flush = last_frame + FLUSH_SECONDS
-    next_maintenance = last_frame + 3600
     frame_seen = False
     buffer = b""
     try:
@@ -369,15 +369,7 @@ def capture(db_path, stop_event, interfaces):
                         # Bytes remain in pending until a transaction commits.
                     else:
                         flushed = now
-                        if monotonic >= next_maintenance:
-                            try:
-                                changed = compact_history(db_path)
-                            except sqlite3.OperationalError as error:
-                                if not database_busy(error):
-                                    raise
-                                next_maintenance = time.monotonic() + 60
-                            else:
-                                next_maintenance = time.monotonic() + (5 if changed >= 5000 else 3600)
+                        maintain_history()
                 if physical_interfaces() != interfaces:
                     raise OSError("Network interfaces changed; reconnecting capture.")
     finally:
@@ -400,14 +392,32 @@ def capture(db_path, stop_event, interfaces):
 def run_network_worker(db_path, stop_event):
     initialized = False
     next_maintenance = 0
+
+    def maintain_history():
+        nonlocal next_maintenance
+        timestamp = time.time()
+        if timestamp < next_maintenance:
+            return
+        now = datetime.fromtimestamp(timestamp, IST)
+        try:
+            changed = compact_history(db_path, now)
+        except sqlite3.OperationalError as error:
+            if not database_busy(error):
+                raise
+            next_maintenance = timestamp + 60
+        else:
+            if changed >= COMPACTION_BATCH_SIZE:
+                next_maintenance = timestamp + FLUSH_SECONDS
+            else:
+                next_midnight = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+                next_maintenance = next_midnight.timestamp()
+
     while not stop_event.is_set():
         try:
             if not initialized:
                 initialize(db_path)
                 initialized = True
-            if time.monotonic() >= next_maintenance:
-                changed = compact_history(db_path)
-                next_maintenance = time.monotonic() + (5 if changed >= 5000 else 3600)
+            maintain_history()
             if not CAPTURE_PATH.is_file() or not os.access(CAPTURE_PATH, os.X_OK):
                 set_status(db_path, "setup_required", "Set up the native collector to start recording internet usage.")
                 stop_event.wait(30)
@@ -418,7 +428,7 @@ def run_network_worker(db_path, stop_event):
                 stop_event.wait(5)
                 continue
             set_status(db_path, "starting", "Connecting to the native collector.")
-            capture(db_path, stop_event, interfaces)
+            capture(db_path, stop_event, interfaces, maintain_history)
         except (OSError, sqlite3.Error, ValueError) as error:
             # No native stdout/stderr is persisted: it may contain addresses.
             message = ("The usage database is busy or unavailable. Collection will retry."
