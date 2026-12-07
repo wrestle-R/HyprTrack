@@ -722,8 +722,12 @@ def _run(
 
     try:
         reconnect_delay = 0.25
+        checkpoint_interrupted = False
         while not stop_event.is_set():
             try:
+                if checkpoint_interrupted:
+                    tracker.interrupt()
+                    checkpoint_interrupted = False
                 listen_for_events(
                     tracker,
                     stop_event,
@@ -731,13 +735,18 @@ def _run(
                     clock,
                 )
                 reconnect_delay = 0.25
-            except (ConnectionError, OSError) as error:
+            except (OSError, sqlite3.OperationalError) as error:
+                if isinstance(error, sqlite3.OperationalError):
+                    code = getattr(error, "sqlite_errorcode", 0) & 0xFF
+                    if code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                        raise
+                    checkpoint_interrupted = True
+                    message = f"database is busy: {error}"
+                else:
+                    message = f"event socket unavailable: {error}"
                 if stop_event.is_set():
                     break
-                print(
-                    f"HyprTrack: event socket unavailable: {error}",
-                    file=sys.stderr,
-                )
+                print(f"HyprTrack: {message}", file=sys.stderr)
                 stop_event.wait(reconnect_delay)
                 reconnect_delay = min(
                     reconnect_delay * 2,
@@ -745,11 +754,16 @@ def _run(
                 )
     finally:
         stop_event.set()
-        tracker.close(clock.now())
-        if network_worker is not None:
-            network_worker.join(timeout=10)
-        for signum, handler in previous_handlers.items():
-            signal.signal(signum, handler)
+        try:
+            if checkpoint_interrupted:
+                tracker.interrupt()
+            else:
+                tracker.close(clock.now())
+        finally:
+            if network_worker is not None:
+                network_worker.join(timeout=10)
+            for signum, handler in previous_handlers.items():
+                signal.signal(signum, handler)
         print("HyprTrack stopped.", file=sys.stderr)
 
 

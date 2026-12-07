@@ -893,6 +893,43 @@ class HyprTrackTests(unittest.TestCase):
                 ).fetchone()
         self.assertGreaterEqual(datetime.fromisoformat(ended_at), datetime.fromisoformat(sampled_at))
 
+    def test_collector_recovers_after_a_locked_checkpoint(self):
+        hyprtrack = load_hyprtrack()
+        start = "2026-06-14T10:00:00.000+05:30"
+        resumed = "2026-06-14T10:00:20.000+05:30"
+        ended = "2026-06-14T10:00:30.000+05:30"
+        connect = sqlite3.connect
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "activity.db"
+            with contextlib.closing(connect(db_path)) as writer:
+                def locked_checkpoint(tracker, _stop, _interval, _clock):
+                    tracker.observe(("kitty", "Before lock"), start)
+                    writer.execute("BEGIN EXCLUSIVE")
+                    tracker.checkpoint("2026-06-14T10:00:15.000+05:30")
+
+                def resume_tracking(tracker, stop, _interval, _clock):
+                    tracker.observe(("code", "After lock"), resumed)
+                    stop.set()
+
+                readers = iter([locked_checkpoint, resume_tracking])
+                stop = mock.Mock(wraps=hyprtrack.Event())
+                stop.wait.side_effect = lambda _delay: writer.rollback()
+                with (
+                    mock.patch.dict(sys.modules, {"hyprtrack_network": None}),
+                    mock.patch.object(hyprtrack, "Event", return_value=stop),
+                    mock.patch.object(hyprtrack, "listen_for_events",
+                                      side_effect=lambda *args: next(readers)(*args)),
+                    mock.patch.object(sqlite3, "connect", side_effect=lambda path: connect(path, timeout=0)),
+                    mock.patch.object(hyprtrack, "datetime") as wall_clock,
+                ):
+                    wall_clock.now.return_value = datetime.fromisoformat(ended)
+                    hyprtrack.run(db_path)
+                rows = writer.execute(
+                    "SELECT window_full, sampled_at, ended_at FROM activity_samples ORDER BY id"
+                ).fetchall()
+        self.assertEqual(rows[0], ("Before lock", start, start))
+        self.assertEqual(rows[1], ("After lock", resumed, ended))
+
     def test_now_ist_preserves_milliseconds(self):
         hyprtrack = load_hyprtrack()
 
