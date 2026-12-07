@@ -488,7 +488,14 @@ class EventProcessor:
             for address, window in windows.items()
         }
         self.active_address: str | None = None
+        self.snapshot_pending = False
         self.recover_active = recover_active
+
+    @property
+    def needs_focus_snapshot(self) -> bool:
+        return self.snapshot_pending or (
+            self.active_address is not None and self.active_address not in self.windows
+        )
 
     def _observe(self, window: WindowInfo, observed_at: str) -> str:
         self.windows[window.address] = window
@@ -504,6 +511,7 @@ class EventProcessor:
         active: ActiveWindowResult,
         observed_at: str,
     ) -> None:
+        self.snapshot_pending = active.status == "error"
         if active.status == "none":
             self.active_address = None
             self.tracker.pause(observed_at)
@@ -516,6 +524,7 @@ class EventProcessor:
             return None
 
         if event_name == "activewindowv2":
+            self.snapshot_pending = False
             address = normalize_address(data)
             if not address:
                 self.active_address = None
@@ -525,7 +534,7 @@ class EventProcessor:
             if window is None and self.recover_active is not None:
                 window = self.recover_active(address)
             if window is None:
-                self.active_address = None
+                self.active_address = address
                 self.tracker.pause(observed_at)
                 return "paused"
             return self._observe(window, observed_at)
@@ -554,11 +563,10 @@ class EventProcessor:
             address = normalize_address(parts[0])
             app_class = parts[2]
             if address and app_class:
-                self.windows[address] = WindowInfo(
-                    address,
-                    app_class,
-                    parts[3],
-                )
+                window = WindowInfo(address, app_class, parts[3])
+                if address == self.active_address and address not in self.windows:
+                    return self._observe(window, observed_at)
+                self.windows[address] = window
             return None
 
         if event_name == "closewindow":
@@ -641,6 +649,7 @@ def listen_for_events(
         buffer = b""
         next_checkpoint = time.monotonic() + checkpoint_interval
         previous_wall = time.time()
+        previous_boot = time.clock_gettime(time.CLOCK_BOOTTIME)
         previous_monotonic = time.monotonic()
 
         while not stop_event.is_set():
@@ -654,8 +663,10 @@ def listen_for_events(
                 payload = None
 
             current_wall = time.time()
+            current_boot = time.clock_gettime(time.CLOCK_BOOTTIME)
             current_monotonic = time.monotonic()
-            if suspension_detected(
+            suspended = current_boot - previous_boot - (current_monotonic - previous_monotonic)
+            if suspended >= SUSPEND_GAP_SECONDS or suspension_detected(
                 previous_wall=previous_wall,
                 current_wall=current_wall,
                 previous_monotonic=previous_monotonic,
@@ -666,6 +677,7 @@ def listen_for_events(
                 tracker.interrupt()
                 return
             previous_wall = current_wall
+            previous_boot = current_boot
             previous_monotonic = current_monotonic
 
             if payload == b"":
@@ -682,6 +694,8 @@ def listen_for_events(
 
             now = time.monotonic()
             if now >= next_checkpoint:
+                if processor.needs_focus_snapshot:
+                    processor.bootstrap(query_active_window(), clock.now())
                 tracker.checkpoint(clock.now())
                 next_checkpoint = now + checkpoint_interval
     except OSError:

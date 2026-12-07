@@ -805,6 +805,18 @@ class HyprTrackTests(unittest.TestCase):
                 ).fetchone()
         self.assertEqual(row, ("aaa", focus_changed, focus_changed))
 
+    def test_late_window_metadata_starts_tracking_without_another_focus_event(self):
+        hyprtrack = load_hyprtrack()
+        appeared = "2026-06-14T10:00:01.000+05:30"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "activity.db"
+            processor = hyprtrack.EventProcessor(hyprtrack.ActivityTracker(db_path), {})
+            processor.handle("activewindowv2>>bbb", "2026-06-14T10:00:00.000+05:30")
+            processor.handle("openwindow>>bbb,1,code,New title", appeared)
+            with contextlib.closing(sqlite3.connect(db_path)) as connection:
+                rows = connection.execute("SELECT window_address, sampled_at FROM activity_samples").fetchall()
+        self.assertEqual(rows, [("bbb", appeared)])
+
     def test_socket_preserves_split_unicode_and_checkpoints_on_disconnect(self):
         hyprtrack = load_hyprtrack()
         first = "2026-06-14T10:00:00.000+05:30"
@@ -858,8 +870,10 @@ class HyprTrackTests(unittest.TestCase):
                 ]),
                 mock.patch.object(hyprtrack, "time") as clock_source,
             ):
-                clock_source.time.side_effect = [100.0, 700.0, 700.0, 700.0]
+                # Wall time stayed flat after RTC correction, but boot time advanced.
+                clock_source.time.return_value = 100.0
                 clock_source.monotonic.return_value = 10.0
+                clock_source.clock_gettime.side_effect = [100.0, 700.0, 700.0, 700.0]
                 hyprtrack.listen_for_events(tracker, stop, 15, clock)
                 with self.assertRaises(ConnectionError):
                     hyprtrack.listen_for_events(tracker, stop, 15, clock)
@@ -868,6 +882,35 @@ class HyprTrackTests(unittest.TestCase):
                     "SELECT window_address, sampled_at, ended_at FROM activity_samples ORDER BY id"
                 ).fetchall()
         self.assertEqual(rows, [("old", before, before), ("new", after, after)])
+
+    def test_checkpoint_recovers_when_the_first_focus_snapshot_fails(self):
+        hyprtrack = load_hyprtrack()
+        active = hyprtrack.WindowInfo("aaa", "kitty", "Existing window")
+        observed = "2026-06-14T10:00:15.000+05:30"
+        event_socket = mock.Mock()
+        event_socket.recv.side_effect = [hyprtrack.socket.timeout, b""]
+        clock = mock.Mock()
+        clock.now.return_value = observed
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "activity.db"
+            with (
+                mock.patch.object(hyprtrack.socket, "socket", return_value=event_socket),
+                mock.patch.object(hyprtrack, "hyprland_event_socket_path", return_value=Path("/fixture")),
+                mock.patch.object(hyprtrack, "query_clients", return_value={"aaa": active}),
+                mock.patch.object(hyprtrack, "query_active_window", side_effect=[
+                    hyprtrack.ActiveWindowResult("error"),
+                    hyprtrack.ActiveWindowResult("active", active),
+                ]),
+                mock.patch.object(hyprtrack, "time") as clock_source,
+                self.assertRaises(ConnectionError),
+            ):
+                clock_source.monotonic.side_effect = [0.0, 0.0, 0.0, 15.0, 15.0, 15.0, 15.0]
+                clock_source.time.side_effect = [100.0, 115.0, 115.0]
+                clock_source.clock_gettime.side_effect = [100.0, 115.0, 115.0]
+                hyprtrack.listen_for_events(hyprtrack.ActivityTracker(db_path), hyprtrack.Event(), 15, clock)
+            with contextlib.closing(sqlite3.connect(db_path)) as connection:
+                rows = connection.execute("SELECT window_address, sampled_at, ended_at FROM activity_samples").fetchall()
+        self.assertEqual(rows, [("aaa", observed, observed)])
 
     def test_shutdown_keeps_activity_ordered_when_wall_clock_moves_back(self):
         hyprtrack = load_hyprtrack()
