@@ -64,6 +64,16 @@ BROWSER_SUFFIXES = {
 BROWSER_CLASSES = frozenset(BROWSER_SUFFIXES)
 
 
+def database_busy(error: sqlite3.OperationalError) -> bool:
+    code = getattr(error, "sqlite_errorcode", None)
+    if code is not None:
+        return (code & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    # Python 3.10 exposes only SQLite's message.
+    return str(error).partition(":")[0] in (
+        "database is locked", "database table is locked", "database schema is locked"
+    )
+
+
 @dataclass(frozen=True)
 class WindowInfo:
     address: str
@@ -751,8 +761,7 @@ def _run(
                 reconnect_delay = 0.25
             except (OSError, sqlite3.OperationalError) as error:
                 if isinstance(error, sqlite3.OperationalError):
-                    code = getattr(error, "sqlite_errorcode", 0) & 0xFF
-                    if code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                    if not database_busy(error):
                         raise
                     checkpoint_interrupted = True
                     message = f"database is busy: {error}"

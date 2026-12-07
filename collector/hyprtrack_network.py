@@ -31,9 +31,13 @@ def connect(db_path, timeout=5):
     return sqlite3.connect(db_path, timeout=timeout)
 
 
-def database_busy(error):
-    return (getattr(error, "sqlite_errorcode", 0) & 0xFF) in (
-        sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED
+def database_busy(error: sqlite3.OperationalError) -> bool:
+    code = getattr(error, "sqlite_errorcode", None)
+    if code is not None:
+        return (code & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    # Python 3.10 exposes only SQLite's message.
+    return str(error).partition(":")[0] in (
+        "database is locked", "database table is locked", "database schema is locked"
     )
 
 
