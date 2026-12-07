@@ -68,3 +68,13 @@ if [[ ! -f "$APPDIR/hyprtrack-desktop.png" ]]; then
   echo "Root AppImage icon was not staged"
   exit 1
 fi
+
+ICON="usr/share/icons/hicolor/128x128/apps/hyprtrack-desktop.png"
+ROOT_ICON="$APPDIR/hyprtrack-desktop.png"
+ln -sf "$ICON" "$ROOT_ICON"
+"$ROOT_DIR/scripts/build-linux-release.sh" --patch-appdir "$APPDIR"
+
+if [[ ! -L "$ROOT_ICON" || ! "$ROOT_ICON" -ef "$APPDIR/$ICON" ]]; then
+  echo "Existing AppImage icon symlink did not survive repacking"
+  exit 1
+fi

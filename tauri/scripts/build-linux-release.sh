@@ -55,7 +55,10 @@ APP_RUN
     if [[ -n "$icon_name" && "$icon_name" != /* ]]; then
       icon_path="$(find "$appdir/usr/share/icons" -type f \( -name "$icon_name.png" -o -name "$icon_name.svg" -o -name "$icon_name.xpm" \) | sort | head -n 1)"
       if [[ -n "$icon_path" ]]; then
-        cp -f "$icon_path" "$appdir/$(basename "$icon_path")"
+        local root_icon="$appdir/$(basename "$icon_path")"
+        if [[ ! "$icon_path" -ef "$root_icon" ]]; then
+          cp -f "$icon_path" "$root_icon"
+        fi
       fi
     fi
   fi
