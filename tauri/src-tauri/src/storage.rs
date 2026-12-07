@@ -56,6 +56,11 @@ pub fn initialize_database(database_path: &Path) -> Result<(), String> {
     connection
         .execute_batch(NETWORK_SCHEMA)
         .map_err(|error| error.to_string())?;
+    connection
+        .execute_batch(
+            "CREATE INDEX IF NOT EXISTS activity_samples_by_start ON activity_samples(sampled_at);",
+        )
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 

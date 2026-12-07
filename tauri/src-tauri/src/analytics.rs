@@ -1299,19 +1299,19 @@ fn calculate_last_hour_coverage(
 
 fn calculate_streak(connection: &Connection, end: &DateTime<FixedOffset>) -> Result<usize, String> {
     let mut statement = connection
-        .prepare(
-            "SELECT MIN(sampled_at) FROM activity_samples
-             WHERE sampled_at <= ?
-             GROUP BY substr(sampled_at, 1, 10)",
-        )
+        .prepare("SELECT MAX(sampled_at) FROM activity_samples WHERE sampled_at <= ?")
         .map_err(|error| error.to_string())?;
-    let dates = statement
-        .query_map([format_seconds(*end)], |row| row.get::<_, String>(0))
-        .map_err(|error| error.to_string())?;
+    let mut before = format_seconds(*end);
     let mut days = Vec::new();
-    for date in dates {
-        let timestamp = date.map_err(|error| error.to_string())?;
-        days.push(parse_time(&timestamp)?.date_naive());
+    while let Some(timestamp) = statement
+        .query_row([&before], |row| row.get::<_, Option<String>>(0))
+        .map_err(|error| error.to_string())?
+    {
+        let day = parse_time(&timestamp)?.date_naive();
+        days.push(day);
+        // RFC3339 uses a date prefix, so the bare date bounds the search to
+        // previous days. This lets SQLite seek past every row on this day.
+        before = day.format("%Y-%m-%d").to_string();
     }
     let has_archive: bool = connection
         .query_row(
