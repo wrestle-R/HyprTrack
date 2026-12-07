@@ -124,39 +124,50 @@ def compact_history(db_path, now=None, batch_size=5000):
             "SELECT started_at, ended_at FROM network_coverage WHERE ended_at<=? LIMIT ?",
             (cutoff_ts, batch_size),
         ).fetchall()
+        covered_seconds = defaultdict(int)
         for start, end in coverage:
             for day, seconds in day_parts(start, end):
-                connection.execute(
-                    "INSERT INTO network_daily_coverage VALUES (?, ?) ON CONFLICT(day) "
-                    "DO UPDATE SET observed_seconds=observed_seconds+excluded.observed_seconds",
-                    (day, int(seconds)),
-                )
-            connection.execute("DELETE FROM network_coverage WHERE started_at=?", (start,))
+                covered_seconds[day] += int(seconds)
+        connection.executemany(
+            "INSERT INTO network_daily_coverage VALUES (?, ?) ON CONFLICT(day) "
+            "DO UPDATE SET observed_seconds=observed_seconds+excluded.observed_seconds",
+            covered_seconds.items(),
+        )
+        connection.executemany("DELETE FROM network_coverage WHERE started_at=?", ((start,) for start, _ in coverage))
 
         table_exists = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE name='activity_samples'"
         ).fetchone()
-        activity_count = 0
+        activity_rows = []
         if table_exists:
-            old = connection.execute(
-                "SELECT id, sampled_at, ended_at, last_seen_at, app_class FROM activity_samples "
+            # SQLite interprets offset-free timestamps as UTC. Use a wide
+            # cutoff here and validate the exact IST boundary after parsing.
+            candidates = connection.execute(
+                "SELECT id, sampled_at, ended_at, app_class FROM activity_samples "
                 "WHERE julianday(sampled_at)<julianday(?) AND "
                 "(ended_at IS NOT NULL OR last_seen_at IS NULL) "
-                "ORDER BY sampled_at LIMIT ?", (cutoff.isoformat(), batch_size)
-            ).fetchall()
-            for rowid, start_text, end_text, seen, app in old:
-                try:
-                    start = datetime.fromisoformat(start_text)
-                    if start.tzinfo is None:
-                        start = start.replace(tzinfo=IST)
-                    end = datetime.fromisoformat(end_text) if end_text else start + timedelta(minutes=1)
-                    if end.tzinfo is None:
-                        end = end.replace(tzinfo=IST)
-                    if end > cutoff or end < start:
+                "ORDER BY id", (cutoff.replace(tzinfo=None).isoformat(),)
+            )
+            # Malformed and open rows cannot consume the deletion batch.
+            with contextlib.closing(candidates):
+                for rowid, start_text, end_text, app in candidates:
+                    if 0 <= batch_size <= len(activity_rows):
+                        break
+                    try:
+                        start = datetime.fromisoformat(start_text)
+                        if start.tzinfo is None:
+                            start = start.replace(tzinfo=IST)
+                        end = datetime.fromisoformat(end_text) if end_text is not None else start + timedelta(minutes=1)
+                        if end.tzinfo is None:
+                            end = end.replace(tzinfo=IST)
+                        if start >= cutoff or end > cutoff or end < start:
+                            continue
+                        activity_rows.append((rowid, start.timestamp(), end.timestamp(), app))
+                    except (ValueError, TypeError, OverflowError):
                         continue
-                except (ValueError, TypeError, OverflowError):
-                    continue
-                for day, seconds in day_parts(start.timestamp(), end.timestamp()):
+
+            for rowid, start, end, app in activity_rows:
+                for day, seconds in day_parts(start, end):
                     connection.execute(
                         "INSERT INTO activity_daily_summaries VALUES (?, ?, ?, 1) "
                         "ON CONFLICT(day, app_class) DO UPDATE SET "
@@ -165,12 +176,11 @@ def compact_history(db_path, now=None, batch_size=5000):
                     )
                 # A successful INSERT and DELETE share the same durable commit.
                 connection.execute("DELETE FROM activity_samples WHERE id=?", (rowid,))
-                activity_count += 1
         connection.execute(
             "INSERT OR REPLACE INTO history_maintenance VALUES (1, ?, ?)",
             (cutoff.isoformat(), int(now.timestamp())),
         )
-        return len(rows) + len(coverage) + activity_count
+        return len(rows) + len(coverage) + len(activity_rows)
 
 
 APP_ALIASES = {

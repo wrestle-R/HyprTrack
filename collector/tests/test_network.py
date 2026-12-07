@@ -221,6 +221,24 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT sampled_at FROM network_samples").fetchone()[0], cutoff)
             self.assertEqual(connection.execute("SELECT day FROM network_daily_summaries").fetchone()[0], "2026-09-25")
 
+    def test_retention_preserves_malformed_rows_and_keeps_archiving_eligible_rows(self):
+        now = datetime(2026, 10, 26, 12, tzinfo=network.IST)
+        with database_connection(self.path) as db:
+            db.executemany("INSERT INTO activity_samples VALUES (?, ?, ?, NULL, 'zen')", [
+                (1, "2026-09-01T12:00:00+05:30", "invalid end"),
+                (2, "2026-09-02T12:00:00+05:30", ""),
+                (3, "2026-09-03T12:00:00+05:30", "2026-09-03T12:00:02+05:30"),
+                (4, "2026-09-25T22:00:00", None),
+                (5, "2026-09-25T23:59:30+05:30", None),
+            ])
+        self.assertEqual(network.compact_history(self.path, now, batch_size=1), 1)
+        self.assertEqual(network.compact_history(self.path, now, batch_size=1), 1)
+        self.assertEqual(network.compact_history(self.path, now, batch_size=1), 0)
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT id FROM activity_samples ORDER BY id").fetchall(), [(1,), (2,), (5,)])
+            summaries = db.execute("SELECT day, seconds FROM activity_daily_summaries ORDER BY day").fetchall()
+        self.assertEqual(summaries, [("2026-09-03", 2.0), ("2026-09-25", 60.0)])
+
     def test_coverage_merges_contiguous_writes_but_keeps_gaps_and_ist_midnight(self):
         now = datetime(2026, 10, 26, 12, tzinfo=network.IST)
         start = int(datetime(2026, 9, 25, 23, 59, 50, tzinfo=network.IST).timestamp())
