@@ -25,9 +25,7 @@ export type RankedApplication = {
 export type ApplicationUsage = RankedApplication & {
   share: number
   sessionCount: number
-  firstSeen: string
   lastSeen: string
-  recentSessions: ActivitySession[]
 }
 
 export type TimelinePoint = {

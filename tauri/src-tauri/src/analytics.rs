@@ -253,9 +253,7 @@ pub struct ApplicationUsage {
     pub minutes: f64,
     pub share: f64,
     pub session_count: usize,
-    pub first_seen: String,
     pub last_seen: String,
-    pub recent_sessions: Vec<ActivitySession>,
 }
 
 #[derive(Clone, Serialize)]
@@ -403,14 +401,6 @@ fn parse_time(value: &str) -> Result<DateTime<FixedOffset>, String> {
 
 fn format_seconds(value: DateTime<FixedOffset>) -> String {
     value.format("%Y-%m-%dT%H:%M:%S%:z").to_string()
-}
-
-fn format_original_precision(value: DateTime<FixedOffset>, source: &str) -> String {
-    if source.contains('.') {
-        value.format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string()
-    } else {
-        format_seconds(value)
-    }
 }
 
 fn open_database(database_path: &str) -> Result<Connection, String> {
@@ -620,48 +610,49 @@ fn round_minutes(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
-fn build_sessions(samples: &[ActivitySample]) -> Vec<ActivitySession> {
-    let mut ordered = samples.to_vec();
+fn samples_by_time(samples: &[ActivitySample]) -> Vec<&ActivitySample> {
+    let mut ordered: Vec<_> = samples.iter().collect();
     ordered.sort_by_key(|sample| sample.sampled_at.timestamp_millis());
-    let mut sessions: Vec<ActivitySession> = Vec::new();
+    ordered
+}
 
-    for sample in ordered {
+fn continues_session(previous: &ActivitySample, current: &ActivitySample) -> bool {
+    if previous.app_class != current.app_class || previous.window_title != current.window_title {
+        return false;
+    }
+    let end = previous
+        .ended_at
+        .unwrap_or_else(|| add_minute(&previous.sampled_at));
+    // Session boundaries have always used the preceding end at second precision.
+    let end_millis = end.timestamp_millis().div_euclid(1000) * 1000;
+    current.sampled_at.timestamp_millis() - end_millis <= 90_000
+}
+
+fn build_sessions(samples: &[ActivitySample]) -> Vec<ActivitySession> {
+    let mut sessions: Vec<ActivitySession> = Vec::new();
+    let mut previous = None;
+
+    for sample in samples_by_time(samples) {
         let end = sample
             .ended_at
             .unwrap_or_else(|| add_minute(&sample.sampled_at));
-        let is_continuation = sessions.last().is_some_and(|current| {
-            if current.app_class != sample.app_class || current.window_title != sample.window_title
-            {
-                return false;
-            }
-            let current_end = parse_time(&current.end_at).ok();
-            current_end
-                .map(|value| {
-                    sample.sampled_at.timestamp_millis() - value.timestamp_millis() <= 90_000
-                })
-                .unwrap_or(false)
-        });
-
-        if is_continuation {
+        if previous.is_some_and(|prior| continues_session(prior, sample)) {
             let current = sessions.last_mut().expect("session exists");
             current.sample_count += 1;
             current.duration_minutes =
-                round_minutes(current.duration_minutes + sample_minutes(&sample));
-            current.end_at = format_original_precision(end, &current.end_at);
+                round_minutes(current.duration_minutes + sample_minutes(sample));
+            current.end_at = format_seconds(end);
         } else {
-            let duration_minutes = round_minutes(sample_minutes(&sample));
             sessions.push(ActivitySession {
-                start_at: format_original_precision(
-                    sample.sampled_at,
-                    &format_seconds(sample.sampled_at),
-                ),
-                end_at: format_original_precision(end, &format_seconds(end)),
-                app_class: sample.app_class,
-                window_title: sample.window_title,
-                duration_minutes,
+                start_at: format_seconds(sample.sampled_at),
+                end_at: format_seconds(end),
+                app_class: sample.app_class.clone(),
+                window_title: sample.window_title.clone(),
+                duration_minutes: round_minutes(sample_minutes(sample)),
                 sample_count: 1,
             });
         }
+        previous = Some(sample);
     }
 
     sessions
@@ -1147,19 +1138,20 @@ fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
             )
         })
         .collect();
-    let mut recent_by_application = vec![Vec::new(); entries.len()];
-    for session in build_sessions(samples).into_iter().rev() {
-        let position = positions[&(session.app_class.as_str(), session.window_title.as_str())];
-        let recent = &mut recent_by_application[position];
-        if recent.len() < 5 {
-            recent.push(session);
+    let mut counts = vec![0; entries.len()];
+    let mut previous = None;
+    for sample in samples_by_time(samples) {
+        if previous.is_none_or(|prior| !continues_session(prior, sample)) {
+            let position = positions[&(sample.app_class.as_str(), sample.window_title.as_str())];
+            counts[position] = (counts[position] + 1).min(5);
         }
+        previous = Some(sample);
     }
 
     let mut applications = entries
         .into_iter()
-        .zip(recent_by_application)
-        .map(|(usage, recent_sessions)| ApplicationUsage {
+        .zip(counts)
+        .map(|(usage, session_count)| ApplicationUsage {
             window_title: usage.first.window_title.clone(),
             app_class: usage.first.app_class.clone(),
             minutes: round_minutes(usage.minutes),
@@ -1168,10 +1160,8 @@ fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
             } else {
                 ((usage.minutes / total_minutes) * 10_000.0).round() / 100.0
             },
-            session_count: recent_sessions.len(),
-            first_seen: format_seconds(usage.first.sampled_at),
+            session_count,
             last_seen: format_seconds(usage.last_seen),
-            recent_sessions,
         })
         .collect::<Vec<_>>();
 
@@ -1813,6 +1803,131 @@ mod tests {
         assert_eq!(rhythm.len(), 24);
         assert_eq!(rhythm[9].tracked_minutes, 30.0);
         assert_eq!(rhythm[9].focused_minutes, 30.0);
+    }
+
+    #[test]
+    fn sessions_sort_samples_and_measure_gaps_from_whole_second_ends() {
+        let samples = [
+            ("09:05:00.001", "09:05:30.401"),
+            ("09:00:00.125", "09:01:00.875"),
+            ("09:02:30.000", "09:03:30.875"),
+        ]
+        .map(|(start, end)| ActivitySample {
+            sampled_at: parse_time(&format!("2026-06-14T{start}+05:30")).unwrap(),
+            ended_at: Some(parse_time(&format!("2026-06-14T{end}+05:30")).unwrap()),
+            app_class: "editor".into(),
+            window_title: "Document".into(),
+        });
+
+        let sessions = build_sessions(&samples);
+        let history: Vec<_> = sessions
+            .iter()
+            .map(|session| {
+                (
+                    session.start_at.as_str(),
+                    session.end_at.as_str(),
+                    session.sample_count,
+                    session.duration_minutes,
+                )
+            })
+            .collect();
+        assert_eq!(
+            history,
+            [
+                (
+                    "2026-06-14T09:00:00+05:30",
+                    "2026-06-14T09:03:30+05:30",
+                    2,
+                    2.02
+                ),
+                (
+                    "2026-06-14T09:05:00+05:30",
+                    "2026-06-14T09:05:30+05:30",
+                    1,
+                    0.51
+                ),
+            ]
+        );
+        let applications = build_applications(&samples);
+        assert_eq!(applications[0].session_count, 2);
+        assert_eq!(applications[0].minutes, 2.53);
+    }
+
+    #[test]
+    fn applications_cap_interleaved_sessions_and_keep_ongoing_activity() {
+        let directory = tempdir().unwrap();
+        let database = directory.path().join("hyprtrack.db");
+        initialize_database(&database).unwrap();
+        let connection = Connection::open(&database).unwrap();
+        let day = (Utc::now().with_timezone(&ist()) - Duration::days(1)).date_naive();
+        let start = parse_time(&format!("{day}T09:00:00+05:30")).unwrap();
+        let mut insert = connection
+            .prepare("INSERT INTO activity_samples (sampled_at, app_class, window_title, window_full, ended_at, last_seen_at) VALUES (?1, ?2, ?3, ?3, ?4, ?5)")
+            .unwrap();
+        for minute in 0..6 {
+            let draft = start + Duration::minutes(minute);
+            let preview = draft + Duration::seconds(30);
+            for (begin, title) in [(preview, "Preview"), (draft, "Draft 1")] {
+                insert
+                    .execute((
+                        format_seconds(begin),
+                        "editor",
+                        title,
+                        format_seconds(begin + Duration::seconds(30)),
+                        Option::<String>::None,
+                    ))
+                    .unwrap();
+            }
+        }
+        let ongoing = start + Duration::minutes(6);
+        let checkpoint = ongoing + Duration::seconds(20);
+        insert
+            .execute((
+                format_seconds(ongoing),
+                "viewer",
+                "Preview",
+                Option::<String>::None,
+                format_seconds(checkpoint),
+            ))
+            .unwrap();
+
+        let rules = [MappingRule {
+            _id: "draft".into(),
+            match_text: "Draft".into(),
+            display_label: "Document".into(),
+            enabled: true,
+            is_default: false,
+        }];
+        let path = database.to_str().unwrap();
+        let applications = read_applications(path, "7d", None, &rules).unwrap();
+        let rows: Vec<_> = applications
+            .items
+            .iter()
+            .map(|item| {
+                (
+                    item.app_class.as_str(),
+                    item.window_title.as_str(),
+                    item.session_count,
+                    item.minutes,
+                    item.share,
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("editor", "Document", 5, 3.0, 47.37),
+                ("editor", "Preview", 5, 3.0, 47.37),
+                ("viewer", "Preview", 1, 0.33, 5.26),
+            ]
+        );
+        assert_eq!(applications.items[2].last_seen, format_seconds(checkpoint));
+        let history = read_activity(path, "7d", None, None, 1, 25, &rules).unwrap();
+        assert_eq!(history.pagination.total_items, 13);
+        assert_eq!(history.sessions[0].app_class, "viewer");
+        assert_eq!(history.sessions[0].start_at, format_seconds(ongoing));
+        assert_eq!(history.sessions[0].end_at, format_seconds(checkpoint));
+        assert_eq!(history.sessions[0].duration_minutes, 0.33);
     }
 
     #[test]
