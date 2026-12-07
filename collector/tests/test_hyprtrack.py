@@ -784,6 +784,115 @@ class HyprTrackTests(unittest.TestCase):
 
         recovery.assert_called_once_with("missing")
 
+    def test_unresolved_focus_ends_the_previous_window_at_the_event(self):
+        hyprtrack = load_hyprtrack()
+        first = "2026-06-14T10:00:00.100+05:30"
+        focus_changed = "2026-06-14T10:00:01.000+05:30"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "activity.db"
+            tracker = hyprtrack.ActivityTracker(db_path)
+            processor = hyprtrack.EventProcessor(
+                tracker,
+                {"aaa": hyprtrack.WindowInfo("aaa", "zen", "Previous")},
+                recover_active=lambda _address: None,
+            )
+            processor.handle("activewindowv2>>aaa", first)
+            processor.handle("activewindowv2>>bbb", focus_changed)
+            tracker.checkpoint("2026-06-14T10:00:15.000+05:30")
+            with contextlib.closing(sqlite3.connect(db_path)) as connection:
+                row = connection.execute(
+                    "SELECT window_address, ended_at, last_seen_at FROM activity_samples"
+                ).fetchone()
+        self.assertEqual(row, ("aaa", focus_changed, focus_changed))
+
+    def test_socket_preserves_split_unicode_and_checkpoints_on_disconnect(self):
+        hyprtrack = load_hyprtrack()
+        first = "2026-06-14T10:00:00.000+05:30"
+        changed = "2026-06-14T10:00:01.000+05:30"
+        native_socket = mock.Mock()
+        native_socket.recv.side_effect = [b"windowtitlev2>>aaa,Caf\xc3", b"\xa9\n", b""]
+        window = hyprtrack.WindowInfo("aaa", "zen", "Previous")
+        clock = mock.Mock()
+        clock.now.side_effect = [first, changed]
+        stop = hyprtrack.Event()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "activity.db"
+            tracker = hyprtrack.ActivityTracker(db_path)
+            with (
+                mock.patch.object(hyprtrack.socket, "socket", return_value=native_socket),
+                mock.patch.object(hyprtrack, "hyprland_event_socket_path", return_value=Path("/fixture")),
+                mock.patch.object(hyprtrack, "query_clients", return_value={"aaa": window}),
+                mock.patch.object(hyprtrack, "query_active_window", return_value=hyprtrack.ActiveWindowResult("active", window)),
+                self.assertRaises(ConnectionError),
+            ):
+                hyprtrack.listen_for_events(tracker, stop, 15, clock)
+            with contextlib.closing(sqlite3.connect(db_path)) as connection:
+                rows = connection.execute(
+                    "SELECT window_full, sampled_at, ended_at FROM activity_samples ORDER BY id"
+                ).fetchall()
+        self.assertEqual(rows, [("Previous", first, changed), ("Café", changed, changed)])
+
+    def test_suspend_reopens_the_event_socket_before_attributing_resume(self):
+        hyprtrack = load_hyprtrack()
+        before = "2026-06-14T10:00:00.000+05:30"
+        after = "2026-06-14T10:10:00.000+05:30"
+        old_socket = mock.Mock()
+        old_socket.recv.return_value = b"activewindowv2>>old\n"
+        new_socket = mock.Mock()
+        new_socket.recv.return_value = b""
+        remembered = hyprtrack.WindowInfo("old", "zen", "Before suspend")
+        resumed = hyprtrack.WindowInfo("new", "kitty", "After resume")
+        clock = mock.Mock()
+        clock.now.side_effect = [before, after]
+        stop = hyprtrack.Event()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "activity.db"
+            tracker = hyprtrack.ActivityTracker(db_path)
+            with (
+                mock.patch.object(hyprtrack.socket, "socket", side_effect=[old_socket, new_socket]),
+                mock.patch.object(hyprtrack, "hyprland_event_socket_path", return_value=Path("/fixture")),
+                mock.patch.object(hyprtrack, "query_clients", return_value={"old": remembered, "new": resumed}),
+                mock.patch.object(hyprtrack, "query_active_window", side_effect=[
+                    hyprtrack.ActiveWindowResult("active", remembered),
+                    hyprtrack.ActiveWindowResult("active", resumed),
+                ]),
+                mock.patch.object(hyprtrack, "time") as clock_source,
+            ):
+                clock_source.time.side_effect = [100.0, 700.0, 700.0, 700.0]
+                clock_source.monotonic.return_value = 10.0
+                hyprtrack.listen_for_events(tracker, stop, 15, clock)
+                with self.assertRaises(ConnectionError):
+                    hyprtrack.listen_for_events(tracker, stop, 15, clock)
+            with contextlib.closing(sqlite3.connect(db_path)) as connection:
+                rows = connection.execute(
+                    "SELECT window_address, sampled_at, ended_at FROM activity_samples ORDER BY id"
+                ).fetchall()
+        self.assertEqual(rows, [("old", before, before), ("new", after, after)])
+
+    def test_shutdown_keeps_activity_ordered_when_wall_clock_moves_back(self):
+        hyprtrack = load_hyprtrack()
+        before = datetime.fromisoformat("2026-06-14T10:00:10+05:30")
+        after = datetime.fromisoformat("2026-06-14T10:00:05+05:30")
+
+        def record_until_stop(tracker, stop, _checkpoint_interval, clock):
+            tracker.observe(("kitty", "Previous"), clock.now(), address="aaa")
+            stop.set()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "activity.db"
+            with (
+                mock.patch.object(hyprtrack, "listen_for_events", side_effect=record_until_stop),
+                mock.patch.object(hyprtrack, "datetime") as wall_clock,
+                mock.patch.dict(sys.modules, {"hyprtrack_network": None}),
+            ):
+                wall_clock.now.side_effect = [before, after]
+                hyprtrack.run(db_path)
+            with contextlib.closing(sqlite3.connect(db_path)) as connection:
+                sampled_at, ended_at = connection.execute(
+                    "SELECT sampled_at, ended_at FROM activity_samples"
+                ).fetchone()
+        self.assertGreaterEqual(datetime.fromisoformat(ended_at), datetime.fromisoformat(sampled_at))
+
     def test_now_ist_preserves_milliseconds(self):
         hyprtrack = load_hyprtrack()
 

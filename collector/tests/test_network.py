@@ -137,7 +137,7 @@ class NetworkTests(unittest.TestCase):
         )
         capture.chmod(0o755)
 
-        def screen_events(tracker, stop, checkpoint_interval):
+        def screen_events(tracker, stop, checkpoint_interval, _clock):
             tracker.observe(("code", "Existing screen behavior"), collector.now_ist(), address="abc")
             deadline = time.monotonic() + 4
             while time.monotonic() < deadline:
@@ -168,7 +168,7 @@ class NetworkTests(unittest.TestCase):
                 raise ImportError("missing companion")
             return original_import(name, *args, **kwargs)
 
-        def screen_events(tracker, stop, checkpoint_interval):
+        def screen_events(tracker, stop, checkpoint_interval, _clock):
             tracker.observe(("code", "Screen time survives"), collector.now_ist(), address="abc")
             tracker.checkpoint(collector.now_ist())
             stop.set()

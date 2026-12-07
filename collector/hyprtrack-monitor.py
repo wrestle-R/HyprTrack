@@ -23,6 +23,7 @@ CHECKPOINT_INTERVAL = 15
 MAX_RECONNECT_DELAY = 5.0
 SUSPEND_GAP_SECONDS = 5.0
 HYPRCTL_TIMEOUT = 5
+MAX_EVENT_LINE_BYTES = 2**20
 IST = timezone(timedelta(hours=5, minutes=30), name="IST")
 APP_LABELS = {
     "code": "VS Code",
@@ -524,7 +525,9 @@ class EventProcessor:
             if window is None and self.recover_active is not None:
                 window = self.recover_active(address)
             if window is None:
-                return None
+                self.active_address = None
+                self.tracker.pause(observed_at)
+                return "paused"
             return self._observe(window, observed_at)
 
         if event_name == "windowtitlev2":
@@ -623,19 +626,19 @@ def listen_for_events(
     tracker: ActivityTracker,
     stop_event: Event,
     checkpoint_interval: int,
+    clock: EventClock,
 ) -> None:
     event_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     event_socket.settimeout(1.0)
     try:
         event_socket.connect(str(hyprland_event_socket_path()))
-        clock = EventClock()
         processor = EventProcessor(
             tracker,
             query_clients(),
             recover_active=recover_active_window,
         )
         processor.bootstrap(query_active_window(), clock.now())
-        buffer = ""
+        buffer = b""
         next_checkpoint = time.monotonic() + checkpoint_interval
         previous_wall = time.time()
         previous_monotonic = time.monotonic()
@@ -658,30 +661,32 @@ def listen_for_events(
                 previous_monotonic=previous_monotonic,
                 current_monotonic=current_monotonic,
             ):
+                # Reconnect before taking a new snapshot. Queued events from
+                # before suspend must not override the current active window.
                 tracker.interrupt()
-                processor = EventProcessor(
-                    tracker,
-                    query_clients(),
-                    recover_active=recover_active_window,
-                )
-                processor.bootstrap(query_active_window(), clock.now())
-                next_checkpoint = current_monotonic + checkpoint_interval
+                return
             previous_wall = current_wall
             previous_monotonic = current_monotonic
 
             if payload == b"":
                 raise ConnectionError("Hyprland event socket disconnected.")
             if payload:
-                buffer += payload.decode("utf-8", errors="replace")
-
-            while "\n" in buffer:
-                line, buffer = buffer.split("\n", 1)
-                processor.handle(line, clock.now())
+                lines = (buffer + payload).split(b"\n")
+                buffer = lines.pop()
+                if len(buffer) > MAX_EVENT_LINE_BYTES:
+                    raise OSError("Hyprland sent an oversized event.")
+                for line in lines:
+                    if len(line) > MAX_EVENT_LINE_BYTES:
+                        raise OSError("Hyprland sent an oversized event.")
+                    processor.handle(line.decode("utf-8", errors="replace"), clock.now())
 
             now = time.monotonic()
             if now >= next_checkpoint:
                 tracker.checkpoint(clock.now())
                 next_checkpoint = now + checkpoint_interval
+    except OSError:
+        tracker.interrupt()
+        raise
     finally:
         event_socket.close()
 
@@ -692,6 +697,7 @@ def _run(
 ) -> None:
     recover_interrupted_activity(db_path)
     tracker = ActivityTracker(db_path)
+    clock = EventClock()
     stop_event = Event()
     previous_handlers: dict[int, object] = {}
 
@@ -722,6 +728,7 @@ def _run(
                     tracker,
                     stop_event,
                     checkpoint_interval,
+                    clock,
                 )
                 reconnect_delay = 0.25
             except (ConnectionError, OSError) as error:
@@ -731,23 +738,14 @@ def _run(
                     f"HyprTrack: event socket unavailable: {error}",
                     file=sys.stderr,
                 )
-                wait_wall = time.time()
-                wait_monotonic = time.monotonic()
                 stop_event.wait(reconnect_delay)
-                if suspension_detected(
-                    previous_wall=wait_wall,
-                    current_wall=time.time(),
-                    previous_monotonic=wait_monotonic,
-                    current_monotonic=time.monotonic(),
-                ):
-                    tracker.interrupt()
                 reconnect_delay = min(
                     reconnect_delay * 2,
                     MAX_RECONNECT_DELAY,
                 )
     finally:
         stop_event.set()
-        tracker.close(now_ist())
+        tracker.close(clock.now())
         if network_worker is not None:
             network_worker.join(timeout=10)
         for signum, handler in previous_handlers.items():
