@@ -25,10 +25,14 @@ MAX_FRAME_PROCESSES = 65536
 MAX_SQLITE_INTEGER = 2**63 - 1
 
 
-def connect(db_path):
-    connection = sqlite3.connect(db_path, timeout=5)
-    connection.execute("PRAGMA busy_timeout=5000")
-    return connection
+def connect(db_path, timeout=5):
+    return sqlite3.connect(db_path, timeout=timeout)
+
+
+def database_busy(error):
+    return (getattr(error, "sqlite_errorcode", 0) & 0xFF) in (
+        sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED
+    )
 
 
 def initialize(db_path):
@@ -262,10 +266,10 @@ class TraceAccumulator:
         self.previous = self.frame
         self.frame = {}
 
-    def flush(self, db_path, start, end):
+    def flush(self, db_path, start, end, *, timeout=5):
         # Store point measurements at their observation time, not invented times
         # within the sample interval. Coverage independently represents true zero.
-        with contextlib.closing(connect(db_path)) as connection, connection:
+        with contextlib.closing(connect(db_path, timeout=timeout)) as connection, connection:
             for (app_id, label, scope), (rx, tx) in self.pending.items():
                 if rx or tx:
                     connection.execute(
@@ -289,10 +293,10 @@ def capture(db_path, stop_event, interfaces):
         env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
     )
     accumulator = TraceAccumulator()
-    started = int(time.time())
-    flushed = started
+    flushed = previous_wall = int(time.time())
     last_frame = time.monotonic()
-    next_maintenance = time.monotonic() + 3600
+    next_flush = last_frame + FLUSH_SECONDS
+    next_maintenance = last_frame + 3600
     frame_seen = False
     buffer = b""
     try:
@@ -320,38 +324,54 @@ def capture(db_path, stop_event, interfaces):
                                 accumulator.observe(row)
                                 if len(accumulator.frame) > MAX_FRAME_PROCESSES:
                                     raise OSError("Capture process limit reached; restarting counters.")
-                if process.poll() is not None or time.monotonic() - last_frame > 15:
+                monotonic = time.monotonic()
+                if process.poll() is not None or monotonic - last_frame > 15:
                     raise OSError("Capture heartbeat stopped. Check network permissions and interfaces.")
                 now = int(time.time())
-                if frame_seen and now - flushed >= FLUSH_SECONDS:
-                    if now - flushed > 15:  # suspend/clock jump: do not invent covered time
-                        flushed = now
-                    accumulator.flush(db_path, flushed, now)
+                if not 0 <= now - previous_wall <= 15:
+                    # Suspend or clock step. Leave a gap instead of inventing coverage.
                     flushed = now
-                    if time.monotonic() >= next_maintenance:
-                        changed = compact_history(db_path)
-                        next_maintenance = time.monotonic() + (5 if changed >= 5000 else 3600)
+                previous_wall = now
+                if frame_seen and monotonic >= next_flush:
+                    next_flush = monotonic + FLUSH_SECONDS
+                    try:
+                        accumulator.flush(db_path, flushed, now, timeout=0.25)
+                    except sqlite3.OperationalError as error:
+                        if not database_busy(error):
+                            raise
+                        # Bytes remain in pending until a transaction commits.
+                    else:
+                        flushed = now
+                        if monotonic >= next_maintenance:
+                            changed = compact_history(db_path)
+                            next_maintenance = time.monotonic() + (5 if changed >= 5000 else 3600)
                 if physical_interfaces() != interfaces:
                     raise OSError("Network interfaces changed; reconnecting capture.")
     finally:
-        process.send_signal(signal.SIGINT) if process.poll() is None else None
         try:
-            process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-        if frame_seen and accumulator.pending:
-            ended = int(time.time())
-            accumulator.flush(db_path, flushed if 0 <= ended - flushed <= 15 else ended, ended)
-        if process.stdout:
-            process.stdout.close()
+            if process.poll() is None:
+                process.send_signal(signal.SIGINT)
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            if frame_seen and accumulator.pending:
+                ended = int(time.time())
+                accumulator.flush(db_path, flushed if 0 <= ended - previous_wall <= 15 else ended, ended)
+        finally:
+            if process.stdout:
+                process.stdout.close()
 
 
 def run_network_worker(db_path, stop_event):
-    initialize(db_path)
+    initialized = False
     next_maintenance = 0
     while not stop_event.is_set():
         try:
+            if not initialized:
+                initialize(db_path)
+                initialized = True
             if time.monotonic() >= next_maintenance:
                 changed = compact_history(db_path)
                 next_maintenance = time.monotonic() + (5 if changed >= 5000 else 3600)
@@ -375,4 +395,8 @@ def run_network_worker(db_path, stop_event):
             except sqlite3.Error:
                 pass
             stop_event.wait(10)
-    set_status(db_path, "stopped", "The HyprTrack collector is stopped.")
+    if initialized:
+        try:
+            set_status(db_path, "stopped", "The HyprTrack collector is stopped.")
+        except sqlite3.Error:
+            pass

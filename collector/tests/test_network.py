@@ -8,6 +8,7 @@ import time
 import unittest
 from datetime import datetime
 from pathlib import Path
+from threading import Event
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -68,6 +69,65 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual(next(iter(accumulator.pending.values())), [1000, 100])
         accumulator.flush(self.path, 100, 105)
         self.assertFalse(accumulator.pending)
+
+    def test_capture_retries_locked_flush_without_restarting_the_helper(self):
+        capture = Path(self.directory.name) / "native-fixture"
+        capture.write_text(
+            f"#!{sys.executable}\nimport time\nn=0\nwhile True:\n"
+            " n+=1\n print('Refreshing:', flush=True)\n"
+            " print(f'/usr/bin/zen/10/1000\\t{n*10}\\t{n*100}', flush=True)\n time.sleep(.03)\n"
+        )
+        capture.chmod(0o700)
+        stop = Event()
+        flush = network.TraceAccumulator.flush
+        attempted = []
+        with database_connection(self.path) as writer:
+            def flush_with_one_lock(accumulator, path, start, end, **options):
+                attempted.append(sum(rx for rx, _ in accumulator.pending.values()))
+                if len(attempted) == 1:
+                    writer.execute("BEGIN EXCLUSIVE")
+                    try:
+                        return flush(accumulator, path, start, end, **options)
+                    finally:
+                        writer.rollback()
+                result = flush(accumulator, path, start, end, **options)
+                stop.set()
+                return result
+
+            with (
+                mock.patch.object(network, "CAPTURE_PATH", capture),
+                mock.patch.object(network, "physical_interfaces", return_value=["eth0"]),
+                mock.patch.object(network, "FLUSH_SECONDS", 1),
+                mock.patch.object(network, "connect", side_effect=lambda path, **_: sqlite3.connect(path, timeout=0)),
+                mock.patch.object(network.TraceAccumulator, "flush", flush_with_one_lock),
+            ):
+                network.capture(self.path, stop, ["eth0"])
+        self.assertGreater(attempted[1], attempted[0])
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT SUM(rx_bytes) FROM network_samples").fetchone(), (attempted[1],))
+
+    def test_worker_retries_a_locked_startup_with_the_helper_missing(self):
+        db_path = Path(self.directory.name) / "locked-startup.db"
+        stop = mock.Mock(wraps=Event())
+        with database_connection(db_path) as writer:
+            writer.execute("BEGIN EXCLUSIVE")
+            waits = []
+
+            def release_lock(delay):
+                waits.append(delay)
+                writer.rollback()
+                if len(waits) == 2:
+                    stop.set()
+
+            stop.wait.side_effect = release_lock
+            with (
+                mock.patch.object(network, "CAPTURE_PATH", Path(self.directory.name) / "missing"),
+                mock.patch.object(network, "connect", side_effect=lambda path, **_: sqlite3.connect(path, timeout=0)),
+            ):
+                network.run_network_worker(db_path, stop)
+        self.assertEqual(len(waits), 2)
+        with database_connection(db_path) as db:
+            self.assertEqual(db.execute("SELECT state FROM network_status").fetchone(), ("stopped",))
 
     def test_unknown_ownership_transfer_does_not_count_old_bytes_twice(self):
         accumulator = network.TraceAccumulator()
