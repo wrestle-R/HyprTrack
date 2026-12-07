@@ -1,5 +1,16 @@
 [
   {
+    "version": "2.2.4",
+    "date": "2026-12-07",
+    "title": "Faster dashboards, steadier tracking",
+    "highlights": [
+      "Overview and Insights keep refreshing without replaying chart animations when the plotted values stay the same.",
+      "Overview, Insights, Applications and Dataflow read less data to produce the same totals and rankings.",
+      "Screen-time and network tracking recover from more temporary connection and database interruptions.",
+      "Older detail still rolls into daily totals, and selected-day rankings update when you refresh."
+    ]
+  },
+  {
     "version": "2.2.3",
     "date": "2026-11-25",
     "title": "Safer network capture and release history",
