@@ -129,6 +129,45 @@ class NetworkTests(unittest.TestCase):
         with database_connection(db_path) as db:
             self.assertEqual(db.execute("SELECT state FROM network_status").fetchone(), ("stopped",))
 
+    def test_worker_counts_each_helpers_completed_frames_once_after_exit(self):
+        capture = Path(self.directory.name) / "native-fixture"
+        launches = capture.with_suffix(".launches")
+        capture.write_text(
+            f"#!{sys.executable}\nimport pathlib,sys,time\n"
+            "launches=pathlib.Path(sys.argv[0]).with_suffix('.launches')\n"
+            "restarted=launches.exists()\n"
+            "with launches.open('a') as count: count.write('launch\\n')\n"
+            "for n in range(1,4):\n"
+            " print(f'Refreshing:\\n/usr/bin/zen/10/1000\\t{n*10}\\t{n*100}', flush=True)\n"
+            "print('Refreshing:', flush=True)\n"
+            "if restarted: time.sleep(20)\n"
+        )
+        capture.chmod(0o700)
+        stop = mock.Mock(wraps=Event())
+
+        def bound_retries(_delay):
+            if stop.wait.call_count >= 3:
+                stop.set()
+
+        stop.wait.side_effect = bound_retries
+        flush = network.TraceAccumulator.flush
+
+        def finish_after_restart(accumulator, *args, **kwargs):
+            flush(accumulator, *args, **kwargs)
+            if len(launches.read_text().splitlines()) == 2:
+                stop.set()
+
+        with (
+            mock.patch.object(network, "CAPTURE_PATH", capture),
+            mock.patch.object(network, "physical_interfaces", return_value=["eth0"]),
+            mock.patch.object(network, "FLUSH_SECONDS", 1),
+            mock.patch.object(network.TraceAccumulator, "flush", finish_after_restart),
+        ):
+            network.run_network_worker(self.path, stop)
+        self.assertEqual(launches.read_text().splitlines(), ["launch", "launch"])
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT SUM(rx_bytes),SUM(tx_bytes) FROM network_samples").fetchone(), (600, 60))
+
     def test_unknown_ownership_transfer_does_not_count_old_bytes_twice(self):
         accumulator = network.TraceAccumulator()
         accumulator.observe(("unknown TCP", 0, 0, 1000, 100))

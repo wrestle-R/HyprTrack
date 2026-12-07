@@ -343,8 +343,14 @@ def capture(db_path, stop_event, interfaces):
                     else:
                         flushed = now
                         if monotonic >= next_maintenance:
-                            changed = compact_history(db_path)
-                            next_maintenance = time.monotonic() + (5 if changed >= 5000 else 3600)
+                            try:
+                                changed = compact_history(db_path)
+                            except sqlite3.OperationalError as error:
+                                if not database_busy(error):
+                                    raise
+                                next_maintenance = time.monotonic() + 60
+                            else:
+                                next_maintenance = time.monotonic() + (5 if changed >= 5000 else 3600)
                 if physical_interfaces() != interfaces:
                     raise OSError("Network interfaces changed; reconnecting capture.")
     finally:
@@ -375,7 +381,7 @@ def run_network_worker(db_path, stop_event):
             if time.monotonic() >= next_maintenance:
                 changed = compact_history(db_path)
                 next_maintenance = time.monotonic() + (5 if changed >= 5000 else 3600)
-            if not CAPTURE_PATH.is_file():
+            if not CAPTURE_PATH.is_file() or not os.access(CAPTURE_PATH, os.X_OK):
                 set_status(db_path, "setup_required", "Set up the native collector to start recording internet usage.")
                 stop_event.wait(30)
                 continue
