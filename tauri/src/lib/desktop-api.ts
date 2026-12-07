@@ -3,7 +3,6 @@ import { invoke } from "@tauri-apps/api/core"
 import type {
   ActivityData,
   ApplicationsData,
-  HealthData,
   InsightsData,
   OverviewData,
   RangeKey,
@@ -69,8 +68,4 @@ export function getApplications(
     search: search ?? null,
     mappingRules,
   })
-}
-
-export function getHealth() {
-  return invoke<HealthData>("get_health")
 }

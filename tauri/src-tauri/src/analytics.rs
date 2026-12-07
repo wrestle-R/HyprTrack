@@ -393,14 +393,6 @@ pub struct ApplicationsData {
     pub items: Vec<ApplicationUsage>,
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HealthData {
-    pub status: &'static str,
-    pub sample_count: i64,
-    pub latest_sample_at: Option<String>,
-}
-
 fn ist() -> FixedOffset {
     FixedOffset::east_opt(5 * 3600 + 30 * 60).expect("valid IST offset")
 }
@@ -1568,23 +1560,6 @@ pub fn read_applications(
     Ok(ApplicationsData {
         range: range_payload(&range),
         items,
-    })
-}
-
-pub fn read_health(database_path: &str) -> Result<HealthData, String> {
-    let connection = open_database(database_path)?;
-    let (sample_count, latest_sample_at) = connection
-        .query_row(
-            "SELECT COUNT(sampled_at), MAX(sampled_at) FROM activity_samples",
-            [],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
-        )
-        .map_err(|error| error.to_string())?;
-
-    Ok(HealthData {
-        status: "connected",
-        sample_count,
-        latest_sample_at,
     })
 }
 

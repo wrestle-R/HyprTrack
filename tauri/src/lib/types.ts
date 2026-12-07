@@ -123,11 +123,6 @@ export type ApplicationsData = {
   items: ApplicationUsage[]
 }
 
-export type HealthData = {
-  status: "connected"
-  sampleCount: number
-  latestSampleAt: string | null
-}
 
 export type DesktopPage =
   | "overview"

@@ -21,12 +21,6 @@ vi.mock("@tauri-apps/api/core", () => ({
     switch (command) {
       case "get_network_summary":
         return { rxBytes: 1500, txBytes: 500, measured: true, setupRequired: false }
-      case "get_health":
-        return {
-          status: "connected",
-          sampleCount: 439,
-          latestSampleAt: "2026-06-14T13:37:43.221+05:30",
-        }
       case "get_overview":
         return {
           range: {

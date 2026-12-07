@@ -7,8 +7,8 @@ mod updater;
 use std::{fs, path::PathBuf};
 
 use analytics::{
-    read_activity, read_applications, read_health, read_insights, read_overview, ActivityData,
-    ApplicationsData, HealthData, InsightsData, MappingRule, OverviewData,
+    read_activity, read_applications, read_insights, read_overview, ActivityData, ApplicationsData,
+    InsightsData, MappingRule, OverviewData,
 };
 use desktop_integration::configure_appimage_desktop_integration;
 use storage::{prepare_database, MigrationResult};
@@ -97,11 +97,6 @@ fn get_applications(
     state: State<'_, AppState>,
 ) -> Result<ApplicationsData, String> {
     read_applications(&database_string(&state), &range, search, &mapping_rules)
-}
-
-#[tauri::command]
-fn get_health(state: State<'_, AppState>) -> Result<HealthData, String> {
-    read_health(&database_string(&state))
 }
 
 #[tauri::command]
@@ -290,7 +285,6 @@ pub fn run() {
             get_insights,
             get_activity,
             get_applications,
-            get_health,
             get_network,
             get_network_summary,
             updater::get_app_info,
