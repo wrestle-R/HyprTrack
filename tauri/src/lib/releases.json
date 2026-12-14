@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.2.7",
+    "date": "2026-12-14",
+    "title": "Keep network usage through collector restarts",
+    "highlights": [
+      "The collector saves traffic it has already read when NetHogs exits, even if SQLite is briefly locked.",
+      "Network coverage ends at the last signal from NetHogs, so downtime stays visible as a gap."
+    ]
+  },
+  {
     "version": "2.2.6",
     "date": "2026-12-07",
     "title": "Faster dashboards, steadier tracking",
