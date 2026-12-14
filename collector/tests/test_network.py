@@ -130,6 +130,15 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT state FROM network_status").fetchone(), ("stopped",))
 
     def test_worker_counts_each_helpers_completed_frames_once_after_exit(self):
+        self.check_worker_capture_totals(lock_on_exit=False)
+
+    def test_worker_preserves_completed_frames_if_helper_exit_flush_is_locked(self):
+        self.check_worker_capture_totals(lock_on_exit=True)
+
+    def test_worker_retries_locked_final_batch_on_shutdown(self):
+        self.check_worker_capture_totals(lock_on_exit=True, shutdown=True)
+
+    def check_worker_capture_totals(self, *, lock_on_exit, shutdown=False):
         capture = Path(self.directory.name) / "native-fixture"
         launches = capture.with_suffix(".launches")
         capture.write_text(
@@ -152,21 +161,103 @@ class NetworkTests(unittest.TestCase):
         stop.wait.side_effect = bound_retries
         flush = network.TraceAccumulator.flush
 
-        def finish_after_restart(accumulator, *args, **kwargs):
-            flush(accumulator, *args, **kwargs)
-            if len(launches.read_text().splitlines()) == 2:
-                stop.set()
+        with database_connection(self.path) as writer:
+            def finish_after_restart(accumulator, *args, **kwargs):
+                if lock_on_exit and len(launches.read_text().splitlines()) == 1:
+                    writer.execute("BEGIN EXCLUSIVE")
+                    try:
+                        if shutdown:
+                            stop.set()
+                        flush(accumulator, *args, **kwargs)
+                    finally:
+                        writer.rollback()
+                else:
+                    flush(accumulator, *args, **kwargs)
+                    if len(launches.read_text().splitlines()) == 2:
+                        stop.set()
 
-        with (
-            mock.patch.object(network, "CAPTURE_PATH", capture),
-            mock.patch.object(network, "physical_interfaces", return_value=["eth0"]),
-            mock.patch.object(network, "FLUSH_SECONDS", 1),
-            mock.patch.object(network.TraceAccumulator, "flush", finish_after_restart),
-        ):
-            network.run_network_worker(self.path, stop)
-        self.assertEqual(launches.read_text().splitlines(), ["launch", "launch"])
+            with (
+                mock.patch.object(network, "CAPTURE_PATH", capture),
+                mock.patch.object(network, "physical_interfaces", return_value=["eth0"]),
+                mock.patch.object(network, "FLUSH_SECONDS", 1),
+                mock.patch.object(network, "connect", side_effect=lambda path, **_: sqlite3.connect(path, timeout=0)),
+                mock.patch.object(network.TraceAccumulator, "flush", finish_after_restart),
+            ):
+                network.run_network_worker(self.path, stop)
+        self.assertEqual(launches.read_text().splitlines(), ["launch"] if shutdown else ["launch", "launch"])
         with database_connection(self.path) as db:
-            self.assertEqual(db.execute("SELECT SUM(rx_bytes),SUM(tx_bytes) FROM network_samples").fetchone(), (600, 60))
+            expected = (300, 30) if shutdown else (600, 60)
+            self.assertEqual(db.execute("SELECT SUM(rx_bytes),SUM(tx_bytes) FROM network_samples").fetchone(), expected)
+            self.assertEqual(db.execute("SELECT state FROM network_status").fetchone(), ("stopped",))
+
+    def check_capture_reads(self, reads, *, flush_seconds=5):
+        # Model a pipe which stays readable through EOF, including after its
+        # writer has exited. Keep trace parsing and SQLite writes real.
+        with (
+            mock.patch.object(network.subprocess, "Popen") as spawn,
+            mock.patch.object(network.selectors, "DefaultSelector") as create_selector,
+            mock.patch.object(network.os, "read") as read,
+            mock.patch.object(network, "physical_interfaces", return_value=["eth0"]),
+            mock.patch.object(network, "FLUSH_SECONDS", flush_seconds),
+            mock.patch.object(network, "time") as clock,
+        ):
+            spawn.return_value.poll.return_value = None
+            selector = create_selector.return_value.__enter__.return_value
+            now = 100
+
+            def select(timeout):
+                nonlocal now
+                now, payload, exited = next(reads)
+                spawn.return_value.poll.return_value = 0 if exited else None
+                read.return_value = payload
+                return [] if payload is None else [(mock.Mock(fd=1), None)]
+
+            selector.select.side_effect = select
+            clock.time.side_effect = lambda: now
+            clock.monotonic.side_effect = lambda: now
+            with self.assertRaises(OSError):
+                network.capture(self.path, Event(), ["eth0"], lambda: None)
+
+    def test_capture_reads_completed_frames_through_eof(self):
+        self.check_capture_reads(iter([
+            (101, b"Refreshing:\n/usr/bin/zen/10/1000\t10\t100\n", True),
+            (102, b"Refreshing:\n/usr/bin/zen/10/1000\t40\t400\n", True),
+            (103, b"Refreshing:\n", True),
+            (103, b"", True),
+        ]))
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT SUM(rx_bytes), SUM(tx_bytes) FROM network_samples").fetchone(), (400, 40))
+
+    def test_capture_records_final_zero_traffic_coverage(self):
+        self.check_capture_reads(iter([
+            (101, b"Refreshing:\n", False),
+            (103, b"Refreshing:\n", False),
+            (104, b"", True),
+        ]))
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT started_at, ended_at FROM network_coverage").fetchall(), [(100, 103)])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM network_samples").fetchone(), (0,))
+
+    def test_capture_covers_only_observed_time_before_heartbeat_loss(self):
+        self.check_capture_reads(iter([
+            (101, b"Refreshing:\n/usr/bin/zen/10/1000\t40\t400\n", False),
+            (103, b"Refreshing:\n", False),
+            *((now, None, False) for now in range(104, 121)),
+        ]))
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT started_at, ended_at FROM network_coverage").fetchall(), [(100, 103)])
+            self.assertEqual(db.execute("SELECT SUM(rx_bytes), SUM(tx_bytes) FROM network_samples").fetchone(), (400, 40))
+
+    def test_capture_keeps_coverage_gap_after_a_wall_clock_jump(self):
+        self.check_capture_reads(iter([
+            (101, b"Refreshing:\n", False),
+            (105, b"Refreshing:\n", False),
+            (207, b"Refreshing:\n", False),
+            (210, b"Refreshing:\n", False),
+            (211, b"", True),
+        ]))
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT started_at, ended_at FROM network_coverage").fetchall(), [(100, 105), (207, 210)])
 
     def test_unknown_ownership_transfer_does_not_count_old_bytes_twice(self):
         accumulator = network.TraceAccumulator()

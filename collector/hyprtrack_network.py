@@ -22,6 +22,7 @@ IST = timezone(timedelta(seconds=IST_OFFSET_SECONDS))
 SCHEMA_PATH = Path(__file__).with_name("network-schema.sql")
 CAPTURE_PATH = Path("/usr/local/libexec/hyprtrack/nethogs")
 FLUSH_SECONDS = 5
+FLUSH_TIMEOUT = 0.25
 COMPACTION_BATCH_SIZE = 5000
 MAX_FRAME_PROCESSES = 65536
 MAX_SQLITE_INTEGER = 2**63 - 1
@@ -46,8 +47,8 @@ def initialize(db_path):
         connection.executescript(SCHEMA_PATH.read_text())
 
 
-def set_status(db_path, state, detail, now=None):
-    with contextlib.closing(connect(db_path)) as connection, connection:
+def set_status(db_path, state, detail, now=None, *, timeout=5):
+    with contextlib.closing(connect(db_path, timeout=timeout)) as connection, connection:
         connection.execute(
             "INSERT OR REPLACE INTO network_status VALUES (1, ?, ?, ?)",
             (state, detail, int(time.time() if now is None else now)),
@@ -80,6 +81,22 @@ def record_coverage(connection, start, end):
         if not merged.rowcount:
             connection.execute("INSERT OR IGNORE INTO network_coverage VALUES (?, ?)", (start, boundary))
         start = boundary
+
+
+def write_samples(db_path, pending, start, end, *, timeout):
+    # Network bytes stay at their observation timestamp. Coverage represents
+    # zero traffic independently, even when there are no byte samples.
+    with contextlib.closing(connect(db_path, timeout=timeout)) as connection, connection:
+        for (app_id, label, scope), (rx, tx) in pending.items():
+            if rx or tx:
+                connection.execute(
+                    "INSERT INTO network_samples VALUES (?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(sampled_at, app_id, scope) DO UPDATE SET "
+                    "rx_bytes=rx_bytes+excluded.rx_bytes, tx_bytes=tx_bytes+excluded.tx_bytes",
+                    (end, app_id, label, scope, rx, tx),
+                )
+        record_coverage(connection, start, end)
+        connection.execute("INSERT OR REPLACE INTO network_status VALUES (1, 'recording', '', ?)", (end,))
 
 
 def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
@@ -300,23 +317,11 @@ class TraceAccumulator:
         self.frame = {}
 
     def flush(self, db_path, start, end, *, timeout=5):
-        # Store point measurements at their observation time, not invented times
-        # within the sample interval. Coverage independently represents true zero.
-        with contextlib.closing(connect(db_path, timeout=timeout)) as connection, connection:
-            for (app_id, label, scope), (rx, tx) in self.pending.items():
-                if rx or tx:
-                    connection.execute(
-                        "INSERT INTO network_samples VALUES (?, ?, ?, ?, ?, ?) "
-                        "ON CONFLICT(sampled_at, app_id, scope) DO UPDATE SET "
-                        "rx_bytes=rx_bytes+excluded.rx_bytes, tx_bytes=tx_bytes+excluded.tx_bytes",
-                        (end, app_id, label, scope, rx, tx),
-                    )
-            record_coverage(connection, start, end)
-            connection.execute("INSERT OR REPLACE INTO network_status VALUES (1, 'recording', '', ?)", (end,))
+        write_samples(db_path, self.pending, start, end, timeout=timeout)
         self.pending.clear()
 
 
-def capture(db_path, stop_event, interfaces, maintain_history):
+def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
     # Fixed administrator-owned executable. Never sudo or execute an arbitrary
     # environment-provided command from the collector.
     process = subprocess.Popen(
@@ -329,12 +334,20 @@ def capture(db_path, stop_event, interfaces, maintain_history):
     last_frame = time.monotonic()
     next_flush = last_frame + FLUSH_SECONDS
     frame_seen = False
+    frame_at = None
     buffer = b""
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
             while not stop_event.is_set():
-                for key, _ in selector.select(timeout=1):
+                ready = selector.select(timeout=1)
+                now = int(time.time())
+                if not 0 <= now - previous_wall <= 15:
+                    # A suspend or clock step breaks the coverage interval.
+                    flushed = now
+                    frame_at = None
+                previous_wall = now
+                for key, _ in ready:
                     payload = os.read(key.fd, 65536)
                     if not payload:
                         raise OSError("NetHogs stopped. Check the installed capture permissions.")
@@ -349,6 +362,7 @@ def capture(db_path, stop_event, interfaces, maintain_history):
                                 accumulator.finish_frame()
                             frame_seen = True
                             last_frame = time.monotonic()
+                            frame_at = now
                         elif frame_seen:
                             row = parse_trace_line(line)
                             if row is not None:
@@ -356,23 +370,21 @@ def capture(db_path, stop_event, interfaces, maintain_history):
                                 if len(accumulator.frame) > MAX_FRAME_PROCESSES:
                                     raise OSError("Capture process limit reached; restarting counters.")
                 monotonic = time.monotonic()
-                if process.poll() is not None or monotonic - last_frame > 15:
+                # EOF is reported only after the pipe's remaining data is read.
+                if monotonic - last_frame > 15:
                     raise OSError("Capture heartbeat stopped. Check network permissions and interfaces.")
-                now = int(time.time())
-                if not 0 <= now - previous_wall <= 15:
-                    # Suspend or clock step. Leave a gap instead of inventing coverage.
-                    flushed = now
-                previous_wall = now
-                if frame_seen and monotonic >= next_flush:
+                if monotonic >= next_flush and (accumulator.pending or (frame_at is not None and frame_at > flushed)):
                     next_flush = monotonic + FLUSH_SECONDS
+                    ended = frame_at if frame_at is not None else now
+                    started = flushed if frame_at is not None else ended
                     try:
-                        accumulator.flush(db_path, flushed, now, timeout=0.25)
+                        accumulator.flush(db_path, started, ended, timeout=FLUSH_TIMEOUT)
                     except sqlite3.OperationalError as error:
                         if not database_busy(error):
                             raise
                         # Bytes remain in pending until a transaction commits.
                     else:
-                        flushed = now
+                        flushed = ended
                         maintain_history()
                 if physical_interfaces() != interfaces:
                     raise OSError("Network interfaces changed; reconnecting capture.")
@@ -385,9 +397,15 @@ def capture(db_path, stop_event, interfaces, maintain_history):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-            if frame_seen and accumulator.pending:
-                ended = int(time.time())
-                accumulator.flush(db_path, flushed if 0 <= ended - previous_wall <= 15 else ended, ended)
+            if accumulator.pending or (frame_at is not None and frame_at > flushed):
+                ended = frame_at if frame_at is not None else previous_wall
+                started = flushed if frame_at is not None else ended
+                try:
+                    accumulator.flush(db_path, started, ended, timeout=FLUSH_TIMEOUT)
+                except sqlite3.OperationalError as error:
+                    if deferred is not None and database_busy(error):
+                        deferred.append((accumulator.pending, started, ended))
+                    raise
         finally:
             if process.stdout:
                 process.stdout.close()
@@ -396,6 +414,13 @@ def capture(db_path, stop_event, interfaces, maintain_history):
 def run_network_worker(db_path, stop_event):
     initialized = False
     next_maintenance = 0
+    deferred = []
+
+    def flush_deferred(timeout):
+        # Finish the previous helper's last batch before starting new counters.
+        if deferred:
+            write_samples(db_path, *deferred[0], timeout=timeout)
+            deferred.clear()
 
     def maintain_history():
         nonlocal next_maintenance
@@ -421,6 +446,7 @@ def run_network_worker(db_path, stop_event):
             if not initialized:
                 initialize(db_path)
                 initialized = True
+            flush_deferred(FLUSH_TIMEOUT)
             maintain_history()
             if not CAPTURE_PATH.is_file() or not os.access(CAPTURE_PATH, os.X_OK):
                 set_status(db_path, "setup_required", "Set up the native collector to start recording internet usage.")
@@ -432,18 +458,25 @@ def run_network_worker(db_path, stop_event):
                 stop_event.wait(5)
                 continue
             set_status(db_path, "starting", "Connecting to the native collector.")
-            capture(db_path, stop_event, interfaces, maintain_history)
+            capture(db_path, stop_event, interfaces, maintain_history, deferred)
         except (OSError, sqlite3.Error, ValueError) as error:
+            if stop_event.is_set():
+                break
             # No native stdout/stderr is persisted: it may contain addresses.
             message = ("The usage database is busy or unavailable. Collection will retry."
                        if isinstance(error, sqlite3.Error) else str(error))
             try:
-                set_status(db_path, "error", message)
+                set_status(db_path, "error", message, timeout=FLUSH_TIMEOUT)
             except sqlite3.Error:
                 pass
             stop_event.wait(10)
     if initialized:
         try:
-            set_status(db_path, "stopped", "The HyprTrack collector is stopped.")
+            # Keep the last SQLite retry within the monitor's shutdown window.
+            flush_deferred(timeout=3)
+        except sqlite3.Error:
+            pass
+        try:
+            set_status(db_path, "stopped", "The HyprTrack collector is stopped.", timeout=FLUSH_TIMEOUT)
         except sqlite3.Error:
             pass
