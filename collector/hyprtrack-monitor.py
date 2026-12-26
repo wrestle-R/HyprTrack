@@ -132,6 +132,11 @@ def initialize_database(db_path: Path) -> None:
             connection.execute(
                 "ALTER TABLE activity_samples ADD COLUMN window_address TEXT"
             )
+        # The sidebar needs intervals overlapping its week, including long
+        # sessions that started earlier. Checkpoints only change last_seen_at.
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS activity_samples_by_end ON activity_samples(ended_at)"
+        )
         connection.commit()
 
 

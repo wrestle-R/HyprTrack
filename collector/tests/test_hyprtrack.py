@@ -99,6 +99,21 @@ class HyprTrackTests(unittest.TestCase):
         self.assertIn("last_seen_at", columns)
         self.assertIn("window_address", columns)
 
+    def test_interval_index_survives_repeated_initialization(self):
+        hyprtrack = load_hyprtrack()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "activity.db"
+            tracker = hyprtrack.ActivityTracker(db_path)
+            tracker.observe(("kitty", "one"), "2026-10-01T12:00:00+05:30")
+            tracker.pause("2026-10-02T12:00:00+05:30")
+            hyprtrack.initialize_database(db_path)
+            with contextlib.closing(sqlite3.connect(db_path)) as db:
+                rows = db.execute(
+                    "SELECT window_full FROM activity_samples INDEXED BY activity_samples_by_end "
+                    "WHERE ended_at >= ?", ("2026-10-02",)
+                ).fetchall()
+            self.assertEqual(rows, [("one",)])
+
     def test_recover_interrupted_activity_uses_last_checkpoint(self):
         hyprtrack = load_hyprtrack()
 
