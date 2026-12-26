@@ -16,6 +16,7 @@ import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from pathlib import Path
 
 IST_OFFSET_SECONDS = 19_800
@@ -150,8 +151,10 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
         del network_ids, totals
 
         coverage_ids = []
+        # ended_at >= started_at, so use the primary key to skip retained days.
         coverage = connection.execute(
-            "SELECT started_at, ended_at FROM network_coverage WHERE ended_at<=? LIMIT ?",
+            "SELECT started_at, ended_at FROM network_coverage "
+            "WHERE started_at<=?1 AND ended_at<=?1 LIMIT ?2",
             (cutoff_ts, batch_size),
         )
         covered_seconds = defaultdict(int)
@@ -173,13 +176,14 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
         ).fetchone()
         activity_rows = []
         if table_exists:
-            # SQLite interprets offset-free timestamps as UTC. Use a wide
-            # cutoff here and validate the exact IST boundary after parsing.
+            # Use the existing start index to skip retained days. Include a
+            # margin for timezone offsets and still check the exact IST cutoff.
+            upper_day = (cutoff + timedelta(days=1)).date().isoformat()
             candidates = connection.execute(
                 "SELECT id, sampled_at, ended_at, app_class FROM activity_samples "
-                "WHERE julianday(sampled_at)<julianday(?) AND "
-                "(ended_at IS NOT NULL OR last_seen_at IS NULL) "
-                "ORDER BY id", (cutoff.replace(tzinfo=None).isoformat(),)
+                "WHERE sampled_at < ? AND julianday(sampled_at)<julianday(?) "
+                "AND (ended_at IS NOT NULL OR last_seen_at IS NULL) "
+                "ORDER BY sampled_at, id", (upper_day, cutoff.replace(tzinfo=None).isoformat())
             )
             # Malformed and open rows cannot consume the deletion batch.
             with contextlib.closing(candidates):
@@ -237,6 +241,14 @@ def is_unknown(executable, pid):
 def app_identity(executable, uid, pid):
     if is_unknown(executable, pid):
         return "unattributed", "Unattributed", "unknown"
+    # Repeated processes often share an executable. Bound both entry count
+    # and key length, and never retain arbitrary long trace strings.
+    if len(executable) > 256:
+        return named_app(executable, uid < 1000)
+    return cached_app(executable, uid < 1000)
+
+
+def named_app(executable, system):
     label = os.path.basename(executable.rstrip("/"))
     name = label.lower().removesuffix(" (deleted)")
     # Mozilla children can report their helper executable instead of the browser.
@@ -245,29 +257,42 @@ def app_identity(executable, uid, pid):
         if parent in APP_ALIASES:
             name = parent
     app_id, label = APP_ALIASES.get(name, (name, label))
-    return app_id[:200], label[:200], "system" if uid < 1000 else "app"
+    return app_id[:200], label[:200], "system" if system else "app"
+
+
+cached_app = lru_cache(maxsize=128)(named_app)
+
+
+def parse_counters(counters):
+    sent, received = counters.split("\t")
+    if (len(sent) <= 19 and sent.isascii() and sent.isdecimal()
+            and len(received) <= 19 and received.isascii() and received.isdecimal()):
+        tx, rx = int(sent), int(received)
+        if tx <= MAX_SQLITE_INTEGER and rx <= MAX_SQLITE_INTEGER:
+            return rx, tx
+        raise ValueError("Byte count outside storage range")
+    tx, rx = Decimal(sent), Decimal(received)
+    if not tx.is_finite() or not rx.is_finite():
+        raise ValueError("Non-finite byte count")
+    if not (0 <= tx <= MAX_SQLITE_INTEGER and 0 <= rx <= MAX_SQLITE_INTEGER):
+        raise ValueError("Byte count outside storage range")
+    return int(rx), int(tx)
 
 
 def parse_trace_line(line):
     """NetHogs -t -v 2: executable/pid/uid TAB cumulative-TX TAB cumulative-RX."""
+    process, _, counters = line.strip().partition("\t")
+    return parse_trace_fields(process, counters)
+
+
+def parse_trace_fields(process, counters):
     try:
-        process, sent, received = line.strip().split("\t")
         executable, pid_text, uid_text = process.rsplit("/", 2)
         pid, uid = int(pid_text), int(uid_text)
         if pid < 0 or uid < 0:
             return None
-        if (len(sent) <= 19 and sent.isascii() and sent.isdecimal()
-                and len(received) <= 19 and received.isascii() and received.isdecimal()):
-            tx, rx = int(sent), int(received)
-            if tx <= MAX_SQLITE_INTEGER and rx <= MAX_SQLITE_INTEGER:
-                return executable, pid, uid, rx, tx
-            return None
-        tx, rx = Decimal(sent), Decimal(received)
-        if not tx.is_finite() or not rx.is_finite():
-            return None
-        if min(tx, rx) < 0 or max(tx, rx) > MAX_SQLITE_INTEGER:
-            return None
-        return executable, pid, uid, int(rx), int(tx)
+        rx, tx = parse_counters(counters)
+        return executable, pid, uid, rx, tx
     except (ValueError, InvalidOperation):
         return None
 
@@ -333,15 +358,34 @@ class TraceAccumulator:
         self.pending = defaultdict(lambda: [0, 0])
         self.frame = {}
 
-    def observe(self, row):
+    def observe_line(self, line):
+        # A cumulative report repeats every dormant process. Only reuse an
+        # exact match from the immediately preceding, fully validated frame.
+        process, separator, counters = line.strip().partition("\t")
+        if not separator:
+            return
+        old = self.previous.get(process)
+        if old is not None:
+            if old[2] == counters:
+                self.frame[process] = old
+                return
+            try:
+                rx, tx = parse_counters(counters)
+            except (ValueError, InvalidOperation):
+                return
+            self.frame[process] = (rx, tx, counters if len(counters) <= 64 else None, old[3])
+            return
+        row = parse_trace_fields(process, counters)
+        if row is not None:
+            self.observe(row, counters if len(counters) <= 64 else None)
+
+    def observe(self, row, counters=None):
         executable, pid, uid, rx, tx = row
-        # NetHogs cumulative mode retains process totals until its own restart.
-        # Do not change identity to a re-used /proc PID while reading older totals.
-        key = (executable, pid, uid)
-        # Cumulative reports repeat dormant processes. Share their counters
-        # until a value changes, without retaining processes absent next time.
-        old = self.previous.get(key)
-        self.frame[key] = old if old is not None and old[0] == rx and old[1] == tx else (rx, tx)
+        # Store a canonical identifier rather than three key objects. Resolve
+        # the label once and never look up a reused PID through /proc.
+        process = f"{executable}/{pid}/{uid}"
+        identity = app_identity(executable, uid, pid)
+        self.frame[process] = (rx, tx, counters, identity)
 
     def finish_frame(self):
         # NetHogs may move an existing connection out of unknown into a named
@@ -349,8 +393,8 @@ class TraceAccumulator:
         # ownership unknown instead of counting them a second time under the app.
         def unknown_totals(frame):
             rx_total = tx_total = 0
-            for (executable, pid, _), (rx, tx) in frame.items():
-                if is_unknown(executable, pid):
+            for rx, tx, _, identity in frame.values():
+                if identity[2] == "unknown":
                     rx_total += rx
                     tx_total += tx
             return rx_total, tx_total
@@ -364,7 +408,7 @@ class TraceAccumulator:
                 continue
             if current[0] <= previous[0] and current[1] <= previous[1]:
                 continue
-            identity = app_identity(key[0], key[2], key[1])
+            identity = current[3]
             for axis in (0, 1):
                 delta = max(0, current[axis] - previous[axis])
                 if identity[2] != "unknown":
@@ -428,11 +472,9 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
                             last_frame = time.monotonic()
                             frame_at = now
                         elif frame_seen:
-                            row = parse_trace_line(line)
-                            if row is not None:
-                                accumulator.observe(row)
-                                if len(accumulator.frame) > MAX_FRAME_PROCESSES:
-                                    raise OSError("Capture process limit reached; restarting counters.")
+                            accumulator.observe_line(line)
+                            if len(accumulator.frame) > MAX_FRAME_PROCESSES:
+                                raise OSError("Capture process limit reached; restarting counters.")
                 monotonic = time.monotonic()
                 # EOF is reported only after the pipe's remaining data is read.
                 if monotonic - last_frame > 15:
@@ -482,6 +524,7 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
 def run_network_worker(db_path, stop_event):
     initialized = False
     next_maintenance = 0
+    offline_report_due = 0
     deferred = []
 
     def flush_deferred(timeout):
@@ -517,17 +560,25 @@ def run_network_worker(db_path, stop_event):
             flush_deferred(FLUSH_TIMEOUT)
             maintain_history()
             if not CAPTURE_PATH.is_file() or not os.access(CAPTURE_PATH, os.X_OK):
+                offline_report_due = 0
                 set_status(db_path, "setup_required", "Set up the native collector to start recording internet usage.")
                 stop_event.wait(30)
                 continue
             interfaces = physical_interfaces()
             if not interfaces:
-                set_status(db_path, "offline", "No active physical network interface. Tracking will resume automatically.")
+                # Keep checking for reconnects every five seconds, but avoid
+                # committing an unchanged offline status on every check.
+                now = time.monotonic()
+                if now >= offline_report_due:
+                    set_status(db_path, "offline", "No active physical network interface. Tracking will resume automatically.")
+                    offline_report_due = now + 60
                 stop_event.wait(5)
                 continue
+            offline_report_due = 0
             set_status(db_path, "starting", "Connecting to the native collector.")
             capture(db_path, stop_event, interfaces, maintain_history, deferred)
         except (OSError, sqlite3.Error, ValueError) as error:
+            offline_report_due = 0
             if stop_event.is_set():
                 break
             # No native stdout/stderr is persisted: it may contain addresses.

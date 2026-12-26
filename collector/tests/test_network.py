@@ -70,6 +70,33 @@ class NetworkTests(unittest.TestCase):
         acc.finish_frame()
         self.assertEqual(acc.pending[("curl", "curl", "app")], [25, 70])
 
+    def test_repeated_trace_lines_keep_counter_and_identity_semantics(self):
+        acc = network.TraceAccumulator()
+        frames = [
+            ["/usr/bin/app/7/1000\t10\t100", "unknown UDP/0/0\t3\t10"],
+            ["/usr/bin/app/7/1000\t10\t100", "unknown UDP/0/0\t3\t10"],
+            ["/usr/bin/app/7/1000\t13\t1.3e2", "unknown UDP/0/0\t0\t0"],
+            ["/usr/bin/app/7/1000\t14\t135", "/usr/bin/app/7/1000\t-1\t999",
+             "/usr/bin/app/7/1000\t99\tNaN", "/usr/bin/app/8/10\t1\t5"],
+            [],
+            ["/usr/bin/app/7/1000\t10\t100"],
+        ]
+        for frame in frames:
+            for line in frame:
+                acc.observe_line(line)
+            acc.finish_frame()
+        self.assertEqual(acc.pending[("app", "app", "app")], [225, 21])
+        self.assertEqual(acc.pending[("app", "app", "system")], [5, 1])
+        self.assertEqual(acc.pending[("unattributed", "Unattributed", "unknown")], [10, 3])
+
+    def test_invalid_or_oversized_counters_do_not_override_a_valid_row(self):
+        acc = network.TraceAccumulator()
+        for _ in range(2):
+            for value in ("42", "1e25", "-1", "inf", "3\t4", "bogus"):
+                acc.observe_line(f"/bin/sample/1/1000\t2\t{value}")
+            acc.finish_frame()
+        self.assertEqual(acc.pending[("sample", "sample", "app")], [42, 2])
+
     def test_failed_flush_retains_pending_bytes_for_retry(self):
         accumulator = network.TraceAccumulator()
         accumulator.observe(("/usr/bin/curl", 10, 1000, 1000, 100))
@@ -356,6 +383,25 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM activity_samples").fetchone()[0], 2)
             self.assertEqual(connection.execute("SELECT observed_seconds FROM network_daily_coverage").fetchone()[0], 10)
 
+    def test_indexed_cutoff_keeps_local_day_and_crossing_coverage(self):
+        now = datetime(2026, 10, 26, 12, tzinfo=network.IST)
+        cutoff = int(datetime(2026, 9, 26, tzinfo=network.IST).timestamp())
+        with database_connection(self.path) as db:
+            db.execute("CREATE INDEX activity_samples_by_start ON activity_samples(sampled_at)")
+            db.executemany("INSERT INTO activity_samples VALUES (?, ?, ?, NULL, 'zen')", [
+                (1, "2026-09-26T08:28:00+14:00", "2026-09-26T08:29:00+14:00"),
+                (2, "2026-09-25T18:29:00Z", "2026-09-25T18:31:00Z"),
+                (3, "2026-09-26T01:00:00", "2026-09-26T01:30:00"),
+            ])
+            db.executemany("INSERT INTO network_coverage VALUES (?, ?)", [
+                (cutoff - 10, cutoff), (cutoff - 1, cutoff + 1), (cutoff + 5, cutoff + 8),
+            ])
+        self.assertEqual(network.compact_history(self.path, now), 2)
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT id FROM activity_samples ORDER BY id").fetchall(), [(2,), (3,)])
+            self.assertEqual(db.execute("SELECT seconds FROM activity_daily_summaries").fetchone(), (60,))
+            self.assertEqual(db.execute("SELECT observed_seconds FROM network_daily_coverage").fetchone(), (10,))
+
     def test_delete_failure_rolls_back_summary_and_preserves_detail(self):
         with database_connection(self.path) as connection:
             connection.executescript("INSERT INTO network_samples VALUES (1, 'zen', 'Zen', 'app', 1000, 100); CREATE TRIGGER prevent_delete BEFORE DELETE ON network_samples BEGIN SELECT RAISE(ABORT, 'disk failure'); END;")
@@ -392,6 +438,31 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT id FROM activity_samples ORDER BY id").fetchall(), [(1,), (2,), (5,)])
             summaries = db.execute("SELECT day, seconds FROM activity_daily_summaries ORDER BY day").fetchall()
         self.assertEqual(summaries, [("2026-09-03", 2.0), ("2026-09-25", 60.0)])
+
+    def test_offline_heartbeat_still_checks_for_reconnects_every_five_seconds(self):
+        stop = mock.Mock(wraps=Event())
+        now = 0
+
+        def advance(delay):
+            nonlocal now
+            self.assertEqual(delay, 5)
+            now += delay
+
+        def connected(*args):
+            stop.set()
+
+        stop.wait.side_effect = advance
+        with (
+            mock.patch.object(network, "CAPTURE_PATH", Path(sys.executable)),
+            mock.patch.object(network, "physical_interfaces", side_effect=[[]] * 24 + [["eth0"]]) as scan,
+            mock.patch.object(network, "capture", side_effect=connected),
+            mock.patch.object(network, "set_status", wraps=network.set_status) as status,
+            mock.patch.object(network.time, "monotonic", side_effect=lambda: now),
+        ):
+            network.run_network_worker(self.path, stop)
+        self.assertEqual(scan.call_count, 25)
+        self.assertEqual([call.args[1] for call in status.call_args_list],
+                         ["offline", "offline", "starting", "stopped"])
 
     def test_worker_only_advances_idle_maintenance_when_the_ist_cutoff_changes(self):
         begin = int(datetime(2026, 10, 26, tzinfo=network.IST).timestamp())
