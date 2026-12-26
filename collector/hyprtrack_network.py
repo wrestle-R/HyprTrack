@@ -366,6 +366,8 @@ class TraceAccumulator:
             return
         old = self.previous.get(process)
         if old is not None:
+            # Keep one copy of each process path across the two live frames.
+            process = old[4]
             if old[2] == counters:
                 self.frame[process] = old
                 return
@@ -373,7 +375,7 @@ class TraceAccumulator:
                 rx, tx = parse_counters(counters)
             except (ValueError, InvalidOperation):
                 return
-            self.frame[process] = (rx, tx, counters if len(counters) <= 64 else None, old[3])
+            self.frame[process] = (rx, tx, counters if len(counters) <= 64 else None, old[3], process)
             return
         row = parse_trace_fields(process, counters)
         if row is not None:
@@ -385,7 +387,7 @@ class TraceAccumulator:
         # the label once and never look up a reused PID through /proc.
         process = f"{executable}/{pid}/{uid}"
         identity = app_identity(executable, uid, pid)
-        self.frame[process] = (rx, tx, counters, identity)
+        self.frame[process] = (rx, tx, counters, identity, process)
 
     def finish_frame(self):
         # NetHogs may move an existing connection out of unknown into a named
@@ -393,7 +395,7 @@ class TraceAccumulator:
         # ownership unknown instead of counting them a second time under the app.
         def unknown_totals(frame):
             rx_total = tx_total = 0
-            for rx, tx, _, identity in frame.values():
+            for rx, tx, _, identity, _ in frame.values():
                 if identity[2] == "unknown":
                     rx_total += rx
                     tx_total += tx
@@ -410,8 +412,10 @@ class TraceAccumulator:
                 continue
             identity = current[3]
             for axis in (0, 1):
-                delta = max(0, current[axis] - previous[axis])
-                if identity[2] != "unknown":
+                delta = current[axis] - previous[axis]
+                if delta <= 0:
+                    continue
+                if credit[axis] and identity[2] != "unknown":
                     transferred = min(delta, credit[axis])
                     credit[axis] -= transferred
                     delta -= transferred
@@ -459,12 +463,12 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
                     buffer += payload
                     if len(buffer) > 2**20:
                         raise OSError("Unexpected capture output; collection stopped.")
-                    # Split once per read. Repeatedly copying the remaining tail
-                    # makes large cumulative reports quadratic in the row count.
-                    lines = buffer.split(b"\n")
-                    buffer = lines.pop()
-                    for raw in lines:
-                        line = raw.decode("utf-8", errors="replace")
+                    # Keep the incomplete row as bytes, including partial UTF-8.
+                    # Decode complete rows together instead of once per process.
+                    block, _, buffer = buffer.rpartition(b"\n")
+                    if not block:
+                        continue
+                    for line in block.decode("utf-8", errors="replace").split("\n"):
                         if line.strip() == "Refreshing:":
                             if frame_seen:
                                 accumulator.finish_frame()

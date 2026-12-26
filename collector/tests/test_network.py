@@ -308,6 +308,19 @@ class NetworkTests(unittest.TestCase):
                 "SELECT app_id, rx_bytes, tx_bytes FROM network_samples ORDER BY app_id"
             ).fetchall(), [("café", 100, 10), ("zen", 50, 8)])
 
+    def test_multiple_frames_with_split_and_invalid_utf8(self):
+        self.check_capture_reads(iter([
+            (101, b"Refreshing:\n/opt/caf\xc3", False),
+            (102, b"\xa9/2/1000\t4\t3\n/opt/a\xff/3/1000\t7\t1\nRefreshing:\n"
+                  b"/opt/caf\xc3\xa9/2/1000\t4\t3\n/opt/a\xff/3/1000\t9\t2\n"
+                  b"Refreshing:\n/opt/a\xff/3/1000\t100\t200", True),
+            (103, b"", True),
+        ]))
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute(
+                "SELECT app_id, rx_bytes, tx_bytes FROM network_samples ORDER BY app_id"
+            ).fetchall(), [("a\ufffd", 2, 9), ("café", 3, 4)])
+
     def test_capture_reads_completed_frames_through_eof(self):
         self.check_capture_reads(iter([
             (101, b"Refreshing:\n/usr/bin/zen/10/1000\t10\t100\n", True),
