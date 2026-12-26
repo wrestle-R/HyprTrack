@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-import argparse
 import contextlib
 import fcntl
 import json
@@ -12,7 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from collections import namedtuple
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event, Thread
@@ -74,17 +73,9 @@ def database_busy(error: sqlite3.OperationalError) -> bool:
     )
 
 
-@dataclass(frozen=True)
-class WindowInfo:
-    address: str
-    app_class: str
-    title: str
-
-
-@dataclass(frozen=True)
-class ActiveWindowResult:
-    status: str
-    window: WindowInfo | None = None
+WindowInfo = namedtuple("WindowInfo", "address app_class title")
+ActiveWindowResult = namedtuple("ActiveWindowResult", "status window", defaults=(None,))
+TRACKED_EVENTS = (b"activewindowv2>>", b"windowtitlev2>>", b"openwindow>>", b"closewindow>>")
 
 
 def normalize_address(address: str) -> str:
@@ -705,7 +696,10 @@ def listen_for_events(
                 for line in lines:
                     if len(line) > MAX_EVENT_LINE_BYTES:
                         raise OSError("Hyprland sent an oversized event.")
-                    processor.handle(line.decode("utf-8", errors="replace"), clock.now())
+                    # Ignore workspace, layout and legacy duplicate events before
+                    # decoding titles or advancing the activity clock.
+                    if line.startswith(TRACKED_EVENTS):
+                        processor.handle(line.decode("utf-8", errors="replace"), clock.now())
 
             now = time.monotonic()
             if now >= next_checkpoint:
@@ -803,7 +797,9 @@ def run(
         _run(db_path, checkpoint_interval)
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args():
+    import argparse
+
     parser = argparse.ArgumentParser(
         description="Record active Hyprland windows in the HyprTrack SQLite database."
     )
@@ -822,13 +818,13 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
-    args = parse_args()
-
+    # The long-running desktop collector starts without command-line options.
+    args = parse_args() if len(sys.argv) > 1 else None
     try:
-        if args.once:
+        if args and args.once:
             return 0 if record_sample(args.db) else 1
 
-        run(args.db)
+        run(args.db if args else DEFAULT_DATABASE)
         return 0
     except (OSError, sqlite3.Error) as error:
         print(f"HyprTrack: database error: {error}", file=sys.stderr)

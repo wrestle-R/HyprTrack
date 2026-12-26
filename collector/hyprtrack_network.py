@@ -112,17 +112,21 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
     with contextlib.closing(connect(db_path)) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
         # Bound work per pass so normal collection and dashboard reads can proceed.
+        # Stream the detail and keep only the keys needed for deletion. Finish
+        # each cursor before mutating its source table in this transaction.
+        network_ids = []
         rows = connection.execute(
             "SELECT rowid, sampled_at, app_id, app_name, scope, rx_bytes, tx_bytes "
             "FROM network_samples WHERE sampled_at < ? ORDER BY sampled_at LIMIT ?",
             (cutoff_ts, batch_size),
-        ).fetchall()
+        )
         totals = defaultdict(lambda: [0, 0, ""])
         for rowid, ts, app_id, name, scope, rx, tx in rows:
-            key = (datetime.fromtimestamp(ts, IST).date().isoformat(), app_id, scope)
-            totals[key][0] += rx
-            totals[key][1] += tx
-            totals[key][2] = name
+            network_ids.append((rowid,))
+            total = totals[datetime.fromtimestamp(ts, IST).date().isoformat(), app_id, scope]
+            total[0] += rx
+            total[1] += tx
+            total[2] = name
         for (day, app_id, scope), (rx, tx, name) in totals.items():
             before = connection.execute(
                 "SELECT rx_bytes, tx_bytes FROM network_daily_summaries "
@@ -140,14 +144,18 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
             ).fetchone()
             if after != (before[0] + rx, before[1] + tx):
                 raise sqlite3.IntegrityError("Network summary verification failed")
-        connection.executemany("DELETE FROM network_samples WHERE rowid=?", [(r[0],) for r in rows])
+        connection.executemany("DELETE FROM network_samples WHERE rowid=?", network_ids)
+        archived = len(network_ids)
+        del network_ids, totals
 
+        coverage_ids = []
         coverage = connection.execute(
             "SELECT started_at, ended_at FROM network_coverage WHERE ended_at<=? LIMIT ?",
             (cutoff_ts, batch_size),
-        ).fetchall()
+        )
         covered_seconds = defaultdict(int)
         for start, end in coverage:
+            coverage_ids.append((start,))
             for day, seconds in day_parts(start, end):
                 covered_seconds[day] += int(seconds)
         connection.executemany(
@@ -155,7 +163,9 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
             "DO UPDATE SET observed_seconds=observed_seconds+excluded.observed_seconds",
             covered_seconds.items(),
         )
-        connection.executemany("DELETE FROM network_coverage WHERE started_at=?", ((start,) for start, _ in coverage))
+        connection.executemany("DELETE FROM network_coverage WHERE started_at=?", coverage_ids)
+        archived += len(coverage_ids)
+        del coverage_ids
 
         table_exists = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE name='activity_samples'"
@@ -202,7 +212,7 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
             "INSERT OR REPLACE INTO history_maintenance VALUES (1, ?, ?)",
             (cutoff.isoformat(), int(now.timestamp())),
         )
-        return len(rows) + len(coverage) + len(activity_rows)
+        return archived + len(activity_rows)
 
 
 APP_ALIASES = {
@@ -286,7 +296,10 @@ class TraceAccumulator:
         # NetHogs cumulative mode retains process totals until its own restart.
         # Do not change identity to a re-used /proc PID while reading older totals.
         key = (executable, pid, uid)
-        self.frame[key] = (rx, tx)
+        # Cumulative reports repeat dormant processes. Share their counters
+        # until a value changes, without retaining processes absent next time.
+        old = self.previous.get(key)
+        self.frame[key] = old if old is not None and old[0] == rx and old[1] == tx else (rx, tx)
 
     def finish_frame(self):
         # NetHogs may move an existing connection out of unknown into a named
@@ -305,6 +318,8 @@ class TraceAccumulator:
         self.previous_unknown = current_unknown
         for key, current in self.frame.items():
             previous = self.previous.get(key, (0, 0))
+            if current is previous:
+                continue
             if current[0] <= previous[0] and current[1] <= previous[1]:
                 continue
             identity = app_identity(key[0], key[2], key[1])

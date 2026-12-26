@@ -25,6 +25,12 @@ def load_hyprtrack():
 
 class HyprTrackTests(unittest.TestCase):
 
+    def test_no_arguments_starts_the_desktop_collector(self):
+        hyprtrack = load_hyprtrack()
+        with mock.patch.object(sys, "argv", ["hyprtrack-monitor.py"]), mock.patch.object(hyprtrack, "run") as run:
+            self.assertEqual(hyprtrack.main(), 0)
+            run.assert_called_once_with(hyprtrack.DEFAULT_DATABASE)
+
     def test_default_database_lives_next_to_script(self):
         hyprtrack = load_hyprtrack()
 
@@ -837,7 +843,10 @@ class HyprTrackTests(unittest.TestCase):
         first = "2026-06-14T10:00:00.000+05:30"
         changed = "2026-06-14T10:00:01.000+05:30"
         native_socket = mock.Mock()
-        native_socket.recv.side_effect = [b"windowtitlev2>>aaa,Caf\xc3", b"\xa9\n", b""]
+        native_socket.recv.side_effect = [
+            b"workspace>>3\nwindowtitle>>aaa\nwindowtitlev2>>aaa,Caf\xc3",
+            b"\xa9\nactivewindow>>zen,Caf\xc3\xa9\n", b"",
+        ]
         window = hyprtrack.WindowInfo("aaa", "zen", "Previous")
         clock = mock.Mock()
         clock.now.side_effect = [first, changed]

@@ -59,6 +59,17 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT DISTINCT scope FROM network_samples").fetchone()[0], "app")
             self.assertEqual(connection.execute("SELECT SUM(ended_at-started_at) FROM network_coverage").fetchone()[0], 15)
 
+    def test_repeated_rows_and_reset_counters_preserve_each_direction(self):
+        acc = network.TraceAccumulator()
+        for rx, tx in [(10, 30), (10, 30), (10, 35), (5, 35), (10, 35)]:
+            acc.observe(("/usr/bin/curl", 10, 1000, rx, tx))
+            acc.finish_frame()
+        self.assertEqual(acc.pending[("curl", "curl", "app")], [15, 35])
+        acc.finish_frame()  # process gone
+        acc.observe(("/usr/bin/curl", 10, 1000, 10, 35))
+        acc.finish_frame()
+        self.assertEqual(acc.pending[("curl", "curl", "app")], [25, 70])
+
     def test_failed_flush_retains_pending_bytes_for_retry(self):
         accumulator = network.TraceAccumulator()
         accumulator.observe(("/usr/bin/curl", 10, 1000, 1000, 100))
