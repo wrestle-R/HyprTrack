@@ -9,6 +9,7 @@ import contextlib
 import os
 import selectors
 import signal
+import socket
 import sqlite3
 import subprocess
 import time
@@ -274,14 +275,55 @@ def parse_trace_line(line):
 def physical_interfaces(sys_net=Path("/sys/class/net")):
     """One capture layer: physical interfaces only, excluding VPN/bridge/veth copies."""
     result = []
-    for entry in sys_net.iterdir():
-        if (entry / "device").exists():
-            try:
-                if (entry / "operstate").read_text().strip() in ("up", "unknown"):
-                    result.append(entry.name)
-            except OSError:
-                pass
+    for name in os.listdir(sys_net):
+        base = os.path.join(sys_net, name)
+        if not os.path.exists(base + "/device"):
+            continue
+        try:
+            with open(base + "/operstate", "rb") as state:
+                if state.read().strip() in (b"up", b"unknown"):
+                    result.append(name)
+        except OSError:
+            pass
     return sorted(result)
+
+
+class LinkWatch:
+    """Skip unchanged sysfs scans. Never infer a physical interface from a message."""
+
+    def __init__(self):
+        self.link = None
+        self.rescan_at = 0
+        try:
+            self.link = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE)
+            self.link.bind((0, 1))  # RTMGRP_LINK, no address or traffic subscriptions
+            self.link.setblocking(False)
+        except (AttributeError, OSError):
+            self.close()
+
+    def needs_scan(self, now):
+        if self.link is None:
+            return True
+        changed = now >= self.rescan_at
+        # Drain a bounded burst at the normal one-second check. We only need
+        # to know if something changed, not the contents of the datagrams.
+        for _ in range(64):
+            try:
+                self.link.recv(1)
+                changed = True
+            except BlockingIOError:
+                break
+            except OSError:
+                self.close()
+                return True
+        if changed:
+            self.rescan_at = now + 30
+        return changed
+
+    def close(self):
+        if self.link is not None:
+            self.link.close()
+            self.link = None
 
 
 class TraceAccumulator:
@@ -356,7 +398,7 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
     frame_at = None
     buffer = b""
     try:
-        with selectors.DefaultSelector() as selector:
+        with selectors.DefaultSelector() as selector, contextlib.closing(LinkWatch()) as links:
             selector.register(process.stdout, selectors.EVENT_READ)
             while not stop_event.is_set():
                 ready = selector.select(timeout=max(0, next_interface_check - time.monotonic()))
@@ -412,7 +454,7 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
                 # per second, including when the pipe goes quiet.
                 if monotonic >= next_interface_check:
                     next_interface_check = monotonic + 1
-                    if physical_interfaces() != interfaces:
+                    if links.needs_scan(monotonic) and physical_interfaces() != interfaces:
                         raise OSError("Network interfaces changed; reconnecting capture.")
     finally:
         try:

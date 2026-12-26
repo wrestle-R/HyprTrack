@@ -209,9 +209,11 @@ class NetworkTests(unittest.TestCase):
             mock.patch.object(network.selectors, "DefaultSelector") as create_selector,
             mock.patch.object(network.os, "read") as read,
             mock.patch.object(network, "physical_interfaces", return_value=["eth0"]) as interfaces,
+            mock.patch.object(network, "LinkWatch") as watcher,
             mock.patch.object(network, "FLUSH_SECONDS", flush_seconds),
             mock.patch.object(network, "time") as clock,
         ):
+            watcher.return_value.needs_scan.return_value = True
             spawn.return_value.poll.return_value = None
             selector = create_selector.return_value.__enter__.return_value
             now = 100
@@ -230,6 +232,40 @@ class NetworkTests(unittest.TestCase):
                 network.capture(self.path, Event(), ["eth0"], lambda: None)
 
             return interfaces.call_count
+
+    def test_link_changes_are_coalesced_with_periodic_rescans(self):
+        with mock.patch.object(network.socket, "socket") as create:
+            link = create.return_value
+            link.recv.side_effect = [
+                BlockingIOError(), BlockingIOError(), b"a", b"b", BlockingIOError(),
+                BlockingIOError(), BlockingIOError(), OSError("link unavailable"),
+            ]
+            with contextlib.closing(network.LinkWatch()) as watch:
+                self.assertTrue(watch.needs_scan(100))
+                self.assertFalse(watch.needs_scan(101))
+                self.assertTrue(watch.needs_scan(102))
+                self.assertFalse(watch.needs_scan(131))
+                self.assertTrue(watch.needs_scan(132))
+                self.assertTrue(watch.needs_scan(133))
+                self.assertTrue(watch.needs_scan(134))
+            link.close.assert_called_once()
+
+    def test_no_netlink_permission_keeps_original_scan_schedule(self):
+        with mock.patch.object(network.socket, "socket") as create:
+            create.return_value.bind.side_effect = PermissionError()
+            with contextlib.closing(network.LinkWatch()) as watch:
+                self.assertTrue(watch.needs_scan(100))
+                self.assertTrue(watch.needs_scan(101))
+            create.return_value.close.assert_called_once()
+
+    def test_only_active_physical_interfaces_count(self):
+        root = Path(self.directory.name)
+        for name, state in [("usb", "unknown"), ("en1", "up"), ("wlan", "down"), ("lo", "up")]:
+            (root / name).mkdir()
+            if name != "lo":
+                (root / name / "device").mkdir()
+            (root / name / "operstate").write_text(state + "\n")
+        self.assertEqual(network.physical_interfaces(root), ["en1", "usb"])
 
     def test_fragmented_report_preserves_rows_and_limits_interface_scans(self):
         report = (b"Refreshing:\n/opt/caf\xc3\xa9/10/1000\t10\t100\n"
