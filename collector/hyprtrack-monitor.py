@@ -636,9 +636,22 @@ def recover_active_window(address: str) -> WindowInfo | None:
     return query_clients().get(normalized_address)
 
 
+class CollectorStop(Event):
+    """Let shutdown interrupt an idle socket without a one-second polling timer."""
+
+    reader: socket.socket | None = None
+
+    def set(self):
+        super().set()
+        reader = self.reader
+        if reader is not None:
+            with contextlib.suppress(OSError):
+                reader.shutdown(socket.SHUT_RD)
+
+
 def listen_for_events(
     tracker: ActivityTracker,
-    stop_event: Event,
+    stop_event: CollectorStop,
     checkpoint_interval: int,
     clock: EventClock,
 ) -> None:
@@ -646,6 +659,7 @@ def listen_for_events(
     event_socket.settimeout(1.0)
     try:
         event_socket.connect(str(hyprland_event_socket_path()))
+        stop_event.reader = event_socket
         processor = EventProcessor(
             tracker,
             query_clients(),
@@ -660,7 +674,7 @@ def listen_for_events(
 
         while not stop_event.is_set():
             now = time.monotonic()
-            timeout = max(0.01, min(1.0, next_checkpoint - now))
+            timeout = max(0.01, next_checkpoint - now)
             event_socket.settimeout(timeout)
 
             try:
@@ -686,6 +700,8 @@ def listen_for_events(
             previous_boot = current_boot
             previous_monotonic = current_monotonic
 
+            if stop_event.is_set():
+                return
             if payload == b"":
                 raise ConnectionError("Hyprland event socket disconnected.")
             if payload:
@@ -711,6 +727,7 @@ def listen_for_events(
         tracker.interrupt()
         raise
     finally:
+        stop_event.reader = None
         event_socket.close()
 
 
@@ -721,7 +738,7 @@ def _run(
     recover_interrupted_activity(db_path)
     tracker = ActivityTracker(db_path)
     clock = EventClock()
-    stop_event = Event()
+    stop_event = CollectorStop()
     previous_handlers: dict[int, object] = {}
 
     def request_stop(_signum, _frame) -> None:
@@ -735,8 +752,15 @@ def _run(
     try:
         from hyprtrack_network import run_network_worker
 
+        def collect_network():
+            # Linux niceness is per thread. Only the network worker and its
+            # capture child yield priority when the desktop is busy.
+            with contextlib.suppress(OSError):
+                os.nice(4)
+            run_network_worker(db_path, stop_event)
+
         network_worker = Thread(
-            target=run_network_worker, args=(db_path, stop_event),
+            target=collect_network,
             name="hyprtrack-network", daemon=True,
         )
         network_worker.start()

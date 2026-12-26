@@ -838,6 +838,17 @@ class HyprTrackTests(unittest.TestCase):
                 rows = connection.execute("SELECT window_address, sampled_at FROM activity_samples").fetchall()
         self.assertEqual(rows, [("bbb", appeared)])
 
+    def test_stop_wakes_an_idle_socket_with_its_peer_still_open(self):
+        hyprtrack = load_hyprtrack()
+        stop = hyprtrack.CollectorStop()
+        reader, peer = hyprtrack.socket.socketpair()
+        with reader, peer:
+            stop.reader = reader
+            stop.set()
+            self.assertTrue(stop.is_set())
+            reader.settimeout(0.5)
+            self.assertEqual(reader.recv(1), b"")
+
     def test_socket_preserves_split_unicode_and_checkpoints_on_disconnect(self):
         hyprtrack = load_hyprtrack()
         first = "2026-06-14T10:00:00.000+05:30"
@@ -850,7 +861,7 @@ class HyprTrackTests(unittest.TestCase):
         window = hyprtrack.WindowInfo("aaa", "zen", "Previous")
         clock = mock.Mock()
         clock.now.side_effect = [first, changed]
-        stop = hyprtrack.Event()
+        stop = hyprtrack.CollectorStop()
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "activity.db"
             tracker = hyprtrack.ActivityTracker(db_path)
@@ -880,7 +891,7 @@ class HyprTrackTests(unittest.TestCase):
         resumed = hyprtrack.WindowInfo("new", "kitty", "After resume")
         clock = mock.Mock()
         clock.now.side_effect = [before, after]
-        stop = hyprtrack.Event()
+        stop = hyprtrack.CollectorStop()
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "activity.db"
             tracker = hyprtrack.ActivityTracker(db_path)
@@ -931,7 +942,7 @@ class HyprTrackTests(unittest.TestCase):
                 clock_source.monotonic.side_effect = [0.0, 0.0, 0.0, 15.0, 15.0, 15.0, 15.0]
                 clock_source.time.side_effect = [100.0, 115.0, 115.0]
                 clock_source.clock_gettime.side_effect = [100.0, 115.0, 115.0]
-                hyprtrack.listen_for_events(hyprtrack.ActivityTracker(db_path), hyprtrack.Event(), 15, clock)
+                hyprtrack.listen_for_events(hyprtrack.ActivityTracker(db_path), hyprtrack.CollectorStop(), 15, clock)
             with contextlib.closing(sqlite3.connect(db_path)) as connection:
                 rows = connection.execute("SELECT window_address, sampled_at, ended_at FROM activity_samples").fetchall()
         self.assertEqual(rows, [("aaa", observed, observed)])
@@ -979,11 +990,11 @@ class HyprTrackTests(unittest.TestCase):
                     stop.set()
 
                 readers = iter([locked_checkpoint, resume_tracking])
-                stop = mock.Mock(wraps=hyprtrack.Event())
+                stop = mock.Mock(wraps=hyprtrack.CollectorStop())
                 stop.wait.side_effect = lambda _delay: writer.rollback()
                 with (
                     mock.patch.dict(sys.modules, {"hyprtrack_network": None}),
-                    mock.patch.object(hyprtrack, "Event", return_value=stop),
+                    mock.patch.object(hyprtrack, "CollectorStop", return_value=stop),
                     mock.patch.object(hyprtrack, "listen_for_events",
                                       side_effect=lambda *args: next(readers)(*args)),
                     mock.patch.object(sqlite3, "connect", side_effect=lambda path: connect(path, timeout=0)),
