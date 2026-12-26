@@ -234,6 +234,54 @@ class HyprTrackTests(unittest.TestCase):
             ],
         )
 
+    def test_cached_writer_commits_each_window_and_releases_on_checkpoint(self):
+        hyprtrack = load_hyprtrack()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "events.db"
+            tracker = hyprtrack.ActivityTracker(path, cache_writes=True)
+            first = "2026-06-14T10:00:00+05:30"
+            changed = "2026-06-14T10:00:01+05:30"
+            checkpoint = "2026-06-14T10:00:15+05:30"
+            with contextlib.closing(sqlite3.connect(path, timeout=0)) as peer:
+                tracker.observe(("kitty", "one"), first)
+                self.assertEqual(peer.execute("SELECT window_full FROM activity_samples").fetchone(), ("one",))
+                # A second writer must not wait for a cached transaction.
+                with peer:
+                    peer.execute("CREATE TABLE concurrent_writer(id INTEGER)")
+                tracker.observe(("code", "two"), changed)
+                self.assertEqual(peer.execute(
+                    "SELECT window_full, ended_at FROM activity_samples ORDER BY id"
+                ).fetchall(), [("one", changed), ("two", None)])
+                self.assertTrue(tracker.checkpoint(checkpoint))
+                self.assertEqual(peer.execute(
+                    "SELECT last_seen_at FROM activity_samples WHERE ended_at IS NULL"
+                ).fetchone(), (checkpoint,))
+            # Linux must no longer hold the database open during idle periods.
+            self.assertFalse(any(fd.resolve() == path for fd in Path("/proc/self/fd").iterdir()))
+            tracker.close(checkpoint)
+
+    def test_failed_switch_rolls_back_before_the_next_observation(self):
+        hyprtrack = load_hyprtrack()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "events.db"
+            tracker = hyprtrack.ActivityTracker(path, cache_writes=True)
+            first = "2026-06-14T10:00:00+05:30"
+            failed = "2026-06-14T10:00:01+05:30"
+            retry = "2026-06-14T10:00:02+05:30"
+            tracker.observe(("kitty", "one"), first)
+            with contextlib.closing(sqlite3.connect(path, timeout=0)) as peer:
+                peer.execute("CREATE TRIGGER reject_insert BEFORE INSERT ON activity_samples "
+                             "BEGIN SELECT RAISE(ABORT, 'fixture error'); END")
+                with self.assertRaises(sqlite3.IntegrityError):
+                    tracker.observe(("code", "two"), failed)
+                self.assertEqual(peer.execute("SELECT ended_at FROM activity_samples").fetchone(), (None,))
+                peer.execute("DROP TRIGGER reject_insert")
+                self.assertEqual(tracker.observe(("code", "two"), retry), "changed")
+                tracker.interrupt()
+                self.assertEqual(peer.execute(
+                    "SELECT sampled_at, ended_at FROM activity_samples ORDER BY id"
+                ).fetchall(), [(first, retry), (retry, retry)])
+
     def test_tracker_closes_previous_row_on_raw_title_change(self):
         hyprtrack = load_hyprtrack()
 

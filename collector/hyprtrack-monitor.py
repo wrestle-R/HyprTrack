@@ -344,11 +344,33 @@ def recover_interrupted_activity(db_path: Path) -> int:
 
 
 class ActivityTracker:
-    def __init__(self, db_path: Path):
+    def __init__(self, db_path: Path, *, cache_writes: bool = False):
         self.db_path = db_path
+        self._cache_writes = cache_writes
+        self._writer: sqlite3.Connection | None = None
         self.current_id: int | None = None
         self.current_window: tuple[str, str, str] | None = None
         initialize_database(db_path)
+
+    @contextlib.contextmanager
+    def _transaction(self, *, keep: bool = False):
+        # Cache prepared statements during a burst of window changes, never
+        # an open transaction. Checkpoints, pauses and errors close the handle.
+        connection = self._writer
+        self._writer = None
+        fresh = connection is None
+        if fresh:
+            connection = sqlite3.connect(self.db_path)
+        try:
+            if fresh and keep and self._cache_writes:
+                connection.execute("PRAGMA cache_size=-128")
+            with connection:
+                yield connection
+            if keep and self._cache_writes:
+                self._writer = connection
+        finally:
+            if self._writer is None:
+                connection.close()
 
     @property
     def current_app_class(self) -> str | None:
@@ -371,7 +393,7 @@ class ActivityTracker:
             return "unchanged"
 
         window_title = normalize_window_title(app_class, window_full)
-        with contextlib.closing(sqlite3.connect(self.db_path)) as connection:
+        with self._transaction(keep=True) as connection:
             if self.current_id is not None:
                 connection.execute(
                     """
@@ -403,7 +425,6 @@ class ActivityTracker:
                     identity[0] or None,
                 ),
             )
-            connection.commit()
 
         action = "changed" if self.current_id is not None else "started"
         self.current_id = cursor.lastrowid
@@ -413,7 +434,7 @@ class ActivityTracker:
     def checkpoint(self, observed_at: str) -> bool:
         if self.current_id is None:
             return False
-        with contextlib.closing(sqlite3.connect(self.db_path)) as connection:
+        with self._transaction() as connection:
             cursor = connection.execute(
                 """
                 UPDATE activity_samples
@@ -422,13 +443,12 @@ class ActivityTracker:
                 """,
                 (observed_at, self.current_id),
             )
-            connection.commit()
             return cursor.rowcount == 1
 
     def pause(self, observed_at: str) -> bool:
         if self.current_id is None:
             return False
-        with contextlib.closing(sqlite3.connect(self.db_path)) as connection:
+        with self._transaction() as connection:
             cursor = connection.execute(
                 """
                 UPDATE activity_samples
@@ -437,7 +457,6 @@ class ActivityTracker:
                 """,
                 (observed_at, observed_at, self.current_id),
             )
-            connection.commit()
         self.current_id = None
         self.current_window = None
         return cursor.rowcount == 1
@@ -448,7 +467,7 @@ class ActivityTracker:
     def interrupt(self) -> bool:
         if self.current_id is None:
             return False
-        with contextlib.closing(sqlite3.connect(self.db_path)) as connection:
+        with self._transaction() as connection:
             cursor = connection.execute(
                 """
                 UPDATE activity_samples
@@ -459,7 +478,6 @@ class ActivityTracker:
                 """,
                 (self.current_id,),
             )
-            connection.commit()
         self.current_id = None
         self.current_window = None
         return cursor.rowcount == 1
@@ -736,7 +754,7 @@ def _run(
     checkpoint_interval: int = CHECKPOINT_INTERVAL,
 ) -> None:
     recover_interrupted_activity(db_path)
-    tracker = ActivityTracker(db_path)
+    tracker = ActivityTracker(db_path, cache_writes=True)
     clock = EventClock()
     stop_event = CollectorStop()
     previous_handlers: dict[int, object] = {}
