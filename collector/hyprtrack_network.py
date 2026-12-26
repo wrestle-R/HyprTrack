@@ -226,13 +226,14 @@ def is_unknown(executable, pid):
 def app_identity(executable, uid, pid):
     if is_unknown(executable, pid):
         return "unattributed", "Unattributed", "unknown"
-    name = Path(executable).name.lower().removesuffix(" (deleted)")
+    label = os.path.basename(executable.rstrip("/"))
+    name = label.lower().removesuffix(" (deleted)")
     # Mozilla children can report their helper executable instead of the browser.
     if name in ("plugin-container", "socket process", "web content"):
         parent = Path(executable).parent.name.lower()
         if parent in APP_ALIASES:
             name = parent
-    app_id, label = APP_ALIASES.get(name, (name, Path(executable).name))
+    app_id, label = APP_ALIASES.get(name, (name, label))
     return app_id[:200], label[:200], "system" if uid < 1000 else "app"
 
 
@@ -276,6 +277,7 @@ def physical_interfaces(sys_net=Path("/sys/class/net")):
 class TraceAccumulator:
     def __init__(self):
         self.previous = {}
+        self.previous_unknown = (0, 0)
         self.pending = defaultdict(lambda: [0, 0])
         self.frame = {}
 
@@ -298,8 +300,9 @@ class TraceAccumulator:
                     tx_total += tx
             return rx_total, tx_total
 
-        previous_unknown, current_unknown = unknown_totals(self.previous), unknown_totals(self.frame)
-        credit = [max(0, previous_unknown[axis] - current_unknown[axis]) for axis in (0, 1)]
+        current_unknown = unknown_totals(self.frame)
+        credit = [max(0, self.previous_unknown[axis] - current_unknown[axis]) for axis in (0, 1)]
+        self.previous_unknown = current_unknown
         for key, current in self.frame.items():
             previous = self.previous.get(key, (0, 0))
             if current[0] <= previous[0] and current[1] <= previous[1]:
@@ -333,6 +336,7 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
     flushed = previous_wall = int(time.time())
     last_frame = time.monotonic()
     next_flush = last_frame + FLUSH_SECONDS
+    next_interface_check = last_frame + 1
     frame_seen = False
     frame_at = None
     buffer = b""
@@ -340,7 +344,7 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
             while not stop_event.is_set():
-                ready = selector.select(timeout=1)
+                ready = selector.select(timeout=max(0, next_interface_check - time.monotonic()))
                 now = int(time.time())
                 if not 0 <= now - previous_wall <= 15:
                     # A suspend or clock step breaks the coverage interval.
@@ -354,8 +358,11 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
                     buffer += payload
                     if len(buffer) > 2**20:
                         raise OSError("Unexpected capture output; collection stopped.")
-                    while b"\n" in buffer:
-                        raw, buffer = buffer.split(b"\n", 1)
+                    # Split once per read. Repeatedly copying the remaining tail
+                    # makes large cumulative reports quadratic in the row count.
+                    lines = buffer.split(b"\n")
+                    buffer = lines.pop()
+                    for raw in lines:
                         line = raw.decode("utf-8", errors="replace")
                         if line.strip() == "Refreshing:":
                             if frame_seen:
@@ -386,8 +393,12 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
                     else:
                         flushed = ended
                         maintain_history()
-                if physical_interfaces() != interfaces:
-                    raise OSError("Network interfaces changed; reconnecting capture.")
+                # One report can span many pipe reads. Check for changes once
+                # per second, including when the pipe goes quiet.
+                if monotonic >= next_interface_check:
+                    next_interface_check = monotonic + 1
+                    if physical_interfaces() != interfaces:
+                        raise OSError("Network interfaces changed; reconnecting capture.")
     finally:
         try:
             if process.poll() is None:

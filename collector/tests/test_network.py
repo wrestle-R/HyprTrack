@@ -197,7 +197,7 @@ class NetworkTests(unittest.TestCase):
             mock.patch.object(network.subprocess, "Popen") as spawn,
             mock.patch.object(network.selectors, "DefaultSelector") as create_selector,
             mock.patch.object(network.os, "read") as read,
-            mock.patch.object(network, "physical_interfaces", return_value=["eth0"]),
+            mock.patch.object(network, "physical_interfaces", return_value=["eth0"]) as interfaces,
             mock.patch.object(network, "FLUSH_SECONDS", flush_seconds),
             mock.patch.object(network, "time") as clock,
         ):
@@ -217,6 +217,22 @@ class NetworkTests(unittest.TestCase):
             clock.monotonic.side_effect = lambda: now
             with self.assertRaises(OSError):
                 network.capture(self.path, Event(), ["eth0"], lambda: None)
+
+            return interfaces.call_count
+
+    def test_fragmented_report_preserves_rows_and_limits_interface_scans(self):
+        report = (b"Refreshing:\n/opt/caf\xc3\xa9/10/1000\t10\t100\n"
+                  b"/usr/bin/zen/11/1000\t8\t50\nRefreshing:\n")
+        checks = self.check_capture_reads(iter([
+            *((101, bytes([byte]), False) for byte in report),
+            (102, None, False),
+            (102, b"", True),
+        ]))
+        self.assertEqual(checks, 2)
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute(
+                "SELECT app_id, rx_bytes, tx_bytes FROM network_samples ORDER BY app_id"
+            ).fetchall(), [("café", 100, 10), ("zen", 50, 8)])
 
     def test_capture_reads_completed_frames_through_eof(self):
         self.check_capture_reads(iter([
