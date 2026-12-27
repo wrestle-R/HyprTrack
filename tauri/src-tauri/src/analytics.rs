@@ -516,6 +516,7 @@ fn matches_search(app: &str, title: &str, search: &str) -> bool {
 }
 
 struct ActivityFilter<'a> {
+    ordered: bool,
     app: Option<&'a str>,
     search: &'a str,
     classes: BTreeSet<String>,
@@ -578,6 +579,7 @@ fn query_samples(
         .query([format_seconds(range.start), format_seconds(range.end)])
         .map_err(|error| error.to_string())?;
     let rules = prepare_rules(mapping_rules);
+    let mut previous_start = i64::MIN;
     let mut samples = Vec::new();
     while let Some(row) = rows.next().map_err(|error| error.to_string())? {
         // Borrow cell text until the cursor advances. Only normalized labels
@@ -640,6 +642,9 @@ fn query_samples(
             {
                 continue;
             }
+            let start = clipped_start.timestamp_millis();
+            filter.ordered &= start >= previous_start;
+            previous_start = start;
         }
 
         samples.push(ActivitySample {
@@ -692,9 +697,9 @@ fn session_minutes(group: &[impl std::borrow::Borrow<ActivitySample>]) -> f64 {
     })
 }
 
-fn session_from_group(group: &[&ActivitySample]) -> ActivitySession {
-    let first = group[0];
-    let last = group[group.len() - 1];
+fn session_from_group(group: &[impl std::borrow::Borrow<ActivitySample>]) -> ActivitySession {
+    let first = group[0].borrow();
+    let last = group[group.len() - 1].borrow();
     let end = last.end();
     ActivitySession {
         start_at: format_seconds(first.sampled_at),
@@ -1350,9 +1355,10 @@ fn read_activity_history(
     mapping_rules: &[MappingRule],
     app: Option<&str>,
     search: &str,
-) -> Result<(Vec<ActivitySample>, Vec<String>, LastHourCoverage), String> {
+) -> Result<(Vec<ActivitySample>, Vec<String>, LastHourCoverage, bool), String> {
     let window_start = range.end - Duration::minutes(60);
     let mut filter = ActivityFilter {
+        ordered: true,
         app,
         search,
         classes: BTreeSet::new(),
@@ -1381,7 +1387,12 @@ fn read_activity_history(
         window_start: filter.hour_bound,
         window_end: format_seconds(range.end),
     };
-    Ok((samples, filter.classes.into_iter().collect(), coverage))
+    Ok((
+        samples,
+        filter.classes.into_iter().collect(),
+        coverage,
+        filter.ordered,
+    ))
 }
 
 fn calculate_streak(connection: &Connection, end: &DateTime<FixedOffset>) -> Result<usize, String> {
@@ -1572,6 +1583,26 @@ pub fn read_insights(
     Ok(data)
 }
 
+fn activity_page(
+    samples: &[impl std::borrow::Borrow<ActivitySample>],
+    page: usize,
+    page_size: usize,
+) -> (Vec<ActivitySession>, usize) {
+    let start_index = (page - 1).saturating_mul(page_size);
+    let mut total_items = 0;
+    let mut paged = Vec::new();
+    for group in samples
+        .chunk_by(|a, b| continues_session(a.borrow(), b.borrow()))
+        .rev()
+    {
+        if total_items >= start_index && paged.len() < page_size {
+            paged.push(session_from_group(group));
+        }
+        total_items += 1;
+    }
+    (paged, total_items)
+}
+
 pub fn read_activity(
     database_path: &str,
     range_key: &str,
@@ -1584,26 +1615,21 @@ pub fn read_activity(
     let connection = open_database(database_path)?;
     let range = resolve_range(range_key)?;
     let normalized_search = search.unwrap_or_default().trim().to_lowercase();
-    let (samples, app_classes, last_hour_coverage) = read_activity_history(
+    let (samples, app_classes, last_hour_coverage, ordered) = read_activity_history(
         &connection,
         &range,
         mapping_rules,
         app.as_deref(),
         &normalized_search,
     )?;
-    let filtered = samples_by_time(&samples);
-
-    // Count every matching session, but only format the requested page.
     let page = page.max(1);
-    let start_index = (page - 1).saturating_mul(page_size);
-    let mut total_items = 0;
-    let mut paged = Vec::new();
-    for group in filtered.chunk_by(|a, b| continues_session(a, b)).rev() {
-        if total_items >= start_index && paged.len() < page_size {
-            paged.push(session_from_group(group));
-        }
-        total_items += 1;
-    }
+    // Most histories are already chronological. Mixed offsets can put SQL
+    // text order out of sync with timestamps, so keep the stable fallback.
+    let (paged, total_items) = if ordered {
+        activity_page(&samples, page, page_size)
+    } else {
+        activity_page(&samples_by_time(&samples), page, page_size)
+    };
     let total_pages = total_items.max(1).div_ceil(page_size.max(1));
 
     Ok(ActivityData {
@@ -2153,6 +2179,31 @@ mod tests {
     }
 
     #[test]
+    fn activity_orders_mixed_offsets_before_paging() {
+        let directory = tempdir().unwrap();
+        let database = directory.path().join("offsets.db");
+        initialize_database(&database).unwrap();
+        let connection = Connection::open(&database).unwrap();
+        let day = (Utc::now().with_timezone(&ist()) - Duration::days(1)).date_naive();
+        // The UTC sample sorts first as text, but is the newest session.
+        for (time, end, app) in [
+            ("10:00:00+00:00", "10:01:00+00:00", "chat"),
+            ("13:00:00+05:30", "13:01:00+05:30", "editor"),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO activity_samples (sampled_at, app_class, window_title, window_full, ended_at)
+                     VALUES (?1, ?2, 'Notes', 'Notes', ?3)",
+                    (format!("{day}T{time}"), app, format!("{day}T{end}")),
+                )
+                .unwrap();
+        }
+        let page = read_activity(database.to_str().unwrap(), "7d", None, None, 1, 1, &[]).unwrap();
+        assert_eq!(page.pagination.total_items, 2);
+        assert_eq!(page.sessions[0].app_class, "chat");
+    }
+
+    #[test]
     fn activity_pages_count_complete_sessions_after_filtering() {
         let directory = tempdir().unwrap();
         let database = directory.path().join("pages.db");
@@ -2518,7 +2569,7 @@ mod tests {
             end: parse_time("2026-06-14T00:30:00+05:30").unwrap(),
             ..resolve_range("today").unwrap()
         };
-        let (rows, classes, hour) =
+        let (rows, classes, hour, _) =
             read_activity_history(&conn, &range, &[], Some("chat"), "café").unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].window_title, "Café");
@@ -2526,7 +2577,7 @@ mod tests {
         // Ten minutes before midnight plus fifteen from today's visible range.
         assert_eq!(hour.tracked_minutes, 25.0);
         range.start -= Duration::days(6);
-        let (rows, classes, hour) =
+        let (rows, classes, hour, _) =
             read_activity_history(&conn, &range, &[], None, "absent").unwrap();
         assert!(rows.is_empty());
         assert_eq!(classes, ["VS Code", "chat"]);
@@ -2550,7 +2601,7 @@ mod tests {
             end: parse_time("2026-06-14T11:00:00+05:30").unwrap(),
             ..resolve_range("today").unwrap()
         };
-        let (rows, _, hour) = read_activity_history(&conn, &range, &[], None, "").unwrap();
+        let (rows, _, hour, _) = read_activity_history(&conn, &range, &[], None, "").unwrap();
         assert_eq!(rows.len(), 2);
         let narrow = EffectiveRange {
             start: range.end - Duration::hours(1),
@@ -2593,7 +2644,8 @@ mod tests {
             end: window_end,
             ..resolve_range("today").unwrap()
         };
-        let (_, _, coverage) = read_activity_history(&connection, &range, &[], None, "").unwrap();
+        let (_, _, coverage, _) =
+            read_activity_history(&connection, &range, &[], None, "").unwrap();
 
         assert_eq!(coverage.tracked_minutes, 15.0);
         assert_eq!(coverage.untracked_minutes, 45.0);
