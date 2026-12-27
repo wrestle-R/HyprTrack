@@ -868,20 +868,38 @@ fn build_rhythm(
     let mut tracked = vec![0.0; day_count * 24];
     let mut focused = vec![0.0; day_count * 24];
 
-    let cell_index = |value: DateTime<FixedOffset>| -> usize {
-        let day = if range.key == RANGE_TODAY {
-            0
-        } else {
-            value.weekday().num_days_from_monday() as usize
-        };
-        day * 24 + value.hour() as usize
-    };
+    let add_interval = |cells: &mut [f64],
+                        start: DateTime<FixedOffset>,
+                        end: DateTime<FixedOffset>| {
+        if start >= end {
+            return;
+        }
+        // IST has no clock changes. Walk its hour boundaries directly, keeping
+        // the same millisecond precision and addition order as overlap_minutes.
+        if *start.offset() == ist()
+            && start.timestamp_subsec_nanos() < 1_000_000_000
+            && end.timestamp_subsec_nanos() < 1_000_000_000
+        {
+            const HOUR: i64 = 3_600_000;
+            let shift = i64::from(ist().local_minus_utc()) * 1000;
+            let mut cursor = start.timestamp_millis() + shift;
+            let stop = end.timestamp_millis() + shift;
+            while cursor < stop {
+                let hour = cursor.div_euclid(HOUR);
+                let next = ((hour + 1) * HOUR).min(stop);
+                // The epoch was a Thursday, three days after Monday.
+                let index = (hour + 3 * 24).rem_euclid(cells.len() as i64) as usize;
+                cells[index] += (next - cursor) as f64 / 60_000.0;
+                cursor = next;
+            }
+            return;
+        }
 
-    for sample in samples {
-        let sample_end = sample.end();
-        let mut cursor = sample.sampled_at;
-        while cursor < sample_end {
-            let bucket_start = ist()
+        // Imported timestamps may use another offset. Preserve their original
+        // wall-clock bucket and the transition to IST at the next boundary.
+        let mut cursor = start;
+        while cursor < end {
+            let from = ist()
                 .with_ymd_and_hms(
                     cursor.year(),
                     cursor.month(),
@@ -892,44 +910,29 @@ fn build_rhythm(
                 )
                 .single()
                 .expect("valid hour bucket");
-            let bucket_end = bucket_start + Duration::hours(1);
-            tracked[cell_index(cursor)] +=
-                overlap_minutes(sample.sampled_at, sample_end, bucket_start, bucket_end);
-            cursor = if bucket_end > cursor {
-                bucket_end
+            let until = from + Duration::hours(1);
+            let day = if day_count == 1 {
+                0
+            } else {
+                cursor.weekday().num_days_from_monday() as usize
+            };
+            cells[day * 24 + cursor.hour() as usize] += overlap_minutes(start, end, from, until);
+            cursor = if until > cursor {
+                until
             } else {
                 cursor + Duration::hours(1)
             };
         }
-    }
+    };
 
+    for sample in samples {
+        add_interval(&mut tracked, sample.sampled_at, sample.end());
+    }
     for session in sessions
         .iter()
         .filter(|session| session.duration_minutes >= focus_threshold_minutes)
     {
-        let (session_start, session_end) = (session.start_at, session.end_at);
-        let mut cursor = session_start;
-        while cursor < session_end {
-            let bucket_start = ist()
-                .with_ymd_and_hms(
-                    cursor.year(),
-                    cursor.month(),
-                    cursor.day(),
-                    cursor.hour(),
-                    0,
-                    0,
-                )
-                .single()
-                .expect("valid hour bucket");
-            let bucket_end = bucket_start + Duration::hours(1);
-            focused[cell_index(cursor)] +=
-                overlap_minutes(session_start, session_end, bucket_start, bucket_end);
-            cursor = if bucket_end > cursor {
-                bucket_end
-            } else {
-                cursor + Duration::hours(1)
-            };
-        }
+        add_interval(&mut focused, session.start_at, session.end_at);
     }
 
     (0..day_count)
@@ -1927,6 +1930,29 @@ mod tests {
 
         assert_eq!(format_seconds(previous.start), "2026-06-13T00:00:00+05:30");
         assert_eq!(format_seconds(previous.end), "2026-06-13T13:30:00+05:30");
+    }
+
+    #[test]
+    fn weekly_rhythm_splits_sunday_at_midnight_and_wraps_to_monday() {
+        let start = parse_time("2026-06-14T23:30:00+05:30").unwrap();
+        let range = EffectiveRange {
+            key: RANGE_7D.to_string(),
+            start,
+            end: start + Duration::days(7),
+            label: "Week".into(),
+        };
+        let samples = [ActivitySample {
+            sampled_at: start,
+            ended_at: Some(start + Duration::minutes(105)),
+            app_class: "code".into(),
+            window_title: "Editor".into(),
+        }];
+        let sessions = build_insight_sessions(&samples);
+        let cells = build_rhythm(&samples, &sessions, &range, 25.0);
+        for (index, minutes) in [(167, 30.0), (0, 60.0), (1, 15.0), (2, 0.0)] {
+            assert_eq!(cells[index].tracked_minutes, minutes);
+            assert_eq!(cells[index].focused_minutes, minutes);
+        }
     }
 
     #[test]
