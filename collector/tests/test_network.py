@@ -540,6 +540,25 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM activity_samples").fetchone()[0], 2)
             self.assertEqual(connection.execute("SELECT observed_seconds FROM network_daily_coverage").fetchone()[0], 10)
 
+    def test_compaction_restarts_across_ist_midnight_and_skipped_days(self):
+        now = datetime(2026, 10, 26, tzinfo=network.IST)
+        midnight = int(datetime(2026, 9, 2, tzinfo=network.IST).timestamp())
+        with database_connection(self.path) as db:
+            db.executemany("INSERT INTO network_samples VALUES (?, 'zen', 'Zen', 'app', ?, ?)", [
+                (midnight + 3 * 86400, 8, 80), (midnight - 1, 1, 10),
+                (midnight, 2, 20), (midnight + 1, 4, 40),
+            ])
+            db.execute("INSERT INTO network_coverage VALUES (?, ?)", (midnight - 3, midnight + 7))
+        self.assertEqual(network.compact_history(self.path, now, batch_size=2), 3)
+        self.assertEqual(network.compact_history(self.path, now, batch_size=2), 2)
+        self.assertEqual(network.compact_history(self.path, now), 0)
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute(
+                "SELECT day, rx_bytes, tx_bytes FROM network_daily_summaries ORDER BY day"
+            ).fetchall(), [("2026-09-01", 1, 10), ("2026-09-02", 6, 60), ("2026-09-05", 8, 80)])
+            self.assertEqual(db.execute("SELECT * FROM network_daily_coverage ORDER BY day").fetchall(),
+                             [("2026-09-01", 3), ("2026-09-02", 7)])
+
     def test_indexed_cutoff_keeps_local_day_and_crossing_coverage(self):
         now = datetime(2026, 10, 26, 12, tzinfo=network.IST)
         cutoff = int(datetime(2026, 9, 26, tzinfo=network.IST).timestamp())

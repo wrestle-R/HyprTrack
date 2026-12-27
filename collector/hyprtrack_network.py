@@ -150,9 +150,15 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
             (cutoff_ts, batch_size),
         )
         totals = defaultdict(lambda: [0, 0, ""])
+        next_midnight = None
         for rowid, ts, app_id, name, scope, rx, tx in rows:
             network_ids.append((rowid,))
-            total = totals[datetime.fromtimestamp(ts, IST).date().isoformat(), app_id, scope]
+            # Samples arrive in time order. IST has a fixed offset, so one
+            # formatted date covers every integer timestamp until midnight.
+            if next_midnight is None or ts >= next_midnight or not isinstance(ts, int):
+                day = datetime.fromtimestamp(ts, IST).date().isoformat()
+                next_midnight = ((ts + IST_OFFSET_SECONDS) // 86_400 + 1) * 86_400 - IST_OFFSET_SECONDS
+            total = totals[day, app_id, scope]
             total[0] += rx
             total[1] += tx
             total[2] = name
