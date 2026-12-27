@@ -1,9 +1,10 @@
 use chrono::{DateTime, Datelike, Duration, FixedOffset, TimeZone, Timelike, Utc};
 use rusqlite::{Connection, OpenFlags, Row};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::analytics::resolve_range;
+use crate::storage::COVERAGE_LOOKBACK_SECONDS;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +94,30 @@ fn open_snapshot(database: &str) -> Result<Connection, String> {
     Ok(connection)
 }
 
+// The collector retains 30 full days plus today. A monthly report typically
+// reads almost every detail row, and the timestamp index doesn't contain the
+// byte counts. Avoid a second lookup per row unless older detail accumulated
+// (e.g. compaction was delayed). Keep the exact bounds in both query plans.
+fn detail_index_hint(
+    connection: &Connection,
+    key: &str,
+    start: i64,
+    end: i64,
+) -> Result<&'static str, String> {
+    if !matches!(key, "30d" | "all") {
+        return Ok("");
+    }
+    let compacted: bool = connection
+        .query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM network_samples WHERE sampled_at < ?1)
+                AND NOT EXISTS(SELECT 1 FROM network_samples WHERE sampled_at > ?2)",
+            [start - Duration::days(1).num_seconds(), end],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(if compacted { "NOT INDEXED" } else { "" })
+}
+
 pub fn read_network_summary(database: &str, key: &str) -> Result<NetworkSummary, String> {
     let range = resolve_range(key)?;
     let connection = open_snapshot(database)?;
@@ -124,12 +149,15 @@ pub fn read_network_summary(database: &str, key: &str) -> Result<NetworkSummary,
         }
         Ok(totals)
     };
-    let mut summary = match read_totals(
-        "SELECT SUM(MAX(rx_bytes, 0)), SUM(MAX(tx_bytes, 0)) FROM network_samples
+    let hint = detail_index_hint(&connection, key, start, end)?;
+    let mut summary = match read_totals(&format!(
+        "SELECT SUM(CASE WHEN rx_bytes < 0 THEN 0 ELSE rx_bytes END),
+                SUM(CASE WHEN tx_bytes < 0 THEN 0 ELSE tx_bytes END)
+         FROM network_samples {hint}
          WHERE sampled_at BETWEEN :start AND :end HAVING COUNT(*) > 0
          UNION ALL
          SELECT rx_bytes, tx_bytes FROM network_daily_summaries WHERE day BETWEEN :first_day AND :last_day",
-    ) {
+    )) {
         // SQLite SUM stops at i64::MAX. Retry with the original unsigned
         // accumulator in the same snapshot, without converting to floats.
         Err(rusqlite::Error::SqliteFailure(_, Some(message))) if message == "integer overflow" => {
@@ -270,8 +298,8 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
             cursor + Duration::days(1)
         };
     }
-    let mut apps = BTreeMap::<String, BTreeMap<String, NetworkApplication>>::new();
-    let mut add = |timestamp: i64, row: &Row<'_>| -> Result<(), String> {
+    let mut apps = HashMap::<String, BTreeMap<String, (i64, NetworkApplication)>>::new();
+    let mut add = |timestamp: i64, label_order: i64, row: &Row<'_>| -> Result<(), String> {
         let app_id = row_text(row, 1)?;
         let scope = row_text(row, 3)?;
         let rx: i64 = row.get(4).map_err(|error| error.to_string())?;
@@ -282,19 +310,27 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
             Some(scopes) => scopes,
             None => apps.entry(app_id.to_owned()).or_default(),
         };
-        if let Some(app) = scopes.get_mut(scope) {
+        if let Some((first, app)) = scopes.get_mut(scope) {
+            // A table scan can return detail rows out of timestamp order.
+            if label_order < *first {
+                row_text(row, 2)?.clone_into(&mut app.app_name);
+                *first = label_order;
+            }
             app.rx_bytes += rx;
             app.tx_bytes += tx;
         } else {
             scopes.insert(
                 scope.to_owned(),
-                NetworkApplication {
-                    app_id: app_id.to_owned(),
-                    app_name: row_text(row, 2)?.to_owned(),
-                    scope: scope.to_owned(),
-                    rx_bytes: rx,
-                    tx_bytes: tx,
-                },
+                (
+                    label_order,
+                    NetworkApplication {
+                        app_id: app_id.to_owned(),
+                        app_name: row_text(row, 2)?.to_owned(),
+                        scope: scope.to_owned(),
+                        rx_bytes: rx,
+                        tx_bytes: tx,
+                    },
+                ),
             );
         }
         if let Some((_, bucket)) = buckets.range_mut(..=timestamp).next_back() {
@@ -305,12 +341,19 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
         data.tx_bytes += tx;
         Ok(())
     };
-    let mut statement = connection.prepare("SELECT sampled_at, app_id, app_name, scope, rx_bytes, tx_bytes FROM network_samples WHERE sampled_at>=?1 AND sampled_at<=?2 ORDER BY sampled_at, app_id, scope").map_err(|e| e.to_string())?;
-    let mut rows = statement
-        .query([range.start.timestamp(), range.end.timestamp()])
+    let start = range.start.timestamp();
+    let end = range.end.timestamp();
+    let hint = detail_index_hint(&connection, key, start, end)?;
+    let mut statement = connection
+        .prepare(&format!(
+            "SELECT sampled_at, app_id, app_name, scope, rx_bytes, tx_bytes
+             FROM network_samples {hint} WHERE sampled_at BETWEEN ?1 AND ?2"
+        ))
         .map_err(|e| e.to_string())?;
+    let mut rows = statement.query([start, end]).map_err(|e| e.to_string())?;
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-        add(row.get(0).map_err(|e| e.to_string())?, row)?;
+        let timestamp = row.get(0).map_err(|e| e.to_string())?;
+        add(timestamp, timestamp, row)?;
     }
     let mut statement = connection.prepare("SELECT day, app_id, app_name, scope, rx_bytes, tx_bytes FROM network_daily_summaries WHERE day>=?1 AND day<=?2 ORDER BY day, app_id, scope").map_err(|e| e.to_string())?;
     let mut rows = statement
@@ -328,17 +371,25 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
             midnight = day_start(day)?.timestamp();
             day.clone_into(&mut last_day);
         }
-        add(midnight, row)?;
+        // Detail labels take precedence over the first archived label.
+        add(midnight, i64::MAX, row)?;
     }
     drop(add);
-    // Coverage intervals are bounded by flush duration; split at chart bucket boundaries.
+    // Seek directly to recent intervals. An older row can only overlap
+    // the range if it spans more than the lookback. The strict split keeps
+    // those two sets disjoint, even at the exact boundary.
     let mut statement = connection
-        .prepare(
-            "SELECT started_at, ended_at FROM network_coverage WHERE ended_at>?1 AND started_at<?2",
-        )
+        .prepare(&format!(
+            "SELECT started_at, ended_at FROM network_coverage
+             WHERE started_at >= ?1 - {COVERAGE_LOOKBACK_SECONDS} AND started_at < ?2 AND ended_at > ?1
+             UNION ALL
+             SELECT started_at, ended_at FROM network_coverage
+             WHERE started_at < ?1 - {COVERAGE_LOOKBACK_SECONDS} AND ended_at > ?1
+               AND ended_at > started_at + {COVERAGE_LOOKBACK_SECONDS}"
+        ))
         .map_err(|e| e.to_string())?;
     let rows = statement
-        .query_map([range.start.timestamp(), range.end.timestamp()], |r| {
+        .query_map([start, end], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
         })
         .map_err(|e| e.to_string())?;
@@ -405,9 +456,19 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
             observed_seconds: seconds,
         })
         .collect();
-    data.applications = apps.into_values().flat_map(BTreeMap::into_values).collect();
-    data.applications
-        .sort_by_key(|app| std::cmp::Reverse(u128::from(app.rx_bytes) + u128::from(app.tx_bytes)));
+    data.applications = apps
+        .into_values()
+        .flat_map(BTreeMap::into_values)
+        .map(|(_, app)| app)
+        .collect();
+    // Keep ties deterministic even though the app lookup is unordered.
+    let total = |app: &NetworkApplication| u128::from(app.rx_bytes) + u128::from(app.tx_bytes);
+    data.applications.sort_unstable_by(|a, b| {
+        total(b)
+            .cmp(&total(a))
+            .then_with(|| a.app_id.cmp(&b.app_id))
+            .then_with(|| a.scope.cmp(&b.scope))
+    });
     data.archived_days = connection
         .query_row(
             "SELECT COUNT(DISTINCT day) FROM network_daily_summaries",

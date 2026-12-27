@@ -6,6 +6,10 @@ use std::{fs, path::Path};
 pub(crate) const CROSSES_DATE: &str = "substr(ended_at, 1, 10) > substr(sampled_at, 1, 10)
      OR substr(last_seen_at, 1, 10) > substr(sampled_at, 1, 10)";
 
+// Coverage is split at midnight. Keep the longer-interval fallback indexed
+// for databases imported from collectors without that guarantee.
+pub(crate) const COVERAGE_LOOKBACK_SECONDS: i64 = 86_400;
+
 const NETWORK_SCHEMA: &str = include_str!("../../../collector/network-schema.sql");
 
 #[derive(Debug, PartialEq, Eq)]
@@ -69,7 +73,9 @@ pub fn initialize_database(database_path: &Path) -> Result<(), String> {
     connection
         .execute_batch(&format!(
             "CREATE INDEX IF NOT EXISTS activity_samples_crossing_date
-             ON activity_samples(sampled_at) WHERE {CROSSES_DATE};"
+             ON activity_samples(sampled_at) WHERE {CROSSES_DATE};
+             CREATE INDEX IF NOT EXISTS network_long_coverage ON network_coverage(ended_at)
+             WHERE ended_at > started_at + {COVERAGE_LOOKBACK_SECONDS};"
         ))
         .map_err(|error| error.to_string())?;
     Ok(())
