@@ -1,7 +1,7 @@
 use chrono::{DateTime, Datelike, Duration, FixedOffset, TimeZone, Timelike, Utc};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 const RANGE_TODAY: &str = "today";
 const RANGE_7D: &str = "7d";
@@ -94,38 +94,59 @@ fn is_probable_chatgpt_conversation_title(title: &str) -> bool {
         && stripped.split_whitespace().count() >= 3
 }
 
+struct PreparedRule<'a> {
+    pattern: String,
+    label: &'a str,
+    is_default: bool,
+}
+
+fn prepare_rules(rules: &[MappingRule]) -> Vec<PreparedRule<'_>> {
+    // Custom matches take priority. Preserve input order within each group.
+    let mut prepared = Vec::new();
+    for is_default in [false, true] {
+        for rule in rules {
+            let pattern = rule.match_text.trim();
+            if rule.enabled && rule.is_default == is_default && !pattern.is_empty() {
+                prepared.push(PreparedRule {
+                    pattern: pattern.to_lowercase(),
+                    label: rule.display_label.trim(),
+                    is_default,
+                });
+            }
+        }
+    }
+    prepared
+}
+
 fn normalize_display_labels_with_mappings(
     app_class: &str,
     window_title: &str,
     window_full: Option<&str>,
-    mapping_rules: &[MappingRule],
+    mapping_rules: &[PreparedRule<'_>],
 ) -> (String, String) {
     let class_key = app_class.trim().to_lowercase();
-    let normalized_app_class = normalize_native_app_label(&class_key)
-        .unwrap_or(app_class)
-        .to_string();
-    let source_title = window_full
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(window_title);
-    let folded_source_title = source_title.to_lowercase();
-
-    for default_group in [false, true] {
-        // Repository names in editor titles should not become browser labels.
-        if default_group && normalize_native_app_label(&class_key) == Some("VS Code") {
-            break;
-        }
-        if let Some(rule) = mapping_rules.iter().find(|rule| {
-            rule.enabled
-                && rule.is_default == default_group
-                && !rule.match_text.trim().is_empty()
-                && folded_source_title.contains(&rule.match_text.trim().to_lowercase())
-        }) {
-            return (normalized_app_class, rule.display_label.trim().to_string());
+    let native_label = normalize_native_app_label(&class_key);
+    if !mapping_rules.is_empty() {
+        let folded_title = window_full
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(window_title)
+            .to_lowercase();
+        for rule in mapping_rules {
+            // Repository names in editor titles should not become browser labels.
+            if rule.is_default && native_label == Some("VS Code") {
+                break;
+            }
+            if folded_title.contains(&rule.pattern) {
+                return (
+                    native_label.unwrap_or(app_class).to_string(),
+                    rule.label.to_string(),
+                );
+            }
         }
     }
 
-    if let Some(label) = normalize_native_app_label(&class_key) {
+    if let Some(label) = native_label {
         let next_title =
             if label == "VS Code" || window_title.trim().eq_ignore_ascii_case(&class_key) {
                 label.to_string()
@@ -553,6 +574,7 @@ fn read_samples(
         })
         .map_err(|error| error.to_string())?;
 
+    let rules = prepare_rules(mapping_rules);
     let mut samples = Vec::new();
     for row in mapped {
         let (sampled_at_raw, app_class, window_title, window_full, ended_at_raw, last_seen_raw) =
@@ -585,7 +607,7 @@ fn read_samples(
             &app_class,
             &window_title,
             window_full.as_deref(),
-            mapping_rules,
+            &rules,
         );
 
         samples.push(ActivitySample {
@@ -628,34 +650,30 @@ fn continues_session(previous: &ActivitySample, current: &ActivitySample) -> boo
     current.sampled_at.timestamp_millis() - end_millis <= 90_000
 }
 
-fn build_sessions(samples: &[ActivitySample]) -> Vec<ActivitySession> {
-    let mut sessions: Vec<ActivitySession> = Vec::new();
-    let mut previous = None;
-
-    for sample in samples_by_time(samples) {
-        let end = sample
-            .ended_at
-            .unwrap_or_else(|| add_minute(&sample.sampled_at));
-        if previous.is_some_and(|prior| continues_session(prior, sample)) {
-            let current = sessions.last_mut().expect("session exists");
-            current.sample_count += 1;
-            current.duration_minutes =
-                round_minutes(current.duration_minutes + sample_minutes(sample));
-            current.end_at = format_seconds(end);
-        } else {
-            sessions.push(ActivitySession {
-                start_at: format_seconds(sample.sampled_at),
-                end_at: format_seconds(end),
-                app_class: sample.app_class.clone(),
-                window_title: sample.window_title.clone(),
-                duration_minutes: round_minutes(sample_minutes(sample)),
-                sample_count: 1,
-            });
-        }
-        previous = Some(sample);
+fn session_from_group(group: &[&ActivitySample]) -> ActivitySession {
+    let first = group[0];
+    let last = group[group.len() - 1];
+    let end = last
+        .ended_at
+        .unwrap_or_else(|| add_minute(&last.sampled_at));
+    ActivitySession {
+        start_at: format_seconds(first.sampled_at),
+        end_at: format_seconds(end),
+        app_class: first.app_class.clone(),
+        window_title: first.window_title.clone(),
+        // Preserve chronological rounding even when paging newest-first.
+        duration_minutes: group.iter().fold(0.0, |total, sample| {
+            round_minutes(total + sample_minutes(sample))
+        }),
+        sample_count: group.len(),
     }
+}
 
-    sessions
+fn build_sessions(samples: &[ActivitySample]) -> Vec<ActivitySession> {
+    samples_by_time(samples)
+        .chunk_by(|a, b| continues_session(a, b))
+        .map(session_from_group)
+        .collect()
 }
 
 fn count_context_switches(sessions: &[ActivitySession]) -> usize {
@@ -1473,40 +1491,43 @@ pub fn read_activity(
     let connection = open_database(database_path)?;
     let range = resolve_range(range_key)?;
     let samples = read_samples(&connection, &range, mapping_rules)?;
-    let mut app_classes = samples
+    let app_classes = samples
         .iter()
-        .map(|sample| sample.app_class.clone())
-        .collect::<Vec<_>>();
-    app_classes.sort();
-    app_classes.dedup();
-    let normalized_search = search.unwrap_or_default().trim().to_lowercase();
-    let filtered = samples
+        .map(|sample| sample.app_class.as_str())
+        .collect::<BTreeSet<_>>()
         .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let normalized_search = search.unwrap_or_default().trim().to_lowercase();
+    let mut filtered: Vec<_> = samples
+        .iter()
         .filter(|sample| {
             let matches_app = app
                 .as_ref()
-                .map(|value| value == &sample.app_class)
-                .unwrap_or(true);
-            let matches_search = normalized_search.is_empty()
-                || sample.app_class.to_lowercase().contains(&normalized_search)
-                || sample
-                    .window_title
-                    .to_lowercase()
-                    .contains(&normalized_search);
-            matches_app && matches_search
+                .map_or(true, |value| value == &sample.app_class);
+            matches_app
+                && (normalized_search.is_empty()
+                    || sample.app_class.to_lowercase().contains(&normalized_search)
+                    || sample
+                        .window_title
+                        .to_lowercase()
+                        .contains(&normalized_search))
         })
-        .collect::<Vec<_>>();
-    let mut sessions = build_sessions(&filtered);
-    sessions.reverse();
-    let total_items = sessions.len();
-    let total_pages = total_items.max(1).div_ceil(page_size.max(1));
+        .collect();
+    filtered.sort_by_key(|sample| sample.sampled_at.timestamp_millis());
+
+    // Count every matching session, but only format the requested page.
     let page = page.max(1);
-    let start_index = (page - 1) * page_size;
-    let paged = sessions
-        .into_iter()
-        .skip(start_index)
-        .take(page_size)
-        .collect::<Vec<_>>();
+    let start_index = (page - 1).saturating_mul(page_size);
+    let mut total_items = 0;
+    let mut paged = Vec::new();
+    for group in filtered.chunk_by(|a, b| continues_session(a, b)).rev() {
+        if total_items >= start_index && paged.len() < page_size {
+            paged.push(session_from_group(group));
+        }
+        total_items += 1;
+    }
+    let total_pages = total_items.max(1).div_ceil(page_size.max(1));
 
     Ok(ActivityData {
         range: range_payload(&range),
@@ -1854,6 +1875,98 @@ mod tests {
     }
 
     #[test]
+    fn activity_pages_count_complete_sessions_after_filtering() {
+        let directory = tempdir().unwrap();
+        let database = directory.path().join("pages.db");
+        initialize_database(&database).unwrap();
+        let connection = Connection::open(&database).unwrap();
+        let day = (Utc::now().with_timezone(&ist()) - Duration::days(1)).date_naive();
+        let base = parse_time(&format!("{day}T10:00:00+05:30")).unwrap();
+        for (seconds, app) in [
+            (0, "editor"),
+            (45, "chat"),
+            (120, "editor"),
+            (241, "editor"),
+            (480, "editor"),
+        ] {
+            let begin = base + Duration::seconds(seconds);
+            connection
+                .execute(
+                    "INSERT INTO activity_samples (sampled_at, app_class, window_title, window_full, ended_at)
+                 VALUES (?1, ?2, 'Notes', 'Notes', ?3)",
+                    (
+                        format_seconds(begin),
+                        app,
+                        format_seconds(begin + Duration::seconds(30)),
+                    ),
+                )
+                .unwrap();
+        }
+        let page = |number, size| {
+            read_activity(
+                database.to_str().unwrap(),
+                "7d",
+                Some("editor".into()),
+                Some(" nOTes ".into()),
+                number,
+                size,
+                &[],
+            )
+            .unwrap()
+        };
+        let first = page(1, 2);
+        assert_eq!(first.app_classes, ["chat", "editor"]);
+        assert_eq!(first.pagination.total_items, 3);
+        assert_eq!(first.pagination.total_pages, 2);
+        assert_eq!(first.sessions.len(), 2);
+        assert_eq!(
+            first.sessions[0].start_at,
+            format_seconds(base + Duration::seconds(480))
+        );
+        assert_eq!(
+            first.sessions[1].start_at,
+            format_seconds(base + Duration::seconds(241))
+        );
+        let last = page(2, 2);
+        assert_eq!(last.sessions.len(), 1);
+        let joined = &last.sessions[0];
+        assert_eq!(joined.start_at, format_seconds(base));
+        assert_eq!(joined.end_at, format_seconds(base + Duration::seconds(150)));
+        assert_eq!(joined.sample_count, 2);
+        assert_eq!(joined.duration_minutes, 1.0);
+        assert!(page(3, 2).sessions.is_empty());
+        assert!(page(1, 0).sessions.is_empty());
+    }
+
+    #[test]
+    fn mappings_keep_custom_priority_order_and_unicode_matching() {
+        let rule = |text: &str, label: &str, enabled, is_default| MappingRule {
+            _id: text.into(),
+            match_text: text.into(),
+            display_label: label.into(),
+            enabled,
+            is_default,
+        };
+        let rules = [
+            rule("project", "Default", true, true),
+            rule("   ", "Empty", true, false),
+            rule("project", "Disabled", false, false),
+            rule(" CAFÉ ", " First ", true, false),
+            rule("project", "Second", true, false),
+        ];
+        let prepared = prepare_rules(&rules);
+        for class in ["zen", "code"] {
+            let (_, label) = normalize_display_labels_with_mappings(
+                class,
+                "short",
+                Some("Project Café"),
+                &prepared,
+            );
+            assert_eq!(label, "First");
+        }
+    }
+
+    #[test]
     fn applications_cap_interleaved_sessions_and_keep_ongoing_activity() {
         let directory = tempdir().unwrap();
         let database = directory.path().join("hyprtrack.db");
@@ -1954,7 +2067,7 @@ mod tests {
                     class,
                     class,
                     Some("GitHub - Visual Studio Code"),
-                    &rules
+                    &prepare_rules(&rules)
                 ),
                 ("VS Code".into(), "VS Code".into())
             );
@@ -2011,7 +2124,7 @@ mod tests {
                 "zen",
                 "GitHub",
                 Some("wrestle-R/dots-hyprland: Usability-first dotfiles — Zen Browser"),
-                &rules,
+                &prepare_rules(&rules),
             ),
             ("zen".to_string(), "Dotfiles".to_string()),
         );
