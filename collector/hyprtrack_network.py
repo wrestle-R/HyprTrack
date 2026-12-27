@@ -388,7 +388,8 @@ class TraceAccumulator:
     def __init__(self):
         self.previous = {}
         self.previous_unknown = (0, 0)
-        self.changed = False
+        # None requests a full scan. Track at most two existing app keys.
+        self.changed_apps = {}
         self.pending = defaultdict(lambda: [0, 0])
         self.frame = {}
 
@@ -409,7 +410,11 @@ class TraceAccumulator:
                 rx, tx = parse_counters(counters)
             except (ValueError, InvalidOperation):
                 return
-            self.changed = True
+            if self.changed_apps is not None:
+                if len(self.changed_apps) < 2 and old[3][2] != "unknown":
+                    self.changed_apps[process] = None
+                else:
+                    self.changed_apps = None
             self.frame[process] = (rx, tx, counters if len(counters) <= 64 else None, old[3], process)
             return
         row = parse_trace_fields(process, counters)
@@ -422,33 +427,36 @@ class TraceAccumulator:
         # the label once and never look up a reused PID through /proc.
         process = f"{executable}/{pid}/{uid}"
         identity = app_identity(executable, uid, pid)
-        self.changed = True
+        self.changed_apps = None
         self.frame[process] = (rx, tx, counters, identity, process)
 
     def finish_frame(self):
         # Every reused row belongs to the last report. Equal sizes also
         # rule out a disappearance, including a drop in unknown traffic.
-        if not self.changed and len(self.frame) == len(self.previous):
-            self.frame.clear()
-            return
-        self.changed = False
-        # NetHogs may move an existing connection out of unknown into a named
-        # process. Those older bytes were already counted. Keep their historical
-        # ownership unknown instead of counting them a second time under the app.
-        def unknown_totals(frame):
+        if self.changed_apps is not None and len(self.frame) == len(self.previous):
+            if not self.changed_apps:
+                self.frame.clear()
+                return
+            # Only known apps changed. No unknown bytes can transfer, so
+            # processing order is immaterial. Read the last row for duplicates.
+            rows = map(self.frame.__getitem__, self.changed_apps)
+            rx_credit = tx_credit = 0
+        else:
+            rows = self.frame.values()
+            # NetHogs may move an existing connection out of unknown into a named
+            # process. Those older bytes were already counted. Keep their historical
+            # ownership unknown instead of counting them a second time under the app.
             rx_total = tx_total = 0
-            for rx, tx, _, identity, _ in frame.values():
+            for rx, tx, _, identity, _ in self.frame.values():
                 if identity[2] == "unknown":
                     rx_total += rx
                     tx_total += tx
-            return rx_total, tx_total
-
-        current_unknown = unknown_totals(self.frame)
-        rx_credit = self.previous_unknown[0] - current_unknown[0]
-        tx_credit = self.previous_unknown[1] - current_unknown[1]
-        self.previous_unknown = current_unknown
-        for key, current in self.frame.items():
-            previous = self.previous.get(key, (0, 0))
+            rx_credit = self.previous_unknown[0] - rx_total
+            tx_credit = self.previous_unknown[1] - tx_total
+            self.previous_unknown = rx_total, tx_total
+        self.changed_apps = {}
+        for current in rows:
+            previous = self.previous.get(current[4], (0, 0))
             if current is previous:
                 continue
             rx = current[0] - previous[0]
@@ -465,12 +473,13 @@ class TraceAccumulator:
                     transferred = min(tx, tx_credit)
                     tx_credit -= transferred
                     tx -= transferred
-            if rx > 0 or tx > 0:
-                totals = self.pending[identity]
-                if rx > 0:
-                    totals[0] += rx
-                if tx > 0:
-                    totals[1] += tx
+                if rx <= 0 and tx <= 0:
+                    continue
+            totals = self.pending[identity]
+            if rx > 0:
+                totals[0] += rx
+            if tx > 0:
+                totals[1] += tx
         self.previous = self.frame
         self.frame = {}
 

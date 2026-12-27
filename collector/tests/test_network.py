@@ -192,6 +192,26 @@ class NetworkTests(unittest.TestCase):
         report(app)
         self.assertEqual(list(accumulator.pending.values()), [[20, 10]])
 
+    def test_sparse_report_uses_final_duplicate_and_handles_pid_reuse(self):
+        acc = network.TraceAccumulator()
+
+        def report(*lines):
+            acc.pending.clear()
+            for line in lines:
+                acc.observe_line(line)
+            acc.finish_frame()
+            return dict(acc.pending)
+
+        first = "/bin/first/1/1000\t20\t40"
+        second = "/bin/second/2/1000\t10\t5"
+        unknown = "unknown TCP/0/0\t4\t6"
+        report(first, second, unknown)
+        self.assertEqual(report("/bin/first/1/1000\t90\t41", first,
+                                "/bin/second/2/1000\t11\t0", unknown),
+                         {("second", "second", "app"): [0, 1]})
+        self.assertEqual(report(first, "/bin/new/2/1000\t8\t13", unknown),
+                         {("new", "new", "app"): [13, 8]})
+
     def test_unknown_credit_spans_apps_and_ignores_counter_resets(self):
         acc = network.TraceAccumulator()
         acc.observe_line("unknown UDP/0/0\t30\t100")
