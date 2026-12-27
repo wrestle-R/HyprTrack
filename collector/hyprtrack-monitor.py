@@ -131,17 +131,40 @@ def initialize_database(db_path: Path) -> None:
         connection.commit()
 
 
+def window_snapshot(command: str) -> object:
+    # The event listener knows the session socket. Standalone --once can
+    # also run outside a session with a hyprctl wrapper on PATH.
+    try:
+        path = hyprland_event_socket_path().with_name(".socket.sock")
+    except OSError:
+        result = subprocess.run(
+            ["hyprctl", command, "-j"], capture_output=True, text=True,
+            check=True, timeout=HYPRCTL_TIMEOUT,
+        )
+        return json.loads(result.stdout)
+    deadline = time.monotonic() + HYPRCTL_TIMEOUT
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
+        control.settimeout(HYPRCTL_TIMEOUT)
+        control.connect(str(path))
+        control.sendall(f"j/{command}".encode("ascii"))
+        # Keep the same overall timeout as the CLI, even for split replies.
+        reply = bytearray()
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Hyprland snapshot timed out")
+            control.settimeout(remaining)
+            chunk = control.recv(65536)
+            if not chunk:
+                return json.loads(reply)
+            reply.extend(chunk)
+
+
 def query_active_window() -> ActiveWindowResult:
     try:
-        result = subprocess.run(
-            ["hyprctl", "activewindow", "-j"],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=HYPRCTL_TIMEOUT,
-        )
-    except FileNotFoundError:
-        print("HyprTrack: hyprctl was not found.", file=sys.stderr)
+        window = window_snapshot("activewindow")
+    except OSError as error:
+        print(f"HyprTrack: could not query active window: {error}", file=sys.stderr)
         return ActiveWindowResult("error")
     except subprocess.TimeoutExpired:
         print("HyprTrack: hyprctl timed out.", file=sys.stderr)
@@ -153,15 +176,12 @@ def query_active_window() -> ActiveWindowResult:
             message = f"{message} {detail}"
         print(message, file=sys.stderr)
         return ActiveWindowResult("error")
-
-    try:
-        window = json.loads(result.stdout)
-    except (json.JSONDecodeError, TypeError):
-        print("HyprTrack: hyprctl returned invalid JSON.", file=sys.stderr)
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+        print("HyprTrack: invalid JSON for active window.", file=sys.stderr)
         return ActiveWindowResult("error")
 
     if not isinstance(window, dict):
-        print("HyprTrack: hyprctl returned an invalid window object.", file=sys.stderr)
+        print("HyprTrack: invalid active window object.", file=sys.stderr)
         return ActiveWindowResult("error")
 
     app_class = window.get("class")
@@ -196,28 +216,15 @@ def get_active_window() -> tuple[str, str] | None:
 
 def query_clients() -> dict[str, WindowInfo]:
     try:
-        result = subprocess.run(
-            ["hyprctl", "clients", "-j"],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=HYPRCTL_TIMEOUT,
-        )
-    except (
-        FileNotFoundError,
-        subprocess.TimeoutExpired,
-        subprocess.CalledProcessError,
-    ) as error:
+        clients = window_snapshot("clients")
+    except (OSError, subprocess.SubprocessError) as error:
         print(f"HyprTrack: could not query clients: {error}", file=sys.stderr)
         return {}
-
-    try:
-        clients = json.loads(result.stdout)
-    except (json.JSONDecodeError, TypeError):
-        print("HyprTrack: hyprctl clients returned invalid JSON.", file=sys.stderr)
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+        print("HyprTrack: invalid clients JSON.", file=sys.stderr)
         return {}
     if not isinstance(clients, list):
-        print("HyprTrack: hyprctl clients returned invalid data.", file=sys.stderr)
+        print("HyprTrack: invalid client list.", file=sys.stderr)
         return {}
 
     windows: dict[str, WindowInfo] = {}

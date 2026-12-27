@@ -2,11 +2,14 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
+import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from threading import Thread
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
@@ -43,6 +46,8 @@ class HyprTrackTests(unittest.TestCase):
         hyprtrack = load_hyprtrack()
 
         self.assertEqual(hyprtrack.CHECKPOINT_INTERVAL, 15)
+
+    @mock.patch.dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE="")
     def test_record_sample_stores_valid_active_window(self):
         hyprtrack = load_hyprtrack()
         active_window = {"class": "kitty", "title": "HyprTrack"}
@@ -591,6 +596,7 @@ class HyprTrackTests(unittest.TestCase):
             "Terminal",
         )
 
+    @mock.patch.dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE="")
     def test_record_sample_skips_insert_when_hyprctl_fails(self):
         hyprtrack = load_hyprtrack()
 
@@ -620,6 +626,7 @@ class HyprTrackTests(unittest.TestCase):
         self.assertEqual(count, 0)
         self.assertIn("hyprctl failed", stderr.getvalue())
 
+    @mock.patch.dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE="")
     def test_record_sample_skips_insert_for_invalid_json(self):
         hyprtrack = load_hyprtrack()
         completed = subprocess.CompletedProcess(
@@ -649,6 +656,7 @@ class HyprTrackTests(unittest.TestCase):
         self.assertEqual(count, 0)
         self.assertIn("invalid JSON", stderr.getvalue())
 
+    @mock.patch.dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE="")
     def test_record_sample_skips_insert_for_missing_window_fields(self):
         hyprtrack = load_hyprtrack()
         completed = subprocess.CompletedProcess(
@@ -1111,6 +1119,7 @@ class HyprTrackTests(unittest.TestCase):
                 "2026-06-14T10:00:00.123+05:30",
             )
 
+    @mock.patch.dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE="")
     def test_query_clients_builds_address_metadata_map(self):
         hyprtrack = load_hyprtrack()
         completed = subprocess.CompletedProcess(
@@ -1146,6 +1155,56 @@ class HyprTrackTests(unittest.TestCase):
                 )
             },
         )
+
+    def test_session_snapshots_use_control_socket_and_handle_split_json(self):
+        hyprtrack = load_hyprtrack()
+        window = {"address": "0xABC", "class": "kitty", "title": "Ω" * 40000}
+        requests = []
+        with tempfile.TemporaryDirectory() as root, socket.socket(socket.AF_UNIX) as server:
+            directory = Path(root) / "hypr/test"
+            directory.mkdir(parents=True)
+            server.bind(str(directory / ".socket.sock"))
+            server.listen()
+            server.settimeout(3)
+
+            def respond():
+                for data in (window, [window], {}, None, "invalid"):
+                    with server.accept()[0] as client:
+                        requests.append(client.recv(128))
+                        payload = json.dumps(data, ensure_ascii=False).encode()
+                        client.sendall(payload if data != "invalid" else b"{")
+
+            worker = Thread(target=respond, daemon=True)
+            worker.start()
+            with (
+                mock.patch.dict(os.environ, XDG_RUNTIME_DIR=root, HYPRLAND_INSTANCE_SIGNATURE="test"),
+                mock.patch.object(hyprtrack.subprocess, "run", side_effect=AssertionError),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                result = hyprtrack.query_active_window()
+                self.assertEqual(result.window, hyprtrack.WindowInfo("abc", "kitty", window["title"]))
+                self.assertEqual(hyprtrack.query_clients(), {"abc": result.window})
+                self.assertEqual(hyprtrack.query_active_window().status, "none")
+                self.assertEqual(hyprtrack.query_clients(), {})
+                self.assertEqual(hyprtrack.query_active_window().status, "error")
+            worker.join(3)
+        self.assertEqual(requests, [b"j/activewindow", b"j/clients", b"j/activewindow",
+                                    b"j/clients", b"j/activewindow"])
+
+    def test_snapshot_timeout_does_not_report_an_empty_desktop(self):
+        hyprtrack = load_hyprtrack()
+        with tempfile.TemporaryDirectory() as root, socket.socket(socket.AF_UNIX) as server:
+            directory = Path(root) / "hypr/test"
+            directory.mkdir(parents=True)
+            server.bind(str(directory / ".socket.sock"))
+            server.listen()
+            with (
+                mock.patch.dict(os.environ, XDG_RUNTIME_DIR=root, HYPRLAND_INSTANCE_SIGNATURE="test"),
+                mock.patch.object(hyprtrack, "HYPRCTL_TIMEOUT", 0.05),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(hyprtrack.query_active_window().status, "error")
+                self.assertEqual(hyprtrack.query_clients(), {})
 
     def test_instance_lock_rejects_second_collector(self):
         hyprtrack = load_hyprtrack()
