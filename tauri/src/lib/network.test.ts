@@ -5,6 +5,9 @@ describe("network measurements", () => {
   it("uses decimal units and handles observed zero without invalid labels", () => {
     expect(formatBytes(0)).toBe("0 B")
     expect(formatBytes(1500)).toBe("1.5 KB")
+    expect(formatBytes(100_600)).toBe("101 KB")
+    expect(formatBytes(99_600)).toBe("99.6 KB")
+    expect(formatBytes(999)).toBe("999 B")
     expect(formatBytes(2_500_000_000)).toBe("2.5 GB")
     expect(formatBytes(Number.NaN)).toBe("0 B")
   })

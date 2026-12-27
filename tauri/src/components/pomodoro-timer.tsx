@@ -40,16 +40,32 @@ export function PomodoroTimer() {
 
   useEffect(() => { localStorage.setItem(POMODORO_KEY, JSON.stringify(state)) }, [state])
   useEffect(() => {
-    const tick = () => setNow(Date.now())
-    const interval = window.setInterval(tick, 1000)
+    // A paused display only changes at local midnight. Recalculate the
+    // boundary on focus too, in case the clock changed during sleep.
+    let timer: number
+    const schedule = () => {
+      const current = Date.now()
+      const midnight = new Date(current).setHours(24, 0, 0, 0)
+      timer = window.setTimeout(tick, midnight - current)
+    }
+    const tick = () => {
+      setNow(Date.now())
+      if (state.deadline === null) {
+        window.clearTimeout(timer)
+        schedule()
+      }
+    }
+    if (state.deadline === null) schedule()
+    else timer = window.setInterval(tick, 1000)
     window.addEventListener("focus", tick)
     document.addEventListener("visibilitychange", tick)
     return () => {
-      window.clearInterval(interval)
+      if (state.deadline === null) window.clearTimeout(timer)
+      else window.clearInterval(timer)
       window.removeEventListener("focus", tick)
       document.removeEventListener("visibilitychange", tick)
     }
-  }, [])
+  }, [state.deadline])
   useEffect(() => {
     const next = reconcilePomodoro(state, now)
     if (next !== state) {

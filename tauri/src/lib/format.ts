@@ -17,24 +17,22 @@ export function formatDuration(minutes: number) {
   return parts.join(" ")
 }
 
+const dateOptions = {
+  timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric",
+} as const
+const timeOptions = {
+  timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit",
+} as const
+const dateOnly = new Intl.DateTimeFormat("en-IN", dateOptions)
+const timeOnly = new Intl.DateTimeFormat("en-IN", timeOptions)
+const dateTime = new Intl.DateTimeFormat("en-IN", { ...dateOptions, ...timeOptions })
+
 export function formatTimestamp(value: string, includeDate = false) {
-  return new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
-    ...(includeDate
-      ? { day: "numeric", month: "short", year: "numeric" }
-      : {}),
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(value))
+  return (includeDate ? dateTime : timeOnly).format(new Date(value))
 }
 
 export function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  }).format(new Date(value))
+  return dateOnly.format(new Date(value))
 }
 
 export function calculateProductiveMinutes(

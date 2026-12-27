@@ -111,6 +111,19 @@ describe("weekly rhythm rail", () => {
     expect(screen.getByText("6 PM")).toBeInTheDocument()
   })
 
+  it("groups interleaved days in arrival order and keeps the first tied peak", () => {
+    const cells = [
+      { ...rhythm[10], dayIndex: 1, dayLabel: "Monday" },
+      { ...rhythm[10], hour: 12 },
+      { ...rhythm[16], dayIndex: 1, dayLabel: "Monday" },
+    ]
+    const { container } = render(<RhythmRail cells={cells} />)
+    const rows = Array.from(container.querySelectorAll(".rhythm-row"))
+    expect(rows.map(row => row.querySelector("strong")?.textContent)).toEqual(["Monday", "Today"])
+    expect(rows.map(row => row.querySelectorAll(".rhythm-segment").length)).toEqual([2, 1])
+    expect(screen.getByText("10–11 AM")).toBeInTheDocument()
+  })
+
   it("summarizes the strongest hour as the peak window", () => {
     render(<RhythmRail cells={rhythm} />)
 

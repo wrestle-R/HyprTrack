@@ -352,25 +352,20 @@ export function TimelineTopApplicationsPanel({
 }
 
 export function RhythmRail({ cells }: { cells: InsightsData["rhythm"] }) {
-  const maxTracked = Math.max(1, ...cells.map((cell) => cell.trackedMinutes))
-  const peak = cells.reduce<(typeof cells)[number] | null>(
-    (current, cell) =>
-      current === null || cell.trackedMinutes > current.trackedMinutes
-        ? cell
-        : current,
-    null
-  )
-  const rows = [
-    ...new Map(
-      cells.map((cell) => [
-        cell.dayIndex,
-        {
-          label: cell.dayLabel,
-          cells: cells.filter((candidate) => candidate.dayIndex === cell.dayIndex),
-        },
-      ])
-    ).values(),
-  ]
+  const byDay = new Map<number, { label: string; cells: typeof cells }>()
+  let peak: (typeof cells)[number] | null = null
+  for (const cell of cells) {
+    if (!peak || cell.trackedMinutes > peak.trackedMinutes) peak = cell
+    const row = byDay.get(cell.dayIndex)
+    if (row) {
+      row.label = cell.dayLabel
+      row.cells.push(cell)
+    } else {
+      byDay.set(cell.dayIndex, { label: cell.dayLabel, cells: [cell] })
+    }
+  }
+  const rows = [...byDay.values()]
+  const maxTracked = Math.max(1, peak?.trackedMinutes ?? 0)
 
   return (
     <div className="rhythm-rail">

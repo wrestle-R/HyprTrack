@@ -34,12 +34,16 @@ export type NetworkSummaryData = {
   setupRequired: boolean
 }
 
+const byteUnits = ["B", "KB", "MB", "GB", "TB", "PB"]
+const wholeBytes = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 })
+const fractionalBytes = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 1 })
+
 export function formatBytes(bytes: number) {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
-  const units = ["B", "KB", "MB", "GB", "TB", "PB"]
-  const exponent = Math.min(Math.floor(Math.log10(bytes) / 3), units.length - 1)
+  const exponent = Math.min(Math.floor(Math.log10(bytes) / 3), byteUnits.length - 1)
   const value = bytes / 1000 ** exponent
-  return `${new Intl.NumberFormat("en-IN", { maximumFractionDigits: exponent === 0 || value >= 100 ? 0 : 1 }).format(value)} ${units[exponent]}`
+  const formatter = exponent === 0 || value >= 100 ? wholeBytes : fractionalBytes
+  return `${formatter.format(value)} ${byteUnits[exponent]}`
 }
 
 export function rankedApplications(
