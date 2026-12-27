@@ -506,6 +506,30 @@ fn read_samples(
     range: &EffectiveRange,
     mapping_rules: &[MappingRule],
 ) -> Result<Vec<ActivitySample>, String> {
+    query_samples(connection, range, mapping_rules, None)
+}
+
+fn matches_search(app: &str, title: &str, search: &str) -> bool {
+    search.is_empty()
+        || app.to_lowercase().contains(search)
+        || title.to_lowercase().contains(search)
+}
+
+struct ActivityFilter<'a> {
+    app: Option<&'a str>,
+    search: &'a str,
+    classes: BTreeSet<String>,
+    hour_start: DateTime<FixedOffset>,
+    hour_bound: String,
+    hour_minutes: f64,
+}
+
+fn query_samples(
+    connection: &Connection,
+    range: &EffectiveRange,
+    mapping_rules: &[MappingRule],
+    mut activity: Option<&mut ActivityFilter<'_>>,
+) -> Result<Vec<ActivitySample>, String> {
     let mut statement = connection
         .prepare("PRAGMA table_info(activity_samples)")
         .map_err(|error| error.to_string())?;
@@ -604,6 +628,30 @@ fn read_samples(
 
         let (app_class, window_title) =
             normalize_display_labels_with_mappings(app_class, window_title, window_full, &rules);
+
+        if let Some(filter) = activity.as_deref_mut() {
+            // The hour and app dropdown cover all rows, before filtering.
+            // Match the narrower SQL query's text bounds too, since mixed
+            // offsets can sort differently from the parsed timestamps.
+            let bound = filter.hour_bound.as_str();
+            if clipped_end > filter.hour_start
+                && (sampled_at_raw >= bound
+                    || ended_at.is_some_and(|end| end >= bound)
+                    || last_seen.is_some_and(|seen| seen >= bound))
+            {
+                let from = clipped_start.max(filter.hour_start);
+                filter.hour_minutes +=
+                    (clipped_end.timestamp_millis() - from.timestamp_millis()) as f64 / 60_000.0;
+            }
+            if !filter.classes.contains(&app_class) {
+                filter.classes.insert(app_class.clone());
+            }
+            if filter.app.is_some_and(|app| app != app_class)
+                || !matches_search(&app_class, &window_title, filter.search)
+            {
+                continue;
+            }
+        }
 
         samples.push(ActivitySample {
             sampled_at: clipped_start,
@@ -1108,7 +1156,7 @@ fn group_application_minutes(samples: &[ActivitySample]) -> ApplicationGroups<'_
     groups
 }
 
-fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
+fn build_applications(samples: &[ActivitySample], search: &str) -> Vec<ApplicationUsage> {
     let total_minutes: f64 = samples.iter().map(sample_minutes).sum();
     let ApplicationGroups { entries, positions } = group_application_minutes(samples);
     let mut counts = vec![0; entries.len()];
@@ -1125,6 +1173,11 @@ fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
     let mut applications = entries
         .into_iter()
         .zip(counts)
+        // Filter after grouping so shares and session boundaries still reflect
+        // the entire history. Only format and sort visible applications.
+        .filter(|(usage, _)| {
+            matches_search(&usage.first.app_class, &usage.first.window_title, search)
+        })
         .map(|(usage, session_count)| ApplicationUsage {
             window_title: usage.first.window_title.clone(),
             app_class: usage.first.app_class.clone(),
@@ -1243,32 +1296,44 @@ fn build_timeline(samples: &[ActivitySample], range: &EffectiveRange) -> Vec<Tim
     points
 }
 
-fn calculate_last_hour_coverage(
+fn read_activity_history(
     connection: &Connection,
-    window_end: DateTime<FixedOffset>,
-) -> Result<LastHourCoverage, String> {
-    let window_start = window_end - Duration::minutes(60);
-    let range = EffectiveRange {
-        key: "last-hour".into(),
-        start: window_start,
-        end: window_end,
-        label: "Last 60 minutes".into(),
+    range: &EffectiveRange,
+    mapping_rules: &[MappingRule],
+    app: Option<&str>,
+    search: &str,
+) -> Result<(Vec<ActivitySample>, Vec<String>, LastHourCoverage), String> {
+    let window_start = range.end - Duration::minutes(60);
+    let mut filter = ActivityFilter {
+        app,
+        search,
+        classes: BTreeSet::new(),
+        hour_start: window_start,
+        hour_bound: format_seconds(window_start),
+        // Match the signed zero returned by an empty f64 iterator sum.
+        hour_minutes: -0.0,
     };
-    let tracked_minutes = round_minutes(
-        read_samples(connection, &range, &[])?
+    let samples = query_samples(connection, range, mapping_rules, Some(&mut filter))?;
+    // During the first hour of the day, Today omits part of the window.
+    if range.start > window_start {
+        let full_hour = EffectiveRange {
+            start: window_start,
+            ..range.clone()
+        };
+        filter.hour_minutes = read_samples(connection, &full_hour, &[])?
             .iter()
             .map(sample_minutes)
-            .sum(),
-    );
-    let untracked_minutes = round_minutes((60.0 - tracked_minutes).max(0.0));
-    let coverage_percent = round_minutes((tracked_minutes / 60.0) * 100.0);
-    Ok(LastHourCoverage {
+            .sum();
+    }
+    let tracked_minutes = round_minutes(filter.hour_minutes);
+    let coverage = LastHourCoverage {
         tracked_minutes,
-        untracked_minutes,
-        coverage_percent,
-        window_start: format_seconds(window_start),
-        window_end: format_seconds(window_end),
-    })
+        untracked_minutes: round_minutes((60.0 - tracked_minutes).max(0.0)),
+        coverage_percent: round_minutes((tracked_minutes / 60.0) * 100.0),
+        window_start: filter.hour_bound,
+        window_end: format_seconds(range.end),
+    };
+    Ok((samples, filter.classes.into_iter().collect(), coverage))
 }
 
 fn calculate_streak(connection: &Connection, end: &DateTime<FixedOffset>) -> Result<usize, String> {
@@ -1472,31 +1537,15 @@ pub fn read_activity(
 ) -> Result<ActivityData, String> {
     let connection = open_database(database_path)?;
     let range = resolve_range(range_key)?;
-    let samples = read_samples(&connection, &range, mapping_rules)?;
-    let app_classes = samples
-        .iter()
-        .map(|sample| sample.app_class.as_str())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
     let normalized_search = search.unwrap_or_default().trim().to_lowercase();
-    let mut filtered: Vec<_> = samples
-        .iter()
-        .filter(|sample| {
-            let matches_app = app
-                .as_ref()
-                .map_or(true, |value| value == &sample.app_class);
-            matches_app
-                && (normalized_search.is_empty()
-                    || sample.app_class.to_lowercase().contains(&normalized_search)
-                    || sample
-                        .window_title
-                        .to_lowercase()
-                        .contains(&normalized_search))
-        })
-        .collect();
-    filtered.sort_by_key(|sample| sample.sampled_at.timestamp_millis());
+    let (samples, app_classes, last_hour_coverage) = read_activity_history(
+        &connection,
+        &range,
+        mapping_rules,
+        app.as_deref(),
+        &normalized_search,
+    )?;
+    let filtered = samples_by_time(&samples);
 
     // Count every matching session, but only format the requested page.
     let page = page.max(1);
@@ -1515,7 +1564,7 @@ pub fn read_activity(
         range: range_payload(&range),
         sessions: paged,
         app_classes,
-        last_hour_coverage: calculate_last_hour_coverage(&connection, range.end)?,
+        last_hour_coverage,
         pagination: Pagination {
             page,
             page_size,
@@ -1535,20 +1584,7 @@ pub fn read_applications(
     let range = resolve_range(range_key)?;
     let samples = read_samples(&connection, &range, mapping_rules)?;
     let normalized_search = search.unwrap_or_default().trim().to_lowercase();
-    let items = build_applications(&samples)
-        .into_iter()
-        .filter(|application| {
-            normalized_search.is_empty()
-                || application
-                    .app_class
-                    .to_lowercase()
-                    .contains(&normalized_search)
-                || application
-                    .window_title
-                    .to_lowercase()
-                    .contains(&normalized_search)
-        })
-        .collect::<Vec<_>>();
+    let items = build_applications(&samples, &normalized_search);
 
     Ok(ApplicationsData {
         range: range_payload(&range),
@@ -1973,7 +2009,7 @@ mod tests {
                 ),
             ]
         );
-        let applications = build_applications(&samples);
+        let applications = build_applications(&samples, "");
         assert_eq!(applications[0].session_count, 2);
         assert_eq!(applications[0].minutes, 2.53);
     }
@@ -2139,6 +2175,11 @@ mod tests {
             ]
         );
         assert_eq!(applications.items[2].last_seen, format_seconds(checkpoint));
+        let filtered = read_applications(path, "7d", Some("  DOCument ".into()), &rules).unwrap();
+        assert_eq!(filtered.items.len(), 1);
+        assert_eq!(filtered.items[0].window_title, "Document");
+        assert_eq!(filtered.items[0].share, 47.37);
+        assert_eq!(filtered.items[0].session_count, 5);
         let history = read_activity(path, "7d", None, None, 1, 25, &rules).unwrap();
         assert_eq!(history.pagination.total_items, 13);
         assert_eq!(history.sessions[0].app_class, "viewer");
@@ -2269,6 +2310,69 @@ mod tests {
     }
 
     #[test]
+    fn activity_filters_do_not_limit_the_hour_or_app_choices() {
+        let directory = tempdir().unwrap();
+        let db = directory.path().join("activity.db");
+        initialize_database(&db).unwrap();
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "INSERT INTO activity_samples (sampled_at, ended_at, app_class, window_title, window_full) VALUES
+                ('2026-06-13T23:10:00+05:30', '2026-06-13T23:40:00+05:30', 'chat', 'Earlier', ''),
+                ('2026-06-14T00:00:00+05:30', '2026-06-14T00:10:00+05:30', 'code', 'Work', ''),
+                ('2026-06-14T00:10:00+05:30', '2026-06-14T00:15:00+05:30', 'chat', 'Café', '');",
+        )
+        .unwrap();
+        let mut range = EffectiveRange {
+            start: parse_time("2026-06-14T00:00:00+05:30").unwrap(),
+            end: parse_time("2026-06-14T00:30:00+05:30").unwrap(),
+            ..resolve_range("today").unwrap()
+        };
+        let (rows, classes, hour) =
+            read_activity_history(&conn, &range, &[], Some("chat"), "café").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].window_title, "Café");
+        assert_eq!(classes, ["VS Code", "chat"]);
+        // Ten minutes before midnight plus fifteen from today's visible range.
+        assert_eq!(hour.tracked_minutes, 25.0);
+        range.start -= Duration::days(6);
+        let (rows, classes, hour) =
+            read_activity_history(&conn, &range, &[], None, "absent").unwrap();
+        assert!(rows.is_empty());
+        assert_eq!(classes, ["VS Code", "chat"]);
+        assert_eq!(hour.tracked_minutes, 25.0);
+    }
+
+    #[test]
+    fn activity_hour_matches_the_narrow_query_for_mixed_offsets() {
+        let directory = tempdir().unwrap();
+        let db = directory.path().join("offsets.db");
+        initialize_database(&db).unwrap();
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "INSERT INTO activity_samples (sampled_at, ended_at, app_class, window_title, window_full) VALUES
+                ('2026-06-14T05:00:00Z', '2026-06-14T05:05:00Z', 'editor', 'A', ''),
+                ('2026-06-14T09:59:30+05:30', '2026-06-14T10:00:15.500+05:30', 'editor', 'B', '');",
+        )
+        .unwrap();
+        let range = EffectiveRange {
+            start: parse_time("2026-06-14T00:00:00+05:30").unwrap(),
+            end: parse_time("2026-06-14T11:00:00+05:30").unwrap(),
+            ..resolve_range("today").unwrap()
+        };
+        let (rows, _, hour) = read_activity_history(&conn, &range, &[], None, "").unwrap();
+        assert_eq!(rows.len(), 2);
+        let narrow = EffectiveRange {
+            start: range.end - Duration::hours(1),
+            ..range
+        };
+        let expected = read_samples(&conn, &narrow, &[]).unwrap();
+        assert_eq!(
+            hour.tracked_minutes,
+            round_minutes(expected.iter().map(sample_minutes).sum())
+        );
+    }
+
+    #[test]
     fn last_hour_coverage_caps_open_interval_at_last_seen() {
         let directory = tempdir().unwrap();
         let database = directory.path().join("hyprtrack.db");
@@ -2293,7 +2397,12 @@ mod tests {
 
         let connection = open_database(database.to_str().unwrap()).unwrap();
         let window_end = parse_time("2026-06-14T11:00:00+05:30").unwrap();
-        let coverage = calculate_last_hour_coverage(&connection, window_end).unwrap();
+        let range = EffectiveRange {
+            start: window_end - Duration::hours(11),
+            end: window_end,
+            ..resolve_range("today").unwrap()
+        };
+        let (_, _, coverage) = read_activity_history(&connection, &range, &[], None, "").unwrap();
 
         assert_eq!(coverage.tracked_minutes, 15.0);
         assert_eq!(coverage.untracked_minutes, 45.0);
