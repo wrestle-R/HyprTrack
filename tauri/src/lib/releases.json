@@ -1,5 +1,16 @@
 [
   {
+    "version": "2.2.9",
+    "date": "2026-12-28",
+    "title": "Faster reports with less memory",
+    "highlights": [
+      "Activity filters results earlier and formats only the sessions on the page you open.",
+      "Insights uses less memory when comparing long periods, and Applications counts sessions while adding up time.",
+      "Overview and Dataflow do less work to calculate rankings and network totals.",
+      "The tracker reads window details directly from Hyprland, and paused timers sleep between changes."
+    ]
+  },
+  {
     "version": "2.2.8",
     "date": "2026-12-27",
     "title": "Lighter background tracking and faster network recovery",
