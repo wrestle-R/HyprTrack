@@ -108,6 +108,90 @@ class NetworkTests(unittest.TestCase):
         accumulator.flush(self.path, 100, 105)
         self.assertFalse(accumulator.pending)
 
+    def test_capture_commits_each_flush_and_follows_a_replaced_database(self):
+        accumulator = network.TraceAccumulator()
+        replacement = self.path.with_name("replacement.db")
+        network.initialize(replacement)
+        with contextlib.closing(network.CaptureWriter(self.path)) as writer:
+            for second in (100, 105, 110):
+                if second == 110:
+                    replacement.replace(self.path)
+                accumulator.pending["zen", "Zen", "app"] = [second, 1]
+                accumulator.flush(self.path, second, second + 5, writer=writer)
+                with database_connection(self.path) as reader:
+                    reader.execute("BEGIN IMMEDIATE")
+                    rows = reader.execute("SELECT SUM(rx_bytes) FROM network_samples").fetchone()
+                    self.assertEqual(rows, ({100: 100, 105: 205, 110: 110}[second],))
+
+    def test_capture_rolls_back_a_failed_batch_before_retrying(self):
+        accumulator = network.TraceAccumulator()
+        accumulator.pending["zen", "Zen", "app"] = [12, 1]
+        accumulator.pending["test", "Test", "app"] = [-1, 2]
+        with contextlib.closing(network.CaptureWriter(self.path)) as writer:
+            with self.assertRaises(sqlite3.IntegrityError):
+                accumulator.flush(self.path, 100, 105, writer=writer)
+            with database_connection(self.path) as reader:
+                self.assertEqual(reader.execute("SELECT COUNT(*) FROM network_samples").fetchone(), (0,))
+            accumulator.pending["test", "Test", "app"][0] = 4
+            accumulator.flush(self.path, 100, 105, writer=writer)
+        with database_connection(self.path) as reader:
+            self.assertEqual(reader.execute("SELECT SUM(rx_bytes), SUM(tx_bytes) FROM network_samples").fetchone(), (16, 3))
+
+    def test_regular_reports_share_link_checks_and_a_stall_still_detects_disconnect(self):
+        now = 100.0
+        reports = iter([101.003, 102.006, 103.009])
+        next_report = next(reports)
+        wakeups = []
+        with (
+            mock.patch.object(network.subprocess, "Popen"),
+            mock.patch.object(network.selectors, "DefaultSelector") as selector,
+            mock.patch.object(network.os, "read", return_value=b"Refreshing:\n"),
+            mock.patch.object(network, "physical_interfaces", side_effect=lambda: ["eth0"] if now < 104 else []),
+            mock.patch.object(network, "LinkWatch") as watcher,
+            mock.patch.object(network, "time") as clock,
+        ):
+            def wait(timeout):
+                nonlocal now, next_report
+                now = min(now + timeout, next_report)
+                wakeups.append(now)
+                self.assertLessEqual(len(wakeups), 8)
+                if now < next_report:
+                    return []
+                next_report = next(reports, float("inf"))
+                return [(mock.Mock(fd=1), None)]
+
+            watcher.return_value.needs_scan.return_value = True
+            clock.time.side_effect = clock.monotonic.side_effect = lambda: now
+            selector.return_value.__enter__.return_value.select.side_effect = wait
+            network.capture(self.path, Event(), ["eth0"], lambda: None)
+
+        self.assertEqual(len(wakeups), 4)
+        self.assertLessEqual(now, 104.06)
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT * FROM network_coverage").fetchall(), [(100, 103)])
+
+    def test_repeated_reports_keep_unknown_credit_and_handle_missing_rows(self):
+        accumulator = network.TraceAccumulator()
+        unknown = "unknown/0/0\t30\t100"
+        app = "/bin/fixture/42/1000\t10\t20"
+
+        def report(*rows):
+            for row in rows:
+                accumulator.observe_line(row)
+            accumulator.finish_frame()
+
+        report(unknown, app)
+        accumulator.pending.clear()
+        report(app, unknown, app)
+        report(unknown, app)
+        self.assertFalse(accumulator.pending)
+        report("/bin/fixture/42/1000\t45\t130")
+        self.assertEqual(list(accumulator.pending.values()), [[10, 5]])
+        accumulator.pending.clear()
+        report()
+        report(app)
+        self.assertEqual(list(accumulator.pending.values()), [[20, 10]])
+
     def test_capture_retries_locked_flush_without_restarting_the_helper(self):
         capture = Path(self.directory.name) / "native-fixture"
         capture.write_text(

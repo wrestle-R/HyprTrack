@@ -85,10 +85,37 @@ def record_coverage(connection, start, end):
         start = boundary
 
 
-def write_samples(db_path, pending, start, end, *, timeout):
+class CaptureWriter:
+    """Reuse prepared statements during a capture, never a transaction."""
+
+    def __init__(self, path):
+        self.path = path
+        self.connection = None
+        self.identity = None
+
+    def get(self, timeout):
+        current = os.stat(self.path)
+        identity = current.st_dev, current.st_ino, timeout
+        if self.connection is None or identity != self.identity:
+            self.close()
+            self.connection = connect(self.path, timeout=timeout)
+            # Match the screen-time writer's page cache budget.
+            self.connection.execute("PRAGMA cache_size=-128")
+            self.identity = identity
+        return self.connection
+
+    def close(self):
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
+
+
+def write_samples(db_path, pending, start, end, *, timeout, writer=None):
     # Network bytes stay at their observation timestamp. Coverage represents
     # zero traffic independently, even when there are no byte samples.
-    with contextlib.closing(connect(db_path, timeout=timeout)) as connection, connection:
+    handle = (contextlib.nullcontext(writer.get(timeout)) if writer is not None
+              else contextlib.closing(connect(db_path, timeout=timeout)))
+    with handle as connection, connection:
         for (app_id, label, scope), (rx, tx) in pending.items():
             if rx or tx:
                 connection.execute(
@@ -355,6 +382,7 @@ class TraceAccumulator:
     def __init__(self):
         self.previous = {}
         self.previous_unknown = (0, 0)
+        self.changed = False
         self.pending = defaultdict(lambda: [0, 0])
         self.frame = {}
 
@@ -375,6 +403,7 @@ class TraceAccumulator:
                 rx, tx = parse_counters(counters)
             except (ValueError, InvalidOperation):
                 return
+            self.changed = True
             self.frame[process] = (rx, tx, counters if len(counters) <= 64 else None, old[3], process)
             return
         row = parse_trace_fields(process, counters)
@@ -387,9 +416,16 @@ class TraceAccumulator:
         # the label once and never look up a reused PID through /proc.
         process = f"{executable}/{pid}/{uid}"
         identity = app_identity(executable, uid, pid)
+        self.changed = True
         self.frame[process] = (rx, tx, counters, identity, process)
 
     def finish_frame(self):
+        # Every reused row belongs to the last report. Equal sizes also
+        # rule out a disappearance, including a drop in unknown traffic.
+        if not self.changed and len(self.frame) == len(self.previous):
+            self.frame.clear()
+            return
+        self.changed = False
         # NetHogs may move an existing connection out of unknown into a named
         # process. Those older bytes were already counted. Keep their historical
         # ownership unknown instead of counting them a second time under the app.
@@ -424,8 +460,8 @@ class TraceAccumulator:
         self.previous = self.frame
         self.frame = {}
 
-    def flush(self, db_path, start, end, *, timeout=5):
-        write_samples(db_path, self.pending, start, end, timeout=timeout)
+    def flush(self, db_path, start, end, *, timeout=5, writer=None):
+        write_samples(db_path, self.pending, start, end, timeout=timeout, writer=writer)
         self.pending.clear()
 
 
@@ -450,10 +486,14 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
     frame_at = None
     buffer = b""
     try:
-        with selectors.DefaultSelector() as selector, contextlib.closing(LinkWatch()) as links:
+        with (selectors.DefaultSelector() as selector, contextlib.closing(LinkWatch()) as links,
+              contextlib.closing(CaptureWriter(db_path)) as writer):
             selector.register(process.stdout, selectors.EVENT_READ)
             while not stop_event.is_set():
-                ready = selector.select(timeout=max(0, next_interface_check - time.monotonic()))
+                # NetHogs reports every second plus a little processing time.
+                # Let that report wake us, with a bounded wait if it stalls.
+                deadline = next_interface_check + 0.05
+                ready = selector.select(timeout=max(0, deadline - time.monotonic()))
                 now = int(time.time())
                 if not 0 <= now - previous_wall <= 15:
                     # A suspend or clock step breaks the coverage interval.
@@ -492,7 +532,7 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
                     ended = frame_at if frame_at is not None else now
                     started = flushed if frame_at is not None else ended
                     try:
-                        accumulator.flush(db_path, started, ended, timeout=FLUSH_TIMEOUT)
+                        accumulator.flush(db_path, started, ended, timeout=FLUSH_TIMEOUT, writer=writer)
                     except sqlite3.OperationalError as error:
                         if not database_busy(error):
                             raise
