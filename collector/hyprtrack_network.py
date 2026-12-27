@@ -429,6 +429,10 @@ class TraceAccumulator:
         self.pending.clear()
 
 
+class CaptureStopped(OSError):
+    """The native helper closed the trace pipe."""
+
+
 def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
     # Fixed administrator-owned executable. Never sudo or execute an arbitrary
     # environment-provided command from the collector.
@@ -459,7 +463,7 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
                 for key, _ in ready:
                     payload = os.read(key.fd, 65536)
                     if not payload:
-                        raise OSError("NetHogs stopped. Check the installed capture permissions.")
+                        raise CaptureStopped("NetHogs stopped. Check the installed capture permissions.")
                     buffer += payload
                     if len(buffer) > 2**20:
                         raise OSError("Unexpected capture output; collection stopped.")
@@ -501,7 +505,9 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
                 if monotonic >= next_interface_check:
                     next_interface_check = monotonic + 1
                     if links.needs_scan(monotonic) and physical_interfaces() != interfaces:
-                        raise OSError("Network interfaces changed; reconnecting capture.")
+                        # This is a normal handoff. Flush and close the old
+                        # helper before the worker scans for its replacement.
+                        return
     finally:
         try:
             if process.poll() is None:
@@ -580,7 +586,13 @@ def run_network_worker(db_path, stop_event):
                 continue
             offline_report_due = 0
             set_status(db_path, "starting", "Connecting to the native collector.")
-            capture(db_path, stop_event, interfaces, maintain_history, deferred)
+            try:
+                capture(db_path, stop_event, interfaces, maintain_history, deferred)
+            except CaptureStopped:
+                # Removing a USB adapter can close pcap before the next link
+                # check. Only back off when the helper failed on the same set.
+                if physical_interfaces() == interfaces:
+                    raise
         except (OSError, sqlite3.Error, ValueError) as error:
             offline_report_due = 0
             if stop_event.is_set():

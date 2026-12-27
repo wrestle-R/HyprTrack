@@ -144,6 +144,53 @@ class NetworkTests(unittest.TestCase):
         with database_connection(self.path) as db:
             self.assertEqual(db.execute("SELECT SUM(rx_bytes) FROM network_samples").fetchone(), (attempted[1],))
 
+    def test_switch_interfaces_without_backoff_and_retry_real_failures(self):
+        self.check_interface_change(eof_first=False)
+
+    def test_interface_disappears_before_the_link_check(self):
+        self.check_interface_change(eof_first=True)
+
+    def check_interface_change(self, *, eof_first):
+        stop = mock.Mock(wraps=Event())
+        waits = []
+        now = 100
+        trace = b"Refreshing:\n/usr/bin/zen/10/1000\t10\t100\nRefreshing:\n"
+        reads = iter([trace, b"", trace, b""] if eof_first else [trace, trace, b""])
+        with (
+            mock.patch.object(network, "CAPTURE_PATH", Path(sys.executable)),
+            mock.patch.object(network.subprocess, "Popen") as spawn,
+            mock.patch.object(network.selectors, "DefaultSelector") as create_selector,
+            mock.patch.object(network.os, "read", side_effect=reads),
+            mock.patch.object(network, "physical_interfaces", side_effect=[
+                ["eth0", "wlan0"], ["wlan0"], ["wlan0"], ["wlan0"], ["wlan0"],
+            ]),
+            mock.patch.object(network, "LinkWatch") as watch,
+            mock.patch.object(network, "time") as clock,
+        ):
+            def select(timeout):
+                nonlocal now
+                now += 1
+                return [(mock.Mock(fd=1), None)]
+
+            def wait(delay):
+                waits.append((spawn.call_count, delay))
+                if spawn.call_count >= 2:
+                    stop.set()
+
+            watch.return_value.needs_scan.side_effect = [not eof_first, True]
+            clock.monotonic.side_effect = clock.time.side_effect = lambda: now
+            stop.wait.side_effect = wait
+            create_selector.return_value.__enter__.return_value.select.side_effect = select
+            network.run_network_worker(self.path, stop)
+
+        self.assertEqual(waits, [(2, 10)])
+        self.assertEqual(spawn.call_count, 2)
+        self.assertEqual(spawn.call_args_list[0].args[0][-2:], ["eth0", "wlan0"])
+        self.assertEqual(spawn.call_args_list[1].args[0][-2:], ["-C", "wlan0"])
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT SUM(rx_bytes), SUM(tx_bytes) FROM network_samples").fetchone(),
+                             (200, 20))
+
     def test_worker_retries_a_locked_startup_with_the_helper_missing(self):
         db_path = Path(self.directory.name) / "locked-startup.db"
         stop = mock.Mock(wraps=Event())
