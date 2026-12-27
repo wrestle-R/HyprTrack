@@ -685,10 +685,10 @@ fn continues_session(previous: &ActivitySample, current: &ActivitySample) -> boo
     current.sampled_at.timestamp_millis() - end_millis <= 90_000
 }
 
-fn session_minutes(group: &[&ActivitySample]) -> f64 {
+fn session_minutes(group: &[impl std::borrow::Borrow<ActivitySample>]) -> f64 {
     // Preserve chronological rounding even when paging newest-first.
     group.iter().fold(0.0, |total, sample| {
-        round_minutes(total + sample_minutes(sample))
+        round_minutes(total + sample_minutes(sample.borrow()))
     })
 }
 
@@ -717,14 +717,17 @@ struct InsightSession<'a> {
     duration_minutes: f64,
 }
 
-fn insight_session<'a>(group: &[&'a ActivitySample]) -> InsightSession<'a> {
-    let first = group[0];
+fn insight_session<'a>(
+    first: &'a ActivitySample,
+    last: &ActivitySample,
+    duration_minutes: f64,
+) -> InsightSession<'a> {
     InsightSession {
         start_at: first.sampled_at.trunc_subsecs(0),
-        end_at: group[group.len() - 1].end().trunc_subsecs(0),
+        end_at: last.end().trunc_subsecs(0),
         app_class: &first.app_class,
         window_title: &first.window_title,
-        duration_minutes: session_minutes(group),
+        duration_minutes,
     }
 }
 
@@ -733,10 +736,17 @@ fn summarize_sessions<'a>(
     threshold: f64,
     observe: impl FnMut(&InsightSession<'a>),
 ) -> FocusQuality {
+    // SQLite orders timestamp text. Mixed offsets can change the actual order.
+    if samples.is_sorted_by_key(|s| s.sampled_at.timestamp_millis()) {
+        let sessions = samples
+            .chunk_by(continues_session)
+            .map(|g| insight_session(&g[0], &g[g.len() - 1], session_minutes(g)));
+        return calculate_focus_quality(sessions.inspect(observe), threshold);
+    }
     let ordered = samples_by_time(samples);
     let sessions = ordered
         .chunk_by(|a, b| continues_session(a, b))
-        .map(insight_session);
+        .map(|g| insight_session(g[0], g[g.len() - 1], session_minutes(g)));
     calculate_focus_quality(sessions.inspect(observe), threshold)
 }
 
@@ -1611,7 +1621,7 @@ mod tests {
     fn build_insight_sessions(samples: &[ActivitySample]) -> Vec<InsightSession<'_>> {
         samples_by_time(samples)
             .chunk_by(|a, b| continues_session(a, b))
-            .map(insight_session)
+            .map(|g| insight_session(g[0], g[g.len() - 1], session_minutes(g)))
             .collect()
     }
 
@@ -1657,6 +1667,14 @@ mod tests {
         assert_eq!(charts.most_fragmented(), Some(start.date_naive()));
         assert_eq!(charts.focused.len(), 2);
         assert_eq!(charts.focused[1].0, samples[2].sampled_at);
+
+        let mut reversed = samples.clone();
+        reversed.reverse();
+        let mut reordered = InsightCharts::default();
+        let comparison = summarize_sessions(&reversed, 15.0, |s| reordered.observe(s, 15.0));
+        assert_eq!(reordered.focused, charts.focused);
+        assert_eq!(comparison.context_switches, quality.context_switches);
+        assert_eq!(comparison.focused_minutes, quality.focused_minutes);
     }
 
     #[test]
