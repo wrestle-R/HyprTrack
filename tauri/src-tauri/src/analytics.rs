@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, Duration, FixedOffset, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, FixedOffset, SubsecRound, TimeZone, Timelike, Utc};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
@@ -561,32 +561,31 @@ fn read_samples(
         vec![format_seconds(range.start), format_seconds(range.end)]
     };
 
-    let mapped = statement
-        .query_map(rusqlite::params_from_iter(params.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
-            ))
-        })
+    let mut rows = statement
+        .query(rusqlite::params_from_iter(params.iter()))
         .map_err(|error| error.to_string())?;
-
     let rules = prepare_rules(mapping_rules);
     let mut samples = Vec::new();
-    for row in mapped {
-        let (sampled_at_raw, app_class, window_title, window_full, ended_at_raw, last_seen_raw) =
-            row.map_err(|error| error.to_string())?;
-        let sampled_at = parse_time(&sampled_at_raw)?;
-        let legacy_end = add_minute(&sampled_at);
-        let effective_end = if let Some(ref ended_at) = ended_at_raw {
-            parse_time(ended_at)?
-        } else if let Some(ref last_seen_at) = last_seen_raw {
-            parse_time(last_seen_at)?
-        } else {
-            legacy_end
+    while let Some(row) = rows.next().map_err(|error| error.to_string())? {
+        // Borrow cell text until the cursor advances. Only normalized labels
+        // need to outlive this row.
+        let cell = |index: usize| row.get_ref(index).map_err(|error| error.to_string());
+        let text = |index| cell(index)?.as_str().map_err(|error| error.to_string());
+        let optional = |index| {
+            cell(index)?
+                .as_str_or_null()
+                .map_err(|error| error.to_string())
+        };
+        let sampled_at_raw = text(0)?;
+        let app_class = text(1)?;
+        let window_title = text(2)?;
+        let window_full = optional(3)?;
+        let ended_at = optional(4)?;
+        let last_seen = optional(5)?;
+        let sampled_at = parse_time(sampled_at_raw)?;
+        let effective_end = match ended_at.or(last_seen) {
+            Some(end) => parse_time(end)?,
+            None => add_minute(&sampled_at),
         };
 
         let clipped_start = if sampled_at > range.start {
@@ -603,12 +602,8 @@ fn read_samples(
             continue;
         }
 
-        let (app_class, window_title) = normalize_display_labels_with_mappings(
-            &app_class,
-            &window_title,
-            window_full.as_deref(),
-            &rules,
-        );
+        let (app_class, window_title) =
+            normalize_display_labels_with_mappings(app_class, window_title, window_full, &rules);
 
         samples.push(ActivitySample {
             sampled_at: clipped_start,
@@ -653,6 +648,13 @@ fn continues_session(previous: &ActivitySample, current: &ActivitySample) -> boo
     current.sampled_at.timestamp_millis() - end_millis <= 90_000
 }
 
+fn session_minutes(group: &[&ActivitySample]) -> f64 {
+    // Preserve chronological rounding even when paging newest-first.
+    group.iter().fold(0.0, |total, sample| {
+        round_minutes(total + sample_minutes(sample))
+    })
+}
+
 fn session_from_group(group: &[&ActivitySample]) -> ActivitySession {
     let first = group[0];
     let last = group[group.len() - 1];
@@ -662,45 +664,46 @@ fn session_from_group(group: &[&ActivitySample]) -> ActivitySession {
         end_at: format_seconds(end),
         app_class: first.app_class.clone(),
         window_title: first.window_title.clone(),
-        // Preserve chronological rounding even when paging newest-first.
-        duration_minutes: group.iter().fold(0.0, |total, sample| {
-            round_minutes(total + sample_minutes(sample))
-        }),
+        duration_minutes: session_minutes(group),
         sample_count: group.len(),
     }
 }
 
-fn build_sessions(samples: &[ActivitySample]) -> Vec<ActivitySession> {
+// Insights needs session boundaries and labels, but never returns session rows.
+// Keep the whole-second precision of the Activity page's serialized timestamps.
+struct InsightSession<'a> {
+    start_at: DateTime<FixedOffset>,
+    end_at: DateTime<FixedOffset>,
+    app_class: &'a str,
+    window_title: &'a str,
+    duration_minutes: f64,
+}
+
+fn build_insight_sessions(samples: &[ActivitySample]) -> Vec<InsightSession<'_>> {
     samples_by_time(samples)
         .chunk_by(|a, b| continues_session(a, b))
-        .map(session_from_group)
+        .map(|group| {
+            let first = group[0];
+            InsightSession {
+                start_at: first.sampled_at.trunc_subsecs(0),
+                end_at: group[group.len() - 1].end().trunc_subsecs(0),
+                app_class: &first.app_class,
+                window_title: &first.window_title,
+                duration_minutes: session_minutes(group),
+            }
+        })
         .collect()
 }
 
-fn count_context_switches(sessions: &[ActivitySession]) -> usize {
-    sessions
-        .windows(2)
-        .filter(|pair| {
-            let previous = &pair[0];
-            let current = &pair[1];
-            if previous.app_class == current.app_class
-                && previous.window_title == current.window_title
-            {
-                return false;
-            }
-            match (parse_time(&previous.end_at), parse_time(&current.start_at)) {
-                (Ok(previous_end), Ok(current_start)) => {
-                    let gap = current_start.timestamp_millis() - previous_end.timestamp_millis();
-                    (0..=300_000).contains(&gap)
-                }
-                _ => false,
-            }
-        })
-        .count()
+fn is_context_switch(previous: &InsightSession<'_>, current: &InsightSession<'_>) -> bool {
+    let gap = current.start_at.timestamp_millis() - previous.end_at.timestamp_millis();
+    (0..=300_000).contains(&gap)
+        && (previous.app_class != current.app_class
+            || previous.window_title != current.window_title)
 }
 
 fn calculate_focus_quality(
-    sessions: &[ActivitySession],
+    sessions: &[InsightSession<'_>],
     focus_threshold_minutes: f64,
 ) -> FocusQuality {
     let tracked_minutes: f64 = sessions
@@ -717,7 +720,10 @@ fn calculate_focus_quality(
         .filter(|session| session.duration_minutes >= focus_threshold_minutes)
         .map(|session| session.duration_minutes)
         .fold(0.0, f64::max);
-    let context_switches = count_context_switches(sessions);
+    let context_switches = sessions
+        .windows(2)
+        .filter(|pair| is_context_switch(&pair[0], &pair[1]))
+        .count();
 
     FocusQuality {
         focused_minutes: round_minutes(focused_minutes),
@@ -814,18 +820,9 @@ fn overlap_minutes(
     }
 }
 
-fn session_interval(
-    session: &ActivitySession,
-) -> Option<(DateTime<FixedOffset>, DateTime<FixedOffset>)> {
-    Some((
-        parse_time(&session.start_at).ok()?,
-        parse_time(&session.end_at).ok()?,
-    ))
-}
-
 fn build_rhythm(
     samples: &[ActivitySample],
-    sessions: &[ActivitySession],
+    sessions: &[InsightSession<'_>],
     range: &EffectiveRange,
     focus_threshold_minutes: f64,
 ) -> Vec<RhythmCell> {
@@ -873,9 +870,7 @@ fn build_rhythm(
         .iter()
         .filter(|session| session.duration_minutes >= focus_threshold_minutes)
     {
-        let Some((session_start, session_end)) = session_interval(session) else {
-            continue;
-        };
+        let (session_start, session_end) = (session.start_at, session.end_at);
         let mut cursor = session_start;
         while cursor < session_end {
             let bucket_start = ist()
@@ -902,8 +897,8 @@ fn build_rhythm(
 
     (0..day_count)
         .flat_map(|day_index| {
-            let tracked = tracked.clone();
-            let focused = focused.clone();
+            let tracked = &tracked;
+            let focused = &focused;
             (0..24).map(move |hour| {
                 let index = day_index * 24 + hour;
                 RhythmCell {
@@ -965,7 +960,7 @@ fn tracked_bucket_minutes(
 
 fn build_focus_trend(
     samples: &[ActivitySample],
-    sessions: &[ActivitySession],
+    sessions: &[InsightSession<'_>],
     range: &EffectiveRange,
     focus_threshold_minutes: f64,
 ) -> Vec<DailyInsightPoint> {
@@ -979,7 +974,7 @@ fn build_focus_trend(
     for (start, end) in sessions
         .iter()
         .filter(|session| session.duration_minutes >= focus_threshold_minutes)
-        .filter_map(session_interval)
+        .map(|session| (session.start_at, session.end_at))
     {
         add_bucket_minutes(&mut focused, range, bucket_duration, start, end);
     }
@@ -1010,7 +1005,7 @@ fn build_focus_trend(
 fn build_highlights(
     rhythm: &[RhythmCell],
     daily_trend: &[DailyInsightPoint],
-    sessions: &[ActivitySession],
+    sessions: &[InsightSession<'_>],
     focus_quality: &FocusQuality,
 ) -> InsightHighlights {
     let peak = rhythm
@@ -1030,26 +1025,31 @@ fn build_highlights(
         })
         .filter(|point| point.focused_minutes > 0.0);
 
-    let mut fragmented: Vec<(String, usize)> = Vec::new();
-    for session in sessions {
-        let Ok(start) = parse_time(&session.start_at) else {
-            continue;
-        };
-        let key = start.format("%Y-%m-%d").to_string();
-        if fragmented.iter().all(|entry| entry.0 != key) {
-            let same_day = sessions
-                .iter()
-                .filter(|candidate| candidate.start_at.starts_with(&key))
-                .cloned()
-                .collect::<Vec<_>>();
-            fragmented.push((key, count_context_switches(&same_day)));
-        }
+    // Local dates can interleave when samples use different offsets.
+    // Remember each day's last session and break ties by first appearance.
+    struct DaySwitches {
+        first: usize,
+        last: usize,
+        count: usize,
     }
-    let most_fragmented = fragmented
-        .iter()
-        .max_by_key(|entry| entry.1)
-        .filter(|entry| entry.1 > 0)
-        .and_then(|entry| parse_time(&format!("{}T00:00:00+05:30", entry.0)).ok());
+    let mut days = HashMap::new();
+    for (index, session) in sessions.iter().enumerate() {
+        days.entry(session.start_at.date_naive())
+            .and_modify(|day: &mut DaySwitches| {
+                day.count += usize::from(is_context_switch(&sessions[day.last], session));
+                day.last = index;
+            })
+            .or_insert(DaySwitches {
+                first: index,
+                last: index,
+                count: 0,
+            });
+    }
+    let most_fragmented = days
+        .into_iter()
+        .max_by_key(|(_, day)| (day.count, day.first))
+        .filter(|(_, day)| day.count > 0)
+        .map(|(date, _)| date);
 
     InsightHighlights {
         peak_working_window: peak.map(|cell| {
@@ -1153,22 +1153,24 @@ fn rank_applications(groups: ApplicationGroups<'_>) -> (Vec<RankedApplication>, 
     // Release the lookup table before the stable sort allocates its scratch space.
     let mut applications = groups.entries;
     drop(groups.positions);
+    // Rank and sum the displayed values, keeping stable ties in input order.
+    for usage in &mut applications {
+        usage.minutes = round_minutes(usage.minutes);
+    }
     applications.sort_by(|left, right| {
-        round_minutes(right.minutes)
-            .total_cmp(&round_minutes(left.minutes))
+        right
+            .minutes
+            .total_cmp(&left.minutes)
             .then_with(|| left.first.window_title.cmp(&right.first.window_title))
     });
-    let total_minutes = applications
-        .iter()
-        .map(|usage| round_minutes(usage.minutes))
-        .sum();
+    let total_minutes = applications.iter().map(|usage| usage.minutes).sum();
     let top_five = applications
         .into_iter()
         .take(5)
         .map(|usage| RankedApplication {
             window_title: usage.first.window_title.clone(),
             app_class: usage.first.app_class.clone(),
-            minutes: round_minutes(usage.minutes),
+            minutes: usage.minutes,
         })
         .collect();
     (top_five, total_minutes)
@@ -1367,10 +1369,12 @@ pub fn read_insights(
     let previous = previous_range(&range);
     let samples = read_samples(&connection, &range, mapping_rules)?;
     let previous_samples = read_samples(&connection, &previous, mapping_rules)?;
-    let sessions = build_sessions(&samples);
-    let previous_sessions = build_sessions(&previous_samples);
+    let sessions = build_insight_sessions(&samples);
     let quality = calculate_focus_quality(&sessions, focus_threshold_minutes);
-    let previous_quality = calculate_focus_quality(&previous_sessions, focus_threshold_minutes);
+    let previous_quality = calculate_focus_quality(
+        &build_insight_sessions(&previous_samples),
+        focus_threshold_minutes,
+    );
     let tracked_minutes = samples.iter().map(sample_minutes).sum::<f64>();
     let previous_tracked_minutes = previous_samples.iter().map(sample_minutes).sum::<f64>();
     let rhythm = build_rhythm(&samples, &sessions, &range, focus_threshold_minutes);
@@ -1554,21 +1558,109 @@ mod tests {
     use rusqlite::Connection;
     use tempfile::tempdir;
 
-    fn session(
+    fn session<'a>(
         start_at: &str,
         end_at: &str,
-        app_class: &str,
-        window_title: &str,
+        app_class: &'a str,
+        window_title: &'a str,
         duration_minutes: f64,
-    ) -> ActivitySession {
-        ActivitySession {
-            start_at: start_at.to_string(),
-            end_at: end_at.to_string(),
-            app_class: app_class.to_string(),
-            window_title: window_title.to_string(),
+    ) -> InsightSession<'a> {
+        InsightSession {
+            start_at: parse_time(start_at).unwrap(),
+            end_at: parse_time(end_at).unwrap(),
+            app_class,
+            window_title,
             duration_minutes,
-            sample_count: 1,
         }
+    }
+
+    #[test]
+    fn insights_preserve_whole_seconds_at_the_switch_cutoff() {
+        let samples = [
+            ("a", "09:00:00.000", "09:01:00.001"),
+            ("b", "09:06:00.999", "09:07:00.999"),
+            ("c", "09:12:01.000", "09:13:00.000"),
+        ]
+        .map(|(app, start, end)| ActivitySample {
+            sampled_at: parse_time(&format!("2026-06-14T{start}+05:30")).unwrap(),
+            ended_at: Some(parse_time(&format!("2026-06-14T{end}+05:30")).unwrap()),
+            app_class: app.into(),
+            window_title: app.into(),
+        });
+        let sessions = build_insight_sessions(&samples);
+        let quality = calculate_focus_quality(&sessions, 0.0);
+        assert_eq!(quality.context_switches, 1);
+        assert_eq!(sessions[1].duration_minutes, 1.0);
+        assert_eq!(sessions[1].start_at.nanosecond(), 0);
+        assert_eq!(sessions[1].end_at.nanosecond(), 0);
+    }
+
+    #[test]
+    fn fragmented_day_keeps_local_dates_and_breaks_ties_by_first_appearance() {
+        // Chronological starts alternate between two local dates. The last
+        // switch is on June 14, but June 15 was the second day encountered.
+        let sessions = [
+            session(
+                "2026-06-14T23:56:00Z",
+                "2026-06-14T23:56:10Z",
+                "a",
+                "A",
+                0.17,
+            ),
+            session(
+                "2026-06-15T00:57:00+01:00",
+                "2026-06-15T00:57:10+01:00",
+                "a",
+                "A",
+                0.17,
+            ),
+            session(
+                "2026-06-15T00:58:00+01:00",
+                "2026-06-15T00:58:10+01:00",
+                "b",
+                "B",
+                0.17,
+            ),
+            session(
+                "2026-06-14T23:59:00Z",
+                "2026-06-14T23:59:10Z",
+                "b",
+                "B",
+                0.17,
+            ),
+        ];
+        let quality = calculate_focus_quality(&sessions, 15.0);
+        assert_eq!(quality.context_switches, 1);
+        let highlights = build_highlights(&[], &[], &sessions, &quality);
+        assert_eq!(highlights.most_fragmented_day.as_deref(), Some("Jun 15"));
+    }
+
+    #[test]
+    fn overview_ranks_rounded_ties_stably_and_sums_all_groups() {
+        let start = parse_time("2026-06-14T09:00:00+05:30").unwrap();
+        let samples = [
+            ("z", 10),
+            ("a", 240),
+            ("b", 90),
+            ("c", 100),
+            ("d", 120),
+            ("e", 200),
+        ]
+        .map(|(app, extra_ms)| ActivitySample {
+            sampled_at: start,
+            ended_at: Some(start + Duration::milliseconds(60_000 + extra_ms)),
+            app_class: app.into(),
+            window_title: "Same".into(),
+        });
+        let (ranked, total) = rank_applications(group_application_minutes(&samples));
+        assert_eq!(total, 6.0);
+        assert_eq!(
+            ranked
+                .iter()
+                .map(|row| row.app_class.as_str())
+                .collect::<Vec<_>>(),
+            ["z", "a", "b", "c", "d"]
+        );
     }
 
     #[test]
@@ -1783,7 +1875,7 @@ mod tests {
             app_class: "code".into(),
             window_title: "VS Code".into(),
         }];
-        let trend = build_focus_trend(&samples, &build_sessions(&samples), &range, 15.0);
+        let trend = build_focus_trend(&samples, &build_insight_sessions(&samples), &range, 15.0);
         assert_eq!(trend[2].tracked_minutes, 10.0);
         assert_eq!(trend[2].focused_minutes, 10.0);
         assert_eq!(trend[3].tracked_minutes, 20.0);
@@ -1821,7 +1913,7 @@ mod tests {
             app_class: "code".to_string(),
             window_title: "VS Code".to_string(),
         }];
-        let sessions = build_sessions(&samples);
+        let sessions = build_insight_sessions(&samples);
 
         let rhythm = build_rhythm(&samples, &sessions, &range, 25.0);
 
@@ -1844,7 +1936,10 @@ mod tests {
             window_title: "Document".into(),
         });
 
-        let sessions = build_sessions(&samples);
+        let sessions: Vec<_> = samples_by_time(&samples)
+            .chunk_by(|a, b| continues_session(a, b))
+            .map(session_from_group)
+            .collect();
         let history: Vec<_> = sessions
             .iter()
             .map(|session| {
