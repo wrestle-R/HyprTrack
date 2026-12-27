@@ -1368,18 +1368,23 @@ pub fn read_insights(
     let range = resolve_range(range_key)?;
     let previous = previous_range(&range);
     let samples = read_samples(&connection, &range, mapping_rules)?;
-    let previous_samples = read_samples(&connection, &previous, mapping_rules)?;
     let sessions = build_insight_sessions(&samples);
     let quality = calculate_focus_quality(&sessions, focus_threshold_minutes);
+    let tracked_minutes = samples.iter().map(sample_minutes).sum::<f64>();
+    let rhythm = build_rhythm(&samples, &sessions, &range, focus_threshold_minutes);
+    let daily_trend = build_focus_trend(&samples, &sessions, &range, focus_threshold_minutes);
+    let highlights = build_highlights(&rhythm, &daily_trend, &sessions, &quality);
+
+    // Keep the same database snapshot, but release the current period's
+    // history before allocating the comparison period's samples and sessions.
+    drop(sessions);
+    drop(samples);
+    let previous_samples = read_samples(&connection, &previous, mapping_rules)?;
     let previous_quality = calculate_focus_quality(
         &build_insight_sessions(&previous_samples),
         focus_threshold_minutes,
     );
-    let tracked_minutes = samples.iter().map(sample_minutes).sum::<f64>();
     let previous_tracked_minutes = previous_samples.iter().map(sample_minutes).sum::<f64>();
-    let rhythm = build_rhythm(&samples, &sessions, &range, focus_threshold_minutes);
-    let daily_trend = build_focus_trend(&samples, &sessions, &range, focus_threshold_minutes);
-    let highlights = build_highlights(&rhythm, &daily_trend, &sessions, &quality);
     let active_day_average = if range.key == RANGE_TODAY {
         comparison_value(tracked_minutes, previous_tracked_minutes)
     } else {
