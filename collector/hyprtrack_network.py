@@ -61,6 +61,11 @@ def day_parts(start, end):
     """Yield IST day and elapsed seconds; split cross-midnight intervals."""
     cursor = datetime.fromtimestamp(start, IST)
     stop = datetime.fromtimestamp(end, IST)
+    # Most intervals stay within one local day. Only split at midnight
+    # when necessary, keeping the same microsecond rounding as before.
+    if cursor < stop and cursor.date() == stop.date():
+        yield cursor.date().isoformat(), (stop - cursor).total_seconds()
+        return
     while cursor < stop:
         midnight = cursor.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
         boundary = min(midnight, stop)
@@ -236,16 +241,19 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
                     except (ValueError, TypeError, OverflowError):
                         continue
 
-            for rowid, start, end, app in activity_rows:
-                for day, seconds in day_parts(start, end):
-                    connection.execute(
-                        "INSERT INTO activity_daily_summaries VALUES (?, ?, ?, 1) "
-                        "ON CONFLICT(day, app_class) DO UPDATE SET "
-                        "seconds=seconds+excluded.seconds, interval_count=interval_count+1",
-                        (day, app, seconds),
-                    )
-                # A successful INSERT and DELETE share the same durable commit.
-                connection.execute("DELETE FROM activity_samples WHERE id=?", (rowid,))
+            # Stream the original additions in order so fractional seconds
+            # round exactly as before, including across compaction batches.
+            connection.executemany(
+                "INSERT INTO activity_daily_summaries VALUES (?, ?, ?, 1) "
+                "ON CONFLICT(day, app_class) DO UPDATE SET "
+                "seconds=seconds+excluded.seconds, interval_count=interval_count+1",
+                ((day, app, seconds) for _, start, end, app in activity_rows
+                 for day, seconds in day_parts(start, end)),
+            )
+            connection.executemany(
+                "DELETE FROM activity_samples WHERE id=?",
+                ((rowid,) for rowid, _, _, _ in activity_rows),
+            )
         connection.execute(
             "INSERT OR REPLACE INTO history_maintenance VALUES (1, ?, ?)",
             (cutoff.isoformat(), int(now.timestamp())),

@@ -538,6 +538,14 @@ class NetworkTests(unittest.TestCase):
         with database_connection(self.path) as connection:
             self.assertEqual(connection.execute("SELECT SUM(rx_bytes), SUM(tx_bytes) FROM network_samples").fetchone(), (1500, 150))
 
+    def test_fractional_activity_on_either_side_of_ist_midnight(self):
+        midnight = datetime(2026, 10, 1, tzinfo=network.IST).timestamp()
+        self.assertEqual(list(network.day_parts(midnight - 0.25, midnight + 0.5)),
+                         [("2026-09-30", 0.25), ("2026-10-01", 0.5)])
+        self.assertEqual(list(network.day_parts(midnight + 0.25, midnight + 0.75)),
+                         [("2026-10-01", 0.5)])
+        self.assertEqual(list(network.day_parts(midnight, midnight)), [])
+
     def test_compaction_preserves_totals_both_histories_and_is_idempotent(self):
         now = datetime(2026, 10, 26, 12, tzinfo=network.IST)
         old = int(datetime(2026, 9, 1, 12, tzinfo=network.IST).timestamp())
@@ -597,6 +605,28 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT id FROM activity_samples ORDER BY id").fetchall(), [(2,), (3,)])
             self.assertEqual(db.execute("SELECT seconds FROM activity_daily_summaries").fetchone(), (60,))
             self.assertEqual(db.execute("SELECT observed_seconds FROM network_daily_coverage").fetchone(), (10,))
+
+    def test_activity_batch_rolls_back_and_retries_across_midnight(self):
+        now = datetime(2026, 12, 27, tzinfo=network.IST)
+        with database_connection(self.path) as db:
+            db.executemany("INSERT INTO activity_samples VALUES (?, ?, ?, NULL, 'zen')", [
+                (1, "2026-10-01T23:59:59.750", "2026-10-02T00:00:00.500"),
+                (2, "2026-10-02T00:00:01.000", "2026-10-02T00:00:02.250"),
+            ])
+            db.execute("CREATE TRIGGER stop_second BEFORE DELETE ON activity_samples "
+                       "WHEN OLD.id=2 BEGIN SELECT RAISE(ABORT, 'disk failure'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            network.compact_history(self.path, now)
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM activity_samples").fetchone(), (2,))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM activity_daily_summaries").fetchone(), (0,))
+            db.execute("DROP TRIGGER stop_second")
+        self.assertEqual(network.compact_history(self.path, now), 2)
+        self.assertEqual(network.compact_history(self.path, now), 0)
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute(
+                "SELECT day, seconds, interval_count FROM activity_daily_summaries ORDER BY day"
+            ).fetchall(), [("2026-10-01", 0.25, 1), ("2026-10-02", 1.75, 2)])
 
     def test_delete_failure_rolls_back_summary_and_preserves_detail(self):
         with database_connection(self.path) as connection:
