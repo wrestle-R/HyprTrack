@@ -897,6 +897,46 @@ class HyprTrackTests(unittest.TestCase):
             reader.settimeout(0.5)
             self.assertEqual(reader.recv(1), b"")
 
+    def test_locked_start_waits_for_unlock_before_taking_a_focus_snapshot(self):
+        hyprtrack = load_hyprtrack()
+        window = hyprtrack.WindowInfo("aaa", "kitty", "After unlock")
+        stale, fresh = mock.Mock(), mock.Mock()
+        stale.recv.side_effect = [
+            b"windowtitlev2>>aaa,Background change\nactivewindowv2>>aaa\n",
+            b"activewindowv2>>aaa\n",
+        ]
+        fresh.recv.return_value = b""
+        clock = mock.Mock()
+        clock.now.return_value = "2026-06-14T10:00:20.000+05:30"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database = Path(temp_dir) / "activity.db"
+            tracker = hyprtrack.ActivityTracker(database)
+            stop = hyprtrack.CollectorStop()
+            with (
+                mock.patch.object(hyprtrack.socket, "socket", side_effect=[stale, fresh]),
+                mock.patch.object(hyprtrack, "hyprland_event_socket_path", return_value=Path("/fixture")),
+                mock.patch.object(hyprtrack, "session_locked", side_effect=[True, True, False, False]),
+                mock.patch.object(hyprtrack, "query_clients", return_value={"aaa": window}),
+                mock.patch.object(hyprtrack, "query_active_window", return_value=hyprtrack.ActiveWindowResult("active", window)),
+                contextlib.closing(sqlite3.connect(database)) as db,
+            ):
+                hyprtrack.listen_for_events(tracker, stop, 15, clock)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM activity_samples").fetchone(), (0,))
+                with self.assertRaises(ConnectionError):
+                    hyprtrack.listen_for_events(tracker, stop, 15, clock)
+                self.assertEqual(db.execute("SELECT window_full FROM activity_samples").fetchall(), [("After unlock",)])
+
+    def test_lock_reply_handles_supported_and_older_compositors(self):
+        hyprtrack = load_hyprtrack()
+        for reply, locked in [(b'{"locked": true}', True), (b'{"locked": false}', False), (b"unknown request", False)]:
+            with (
+                self.subTest(reply=reply),
+                mock.patch.object(hyprtrack, "hyprland_event_socket_path", return_value=Path("/fixture/.socket2.sock")),
+                mock.patch.object(hyprtrack.socket, "socket") as socket,
+            ):
+                socket.return_value.__enter__.return_value.makefile.return_value = io.BytesIO(reply)
+                self.assertIs(hyprtrack.session_locked(), locked)
+
     def test_socket_preserves_split_unicode_and_checkpoints_on_disconnect(self):
         hyprtrack = load_hyprtrack()
         first = "2026-06-14T10:00:00.000+05:30"
@@ -915,6 +955,7 @@ class HyprTrackTests(unittest.TestCase):
             tracker = hyprtrack.ActivityTracker(db_path)
             with (
                 mock.patch.object(hyprtrack.socket, "socket", return_value=native_socket),
+                mock.patch.object(hyprtrack, "session_locked", return_value=False),
                 mock.patch.object(hyprtrack, "hyprland_event_socket_path", return_value=Path("/fixture")),
                 mock.patch.object(hyprtrack, "query_clients", return_value={"aaa": window}),
                 mock.patch.object(hyprtrack, "query_active_window", return_value=hyprtrack.ActiveWindowResult("active", window)),
@@ -945,6 +986,7 @@ class HyprTrackTests(unittest.TestCase):
             tracker = hyprtrack.ActivityTracker(db_path)
             with (
                 mock.patch.object(hyprtrack.socket, "socket", side_effect=[old_socket, new_socket]),
+                mock.patch.object(hyprtrack, "session_locked", return_value=False),
                 mock.patch.object(hyprtrack, "hyprland_event_socket_path", return_value=Path("/fixture")),
                 mock.patch.object(hyprtrack, "query_clients", return_value={"old": remembered, "new": resumed}),
                 mock.patch.object(hyprtrack, "query_active_window", side_effect=[
@@ -978,6 +1020,7 @@ class HyprTrackTests(unittest.TestCase):
             db_path = Path(temp_dir) / "activity.db"
             with (
                 mock.patch.object(hyprtrack.socket, "socket", return_value=event_socket),
+                mock.patch.object(hyprtrack, "session_locked", return_value=False),
                 mock.patch.object(hyprtrack, "hyprland_event_socket_path", return_value=Path("/fixture")),
                 mock.patch.object(hyprtrack, "query_clients", return_value={"aaa": active}),
                 mock.patch.object(hyprtrack, "query_active_window", side_effect=[

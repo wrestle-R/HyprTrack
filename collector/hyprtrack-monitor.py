@@ -642,6 +642,23 @@ def hyprland_event_socket_path() -> Path:
     return Path(runtime_dir) / "hypr" / signature / ".socket2.sock"
 
 
+def session_locked() -> bool:
+    # A locked compositor can still expose the previously focused client.
+    # Use the control socket directly so a locked startup needs no poll process.
+    path = hyprland_event_socket_path().with_name(".socket.sock")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
+        control.settimeout(1.0)
+        control.connect(str(path))
+        control.sendall(b"j/locked")
+        try:
+            with control.makefile("rb") as reply:
+                state = json.load(reply)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            # Older compositors return plain text for unsupported commands.
+            return False
+    return isinstance(state, dict) and state.get("locked") is True
+
+
 def recover_active_window(address: str) -> WindowInfo | None:
     normalized_address = normalize_address(address)
     active = query_active_window()
@@ -678,6 +695,25 @@ def listen_for_events(
     try:
         event_socket.connect(str(hyprland_event_socket_path()))
         stop_event.reader = event_socket
+        if session_locked():
+            # The network thread continues independently. Ignore stale focus
+            # until unlock, then reconnect to take a fresh client snapshot.
+            deadline = time.monotonic() + checkpoint_interval
+            while not stop_event.is_set():
+                event_socket.settimeout(max(0.01, deadline - time.monotonic()))
+                try:
+                    events = event_socket.recv(65536)
+                except socket.timeout:
+                    events = None
+                if stop_event.is_set():
+                    return
+                if events == b"":
+                    raise ConnectionError("Hyprland event socket disconnected.")
+                if time.monotonic() >= deadline or (events and b"activewindowv2>>" in events):
+                    if not session_locked():
+                        return
+                    deadline = time.monotonic() + checkpoint_interval
+            return
         processor = EventProcessor(
             tracker,
             query_clients(),
