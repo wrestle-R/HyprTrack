@@ -1149,9 +1149,10 @@ fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
     applications
 }
 
-fn rank_applications(
-    mut applications: Vec<ApplicationMinutes<'_>>,
-) -> (Vec<RankedApplication>, f64) {
+fn rank_applications(groups: ApplicationGroups<'_>) -> (Vec<RankedApplication>, f64) {
+    // Release the lookup table before the stable sort allocates its scratch space.
+    let mut applications = groups.entries;
+    drop(groups.positions);
     applications.sort_by(|left, right| {
         round_minutes(right.minutes)
             .total_cmp(&round_minutes(left.minutes))
@@ -1224,7 +1225,6 @@ fn build_timeline(samples: &[ActivitySample], range: &EffectiveRange) -> Vec<Tim
         } else {
             start.format("%b %-d").to_string()
         };
-        drop(apps.positions);
         points.push(TimelinePoint {
             bucket: start
                 .format(if hourly { "%Y-%m-%dT%H" } else { "%Y-%m-%d" })
@@ -1234,7 +1234,7 @@ fn build_timeline(samples: &[ActivitySample], range: &EffectiveRange) -> Vec<Tim
             top_applications: if hourly {
                 Vec::new()
             } else {
-                rank_applications(apps.entries).0
+                rank_applications(apps).0
             },
         });
     }
@@ -1334,7 +1334,7 @@ pub fn read_overview(
     let range = resolve_range(range_key)?;
     let samples = read_samples(&connection, &range, mapping_rules)?;
     let (applications, application_minutes) =
-        rank_applications(group_application_minutes(&samples).entries);
+        rank_applications(group_application_minutes(&samples));
     let tracked_minutes = round_minutes(samples.iter().map(sample_minutes).sum());
     let streak_days = calculate_streak(&connection, &range.end)?;
     let timeline = build_timeline(&samples, &range);
