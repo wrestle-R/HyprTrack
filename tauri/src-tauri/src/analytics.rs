@@ -621,10 +621,15 @@ fn read_samples(
     Ok(samples)
 }
 
+impl ActivitySample {
+    fn end(&self) -> DateTime<FixedOffset> {
+        self.ended_at
+            .unwrap_or_else(|| add_minute(&self.sampled_at))
+    }
+}
+
 fn sample_minutes(sample: &ActivitySample) -> f64 {
-    let end = sample
-        .ended_at
-        .unwrap_or_else(|| add_minute(&sample.sampled_at));
+    let end = sample.end();
     ((end.timestamp_millis() - sample.sampled_at.timestamp_millis()) as f64) / 60_000.0
 }
 
@@ -642,9 +647,7 @@ fn continues_session(previous: &ActivitySample, current: &ActivitySample) -> boo
     if previous.app_class != current.app_class || previous.window_title != current.window_title {
         return false;
     }
-    let end = previous
-        .ended_at
-        .unwrap_or_else(|| add_minute(&previous.sampled_at));
+    let end = previous.end();
     // Session boundaries have always used the preceding end at second precision.
     let end_millis = end.timestamp_millis().div_euclid(1000) * 1000;
     current.sampled_at.timestamp_millis() - end_millis <= 90_000
@@ -653,9 +656,7 @@ fn continues_session(previous: &ActivitySample, current: &ActivitySample) -> boo
 fn session_from_group(group: &[&ActivitySample]) -> ActivitySession {
     let first = group[0];
     let last = group[group.len() - 1];
-    let end = last
-        .ended_at
-        .unwrap_or_else(|| add_minute(&last.sampled_at));
+    let end = last.end();
     ActivitySession {
         start_at: format_seconds(first.sampled_at),
         end_at: format_seconds(end),
@@ -813,41 +814,6 @@ fn overlap_minutes(
     }
 }
 
-fn samples_in_bucket(
-    samples: &[ActivitySample],
-    bucket_start: DateTime<FixedOffset>,
-    bucket_end: DateTime<FixedOffset>,
-) -> Vec<ActivitySample> {
-    samples
-        .iter()
-        .filter_map(|sample| {
-            let sample_end = sample
-                .ended_at
-                .unwrap_or_else(|| add_minute(&sample.sampled_at));
-            let overlap_start = if sample.sampled_at > bucket_start {
-                sample.sampled_at
-            } else {
-                bucket_start
-            };
-            let overlap_end = if sample_end < bucket_end {
-                sample_end
-            } else {
-                bucket_end
-            };
-            if overlap_end <= overlap_start {
-                return None;
-            }
-
-            Some(ActivitySample {
-                sampled_at: overlap_start,
-                ended_at: Some(overlap_end),
-                app_class: sample.app_class.clone(),
-                window_title: sample.window_title.clone(),
-            })
-        })
-        .collect()
-}
-
 fn session_interval(
     session: &ActivitySession,
 ) -> Option<(DateTime<FixedOffset>, DateTime<FixedOffset>)> {
@@ -878,9 +844,7 @@ fn build_rhythm(
     };
 
     for sample in samples {
-        let sample_end = sample
-            .ended_at
-            .unwrap_or_else(|| add_minute(&sample.sampled_at));
+        let sample_end = sample.end();
         let mut cursor = sample.sampled_at;
         while cursor < sample_end {
             let bucket_start = ist()
@@ -958,7 +922,7 @@ fn build_rhythm(
         .collect()
 }
 
-fn insight_bucket_count(range: &EffectiveRange) -> usize {
+fn bucket_count(range: &EffectiveRange) -> usize {
     if range.key == RANGE_TODAY {
         range.end.hour() as usize + 1
     } else if range.key == RANGE_7D {
@@ -992,17 +956,9 @@ fn tracked_bucket_minutes(
     range: &EffectiveRange,
     step: Duration,
 ) -> Vec<f64> {
-    let mut minutes = vec![0.0; insight_bucket_count(range)];
+    let mut minutes = vec![0.0; bucket_count(range)];
     for sample in samples {
-        add_bucket_minutes(
-            &mut minutes,
-            range,
-            step,
-            sample.sampled_at,
-            sample
-                .ended_at
-                .unwrap_or_else(|| add_minute(&sample.sampled_at)),
-        );
+        add_bucket_minutes(&mut minutes, range, step, sample.sampled_at, sample.end());
     }
     minutes
 }
@@ -1116,46 +1072,45 @@ struct ApplicationMinutes<'a> {
     minutes: f64,
 }
 
-fn group_application_minutes(samples: &[ActivitySample]) -> Vec<ApplicationMinutes<'_>> {
-    let mut entries = Vec::<ApplicationMinutes<'_>>::new();
-    let mut positions = HashMap::new();
-    for sample in samples {
-        let end = sample
-            .ended_at
-            .unwrap_or_else(|| add_minute(&sample.sampled_at));
-        let position = *positions
+#[derive(Default)]
+struct ApplicationGroups<'a> {
+    entries: Vec<ApplicationMinutes<'a>>,
+    positions: HashMap<(&'a str, &'a str), usize>,
+}
+
+impl<'a> ApplicationGroups<'a> {
+    #[inline]
+    fn add(&mut self, sample: &'a ActivitySample, end: DateTime<FixedOffset>, minutes: f64) {
+        let position = *self
+            .positions
             .entry((sample.app_class.as_str(), sample.window_title.as_str()))
             .or_insert_with(|| {
-                let index = entries.len();
-                entries.push(ApplicationMinutes {
+                let index = self.entries.len();
+                self.entries.push(ApplicationMinutes {
                     first: sample,
                     last_seen: end,
                     minutes: 0.0,
                 });
                 index
             });
-        let minutes = sample_minutes(sample);
-        let usage = &mut entries[position];
+        let usage = &mut self.entries[position];
         usage.minutes += minutes;
         usage.last_seen = end;
     }
-    entries
+}
+
+fn group_application_minutes(samples: &[ActivitySample]) -> ApplicationGroups<'_> {
+    let mut groups = ApplicationGroups::default();
+    for sample in samples {
+        let end = sample.end();
+        groups.add(sample, end, sample_minutes(sample));
+    }
+    groups
 }
 
 fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
     let total_minutes: f64 = samples.iter().map(sample_minutes).sum();
-    let entries = group_application_minutes(samples);
-    let positions: HashMap<_, _> = entries
-        .iter()
-        .enumerate()
-        .map(|(index, usage)| {
-            let sample = usage.first;
-            (
-                (sample.app_class.as_str(), sample.window_title.as_str()),
-                index,
-            )
-        })
-        .collect();
+    let ApplicationGroups { entries, positions } = group_application_minutes(samples);
     let mut counts = vec![0; entries.len()];
     let mut previous = None;
     for sample in samples_by_time(samples) {
@@ -1166,6 +1121,7 @@ fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
         previous = Some(sample);
     }
 
+    drop(positions);
     let mut applications = entries
         .into_iter()
         .zip(counts)
@@ -1193,8 +1149,9 @@ fn build_applications(samples: &[ActivitySample]) -> Vec<ApplicationUsage> {
     applications
 }
 
-fn rank_applications(samples: &[ActivitySample]) -> (Vec<RankedApplication>, f64) {
-    let mut applications = group_application_minutes(samples);
+fn rank_applications(
+    mut applications: Vec<ApplicationMinutes<'_>>,
+) -> (Vec<RankedApplication>, f64) {
     applications.sort_by(|left, right| {
         round_minutes(right.minutes)
             .total_cmp(&round_minutes(left.minutes))
@@ -1217,54 +1174,69 @@ fn rank_applications(samples: &[ActivitySample]) -> (Vec<RankedApplication>, f64
 }
 
 fn build_timeline(samples: &[ActivitySample], range: &EffectiveRange) -> Vec<TimelinePoint> {
-    let mut points = Vec::new();
-    if range.key == RANGE_TODAY {
-        for hour in 0..=range.end.hour() {
-            let start = ist()
-                .with_ymd_and_hms(
-                    range.start.year(),
-                    range.start.month(),
-                    range.start.day(),
-                    hour,
-                    0,
-                    0,
-                )
-                .single()
-                .expect("valid hour");
-            let end = start + Duration::hours(1);
-            let bucket_samples = samples_in_bucket(samples, start, end);
-            let minutes: f64 = bucket_samples.iter().map(sample_minutes).sum();
-            let label = if hour == range.end.hour() {
-                range.end.format("%-d %b · %-I:%M %P").to_string()
-            } else {
-                format!("{hour:02}:00")
-            };
-            points.push(TimelinePoint {
-                bucket: format!("{}T{hour:02}", range.start.format("%Y-%m-%d")),
-                label,
-                minutes: round_minutes(minutes),
-                top_applications: Vec::new(),
-            });
-        }
+    let hourly = range.key == RANGE_TODAY;
+    let step = if hourly {
+        Duration::hours(1)
     } else {
-        let days = if range.key == RANGE_7D { 7 } else { 30 };
-        for index in 0..days {
-            let start = range.start + Duration::days(index as i64);
-            let end = start + Duration::days(1);
-            let bucket_samples = samples_in_bucket(samples, start, end);
-            let minutes: f64 = bucket_samples.iter().map(sample_minutes).sum();
-            let label = if index == days - 1 {
-                range.end.format("%-d %b · %-I:%M %P").to_string()
-            } else {
-                start.format("%b %-d").to_string()
-            };
-            points.push(TimelinePoint {
-                bucket: start.format("%Y-%m-%d").to_string(),
-                label,
-                minutes: round_minutes(minutes),
-                top_applications: rank_applications(&bucket_samples).0,
-            });
+        Duration::days(1)
+    };
+    let count = bucket_count(range);
+    let mut points = Vec::with_capacity(count);
+    // RFC3339 strings with different offsets can sort out of time order.
+    // Only stop early when the parsed starts are actually chronological.
+    let ordered = samples.is_sorted_by_key(|sample| sample.sampled_at);
+    let mut remaining = samples;
+
+    for index in 0..count {
+        let start = range.start + step * index as i32;
+        let end = start + step;
+        let mut apps = ApplicationGroups::default();
+        // Match Iterator::sum for an empty bucket.
+        let mut minutes = -0.0;
+
+        // Retire only an expired prefix. An earlier interval may outlast
+        // later ones and must still contribute to the next bucket.
+        while let Some(sample) = remaining.first() {
+            if sample.end() > start {
+                break;
+            }
+            remaining = &remaining[1..];
         }
+        for sample in remaining {
+            if ordered && sample.sampled_at >= end {
+                break;
+            }
+            let from = sample.sampled_at.max(start);
+            let until = sample.end().min(end);
+            if from >= until {
+                continue;
+            }
+            let overlap = (until.timestamp_millis() - from.timestamp_millis()) as f64 / 60_000.0;
+            minutes += overlap;
+            if !hourly {
+                apps.add(sample, until, overlap);
+            }
+        }
+        let label = if index == count - 1 {
+            range.end.format("%-d %b · %-I:%M %P").to_string()
+        } else if hourly {
+            format!("{index:02}:00")
+        } else {
+            start.format("%b %-d").to_string()
+        };
+        drop(apps.positions);
+        points.push(TimelinePoint {
+            bucket: start
+                .format(if hourly { "%Y-%m-%dT%H" } else { "%Y-%m-%d" })
+                .to_string(),
+            label,
+            minutes: round_minutes(minutes),
+            top_applications: if hourly {
+                Vec::new()
+            } else {
+                rank_applications(apps.entries).0
+            },
+        });
     }
     points
 }
@@ -1361,7 +1333,8 @@ pub fn read_overview(
     let connection = open_database(database_path)?;
     let range = resolve_range(range_key)?;
     let samples = read_samples(&connection, &range, mapping_rules)?;
-    let (applications, application_minutes) = rank_applications(&samples);
+    let (applications, application_minutes) =
+        rank_applications(group_application_minutes(&samples).entries);
     let tracked_minutes = round_minutes(samples.iter().map(sample_minutes).sum());
     let streak_days = calculate_streak(&connection, &range.end)?;
     let timeline = build_timeline(&samples, &range);
@@ -1699,6 +1672,37 @@ mod tests {
 
         assert_eq!(average_timeline_minutes(&points, &today), 60.0);
         assert_eq!(average_timeline_minutes(&points, &week), 90.0);
+    }
+
+    #[test]
+    fn timeline_keeps_overlapping_intervals_and_handles_out_of_order_starts() {
+        let start = parse_time("2026-06-08T00:00:00+05:30").unwrap();
+        let range = EffectiveRange {
+            key: RANGE_7D.to_string(),
+            start,
+            end: start + Duration::days(6),
+            label: "7 days".to_string(),
+        };
+        let interval = |name: &str, from, until| ActivitySample {
+            sampled_at: start + Duration::minutes(from),
+            ended_at: Some(start + Duration::minutes(until)),
+            app_class: name.to_string(),
+            window_title: name.to_string(),
+        };
+        let mut samples = [
+            interval("long", 1380, 1500),
+            interval("short", 1390, 1400),
+            interval("next", 1440, 1445),
+        ];
+        for _ in 0..2 {
+            let points = build_timeline(&samples, &range);
+            assert_eq!(points[0].minutes, 70.0);
+            assert_eq!(points[1].minutes, 65.0);
+            assert_eq!(points[1].top_applications[0].minutes, 60.0);
+            assert_eq!(points[1].top_applications[1].window_title, "next");
+            assert!(points[2].top_applications.is_empty());
+            samples.reverse();
+        }
     }
 
     #[test]
