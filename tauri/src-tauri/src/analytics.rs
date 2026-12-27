@@ -543,50 +543,39 @@ fn query_samples(
 
     let has_window_full = columns.iter().any(|column| column == "window_full");
 
+    let full_title = if has_window_full {
+        "window_full"
+    } else {
+        "NULL"
+    };
     let query = if has_intervals {
-        if has_window_full {
-            "SELECT sampled_at, app_class, window_title, window_full, ended_at, last_seen_at
-         FROM activity_samples
-         WHERE sampled_at <= ?
-           AND (sampled_at >= ? OR ended_at >= ? OR last_seen_at >= ?)
-         ORDER BY sampled_at ASC"
-        } else {
-            "SELECT sampled_at, app_class, window_title, NULL AS window_full, ended_at, last_seen_at
-         FROM activity_samples
-         WHERE sampled_at <= ?
-           AND (sampled_at >= ? OR ended_at >= ? OR last_seen_at >= ?)
-         ORDER BY sampled_at ASC"
-        }
+        // Scan from the first calendar date, plus earlier rows that can
+        // cross into it. The two sets cannot overlap. Keep the exact text
+        // bounds for partial days, fractional seconds and different offsets.
+        let fields =
+            format!("sampled_at, app_class, window_title, {full_title}, ended_at, last_seen_at");
+        format!(
+            "SELECT {fields} FROM activity_samples
+             WHERE sampled_at BETWEEN substr(?1, 1, 10) AND ?2
+               AND (sampled_at >= ?1 OR ended_at >= ?1 OR last_seen_at >= ?1)
+             UNION ALL
+             SELECT {fields} FROM activity_samples
+             WHERE sampled_at < substr(?1, 1, 10)
+               AND ({}) AND (ended_at >= ?1 OR last_seen_at >= ?1)
+             ORDER BY sampled_at ASC",
+            crate::storage::CROSSES_DATE
+        )
     } else {
-        if has_window_full {
-            "SELECT sampled_at, app_class, window_title, window_full, NULL AS ended_at, NULL AS last_seen_at
-         FROM activity_samples
-         WHERE sampled_at >= ? AND sampled_at <= ?
-         ORDER BY sampled_at ASC"
-        } else {
-            "SELECT sampled_at, app_class, window_title, NULL AS window_full, NULL AS ended_at, NULL AS last_seen_at
-         FROM activity_samples
-         WHERE sampled_at >= ? AND sampled_at <= ?
-         ORDER BY sampled_at ASC"
-        }
+        format!(
+            "SELECT sampled_at, app_class, window_title, {full_title}, NULL, NULL
+             FROM activity_samples WHERE sampled_at BETWEEN ?1 AND ?2 ORDER BY sampled_at ASC"
+        )
     };
-
     let mut statement = connection
-        .prepare(query)
+        .prepare(&query)
         .map_err(|error| error.to_string())?;
-    let params: Vec<String> = if has_intervals {
-        vec![
-            format_seconds(range.end),
-            format_seconds(range.start),
-            format_seconds(range.start),
-            format_seconds(range.start),
-        ]
-    } else {
-        vec![format_seconds(range.start), format_seconds(range.end)]
-    };
-
     let mut rows = statement
-        .query(rusqlite::params_from_iter(params.iter()))
+        .query([format_seconds(range.start), format_seconds(range.end)])
         .map_err(|error| error.to_string())?;
     let rules = prepare_rules(mapping_rules);
     let mut samples = Vec::new();
@@ -2307,6 +2296,59 @@ mod tests {
             .tracked_minutes
             .percent_change
             .is_none());
+    }
+
+    #[test]
+    fn earlier_activity_tracks_checkpoints_across_dates_without_duplicates() {
+        let directory = tempdir().unwrap();
+        let db = directory.path().join("crossing.db");
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE activity_samples (
+                id INTEGER PRIMARY KEY, sampled_at TEXT NOT NULL, app_class TEXT NOT NULL,
+                window_title TEXT NOT NULL, ended_at TEXT, last_seen_at TEXT
+             );
+             INSERT INTO activity_samples VALUES
+               (1, '2026-06-12T23:00:00+05:30', 'a', 'long', '2026-06-14T01:05:00+05:30', NULL),
+               (2, '2026-06-13T23:50:00+05:30', 'b', 'open', NULL, '2026-06-13T23:55:00+05:30'),
+               (3, '2026-06-14T00:45:00+05:30', 'c', 'same day', '2026-06-14T01:10:00+05:30', NULL),
+               (4, '2026-06-14T01:20:00+05:30', 'd', 'new', '2026-06-14T01:21:00+05:30', NULL);",
+        )
+        .unwrap();
+        let range = EffectiveRange {
+            start: parse_time("2026-06-14T01:00:00+05:30").unwrap(),
+            end: parse_time("2026-06-14T02:00:00+05:30").unwrap(),
+            ..resolve_range("today").unwrap()
+        };
+        let durations = || {
+            read_samples(&conn, &range, &[])
+                .unwrap()
+                .iter()
+                .map(sample_minutes)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(durations(), [5.0, 10.0, 1.0]);
+        initialize_database(&db).unwrap();
+        assert_eq!(durations(), [5.0, 10.0, 1.0]);
+        conn.execute(
+            "UPDATE activity_samples SET last_seen_at='2026-06-14T01:07:00+05:30' WHERE id=2",
+            [],
+        )
+        .unwrap();
+        assert_eq!(durations(), [5.0, 7.0, 10.0, 1.0]);
+        conn.execute(
+            "UPDATE activity_samples SET ended_at=last_seen_at, last_seen_at=NULL WHERE id=2",
+            [],
+        )
+        .unwrap();
+        initialize_database(&db).unwrap();
+        assert_eq!(durations(), [5.0, 7.0, 10.0, 1.0]);
+        conn.execute(
+            "UPDATE activity_samples SET ended_at='2026-06-13T23:58:00+05:30' WHERE id=2",
+            [],
+        )
+        .unwrap();
+        assert_eq!(durations(), [5.0, 10.0, 1.0]);
     }
 
     #[test]

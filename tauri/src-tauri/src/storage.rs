@@ -1,6 +1,11 @@
 use rusqlite::{backup::Backup, Connection};
 use std::{fs, path::Path};
 
+// Keep this predicate identical in the partial index and range queries.
+// Check both timestamps because the collector can checkpoint an open row.
+pub(crate) const CROSSES_DATE: &str = "substr(ended_at, 1, 10) > substr(sampled_at, 1, 10)
+     OR substr(last_seen_at, 1, 10) > substr(sampled_at, 1, 10)";
+
 const NETWORK_SCHEMA: &str = include_str!("../../../collector/network-schema.sql");
 
 #[derive(Debug, PartialEq, Eq)]
@@ -60,6 +65,12 @@ pub fn initialize_database(database_path: &Path) -> Result<(), String> {
         .execute_batch(
             "CREATE INDEX IF NOT EXISTS activity_samples_by_start ON activity_samples(sampled_at);",
         )
+        .map_err(|error| error.to_string())?;
+    connection
+        .execute_batch(&format!(
+            "CREATE INDEX IF NOT EXISTS activity_samples_crossing_date
+             ON activity_samples(sampled_at) WHERE {CROSSES_DATE};"
+        ))
         .map_err(|error| error.to_string())?;
     Ok(())
 }
