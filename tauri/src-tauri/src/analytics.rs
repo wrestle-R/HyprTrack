@@ -1149,7 +1149,12 @@ struct ApplicationGroups<'a> {
 
 impl<'a> ApplicationGroups<'a> {
     #[inline]
-    fn add(&mut self, sample: &'a ActivitySample, end: DateTime<FixedOffset>, minutes: f64) {
+    fn add(
+        &mut self,
+        sample: &'a ActivitySample,
+        end: DateTime<FixedOffset>,
+        minutes: f64,
+    ) -> usize {
         let position = *self
             .positions
             .entry((sample.app_class.as_str(), sample.window_title.as_str()))
@@ -1165,6 +1170,7 @@ impl<'a> ApplicationGroups<'a> {
         let usage = &mut self.entries[position];
         usage.minutes += minutes;
         usage.last_seen = end;
+        position
     }
 }
 
@@ -1178,16 +1184,37 @@ fn group_application_minutes(samples: &[ActivitySample]) -> ApplicationGroups<'_
 }
 
 fn build_applications(samples: &[ActivitySample], search: &str) -> Vec<ApplicationUsage> {
-    let total_minutes: f64 = samples.iter().map(sample_minutes).sum();
-    let ApplicationGroups { entries, positions } = group_application_minutes(samples);
-    let mut counts = vec![0; entries.len()];
+    let mut ordered = true;
+    let mut last_time = i64::MIN;
+    let mut groups = ApplicationGroups::default();
+    let mut counts = Vec::new();
+    let mut total_minutes = -0.0;
     let mut previous = None;
-    for sample in samples_by_time(samples) {
-        if previous.is_none_or(|prior| !continues_session(prior, sample)) {
-            let position = positions[&(sample.app_class.as_str(), sample.window_title.as_str())];
+    for sample in samples {
+        let minutes = sample_minutes(sample);
+        total_minutes += minutes;
+        let position = groups.add(sample, sample.end(), minutes);
+        if position == counts.len() {
+            counts.push(0);
+        }
+        let time = sample.sampled_at.timestamp_millis();
+        ordered &= time >= last_time;
+        last_time = time;
+        if ordered && previous.is_none_or(|prior| !continues_session(prior, sample)) {
             counts[position] = (counts[position] + 1).min(5);
         }
         previous = Some(sample);
+    }
+    let ApplicationGroups { entries, positions } = groups;
+    // Mixed offsets may need a stable sort for sessions only. Keep totals and
+    // last_seen in database order, including their original rounding.
+    if !ordered {
+        counts.fill(0);
+        for group in samples_by_time(samples).chunk_by(|a, b| continues_session(a, b)) {
+            let first = group[0];
+            let position = positions[&(first.app_class.as_str(), first.window_title.as_str())];
+            counts[position] = (counts[position] + 1).min(5);
+        }
     }
 
     drop(positions);
@@ -2106,6 +2133,23 @@ mod tests {
         let applications = build_applications(&samples, "");
         assert_eq!(applications[0].session_count, 2);
         assert_eq!(applications[0].minutes, 2.53);
+    }
+
+    #[test]
+    fn late_out_of_order_sample_splits_sessions_even_when_filtered_out() {
+        let start = parse_time("2026-06-14T09:00:00+05:30").unwrap();
+        let samples =
+            [("editor", 0), ("editor", 2), ("chat", 1)].map(|(app, minute)| ActivitySample {
+                sampled_at: start + Duration::minutes(minute),
+                ended_at: Some(start + Duration::minutes(minute + 1)),
+                app_class: app.into(),
+                window_title: app.into(),
+            });
+        let visible = build_applications(&samples, "editor");
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].session_count, 2);
+        assert_eq!(visible[0].minutes, 2.0);
+        assert_eq!(visible[0].share, 66.67);
     }
 
     #[test]
