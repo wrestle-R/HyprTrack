@@ -192,6 +192,19 @@ class NetworkTests(unittest.TestCase):
         report(app)
         self.assertEqual(list(accumulator.pending.values()), [[20, 10]])
 
+    def test_unknown_credit_spans_apps_and_ignores_counter_resets(self):
+        acc = network.TraceAccumulator()
+        acc.observe_line("unknown UDP/0/0\t30\t100")
+        acc.observe_line("/bin/first/1/1000\t90\t10")
+        acc.finish_frame()
+        acc.pending.clear()
+
+        # The first app resets TX and takes 70 of the 100 unknown RX bytes.
+        acc.observe_line("/bin/first/1/1000\t2\t80")
+        acc.observe_line("/bin/second/2/1000\t40\t55")
+        acc.finish_frame()
+        self.assertEqual(dict(acc.pending), {("second", "second", "app"): [25, 10]})
+
     def test_capture_retries_locked_flush_without_restarting_the_helper(self):
         capture = Path(self.directory.name) / "native-fixture"
         capture.write_text(

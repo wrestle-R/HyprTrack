@@ -438,25 +438,33 @@ class TraceAccumulator:
             return rx_total, tx_total
 
         current_unknown = unknown_totals(self.frame)
-        credit = [max(0, self.previous_unknown[axis] - current_unknown[axis]) for axis in (0, 1)]
+        rx_credit = self.previous_unknown[0] - current_unknown[0]
+        tx_credit = self.previous_unknown[1] - current_unknown[1]
         self.previous_unknown = current_unknown
         for key, current in self.frame.items():
             previous = self.previous.get(key, (0, 0))
             if current is previous:
                 continue
-            if current[0] <= previous[0] and current[1] <= previous[1]:
+            rx = current[0] - previous[0]
+            tx = current[1] - previous[1]
+            if rx <= 0 and tx <= 0:
                 continue
             identity = current[3]
-            for axis in (0, 1):
-                delta = current[axis] - previous[axis]
-                if delta <= 0:
-                    continue
-                if credit[axis] and identity[2] != "unknown":
-                    transferred = min(delta, credit[axis])
-                    credit[axis] -= transferred
-                    delta -= transferred
-                if delta:
-                    self.pending[identity][axis] += delta
+            if (rx_credit > 0 or tx_credit > 0) and identity[2] != "unknown":
+                if rx > 0 and rx_credit > 0:
+                    transferred = min(rx, rx_credit)
+                    rx_credit -= transferred
+                    rx -= transferred
+                if tx > 0 and tx_credit > 0:
+                    transferred = min(tx, tx_credit)
+                    tx_credit -= transferred
+                    tx -= transferred
+            if rx > 0 or tx > 0:
+                totals = self.pending[identity]
+                if rx > 0:
+                    totals[0] += rx
+                if tx > 0:
+                    totals[1] += tx
         self.previous = self.frame
         self.frame = {}
 
