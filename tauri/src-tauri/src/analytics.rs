@@ -2,6 +2,7 @@ use chrono::{DateTime, Datelike, Duration, FixedOffset, SubsecRound, TimeZone, T
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 const RANGE_TODAY: &str = "today";
 const RANGE_7D: &str = "7d";
@@ -19,8 +20,8 @@ pub struct EffectiveRange {
 struct ActivitySample {
     sampled_at: DateTime<FixedOffset>,
     ended_at: Option<DateTime<FixedOffset>>,
-    app_class: String,
-    window_title: String,
+    app_class: Rc<str>,
+    window_title: Rc<str>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -116,6 +117,67 @@ fn prepare_rules(rules: &[MappingRule]) -> Vec<PreparedRule<'_>> {
         }
     }
     prepared
+}
+
+struct CachedLabels {
+    class: String,
+    title: String,
+    full: Option<String>,
+    labels: (Rc<str>, Rc<str>),
+}
+
+// Windows often regain focus with the same title. Limit both the number
+// of entries and the size of retained keys. Each query owns its rules.
+struct LabelCache<'a> {
+    rules: Vec<PreparedRule<'a>>,
+    slots: [Option<CachedLabels>; 128],
+    consecutive_misses: usize,
+}
+
+impl<'a> LabelCache<'a> {
+    fn new(rules: &'a [MappingRule]) -> Self {
+        Self {
+            rules: prepare_rules(rules),
+            slots: [const { None }; 128],
+            consecutive_misses: 0,
+        }
+    }
+
+    fn resolve(&mut self, class: &str, title: &str, full: Option<&str>) -> (Rc<str>, Rc<str>) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let normalize = || {
+            let (app, label) =
+                normalize_display_labels_with_mappings(class, title, full, &self.rules);
+            (Rc::from(app), Rc::from(label))
+        };
+        // Stop copying keys if a full cache worth of titles yielded no reuse.
+        if self.consecutive_misses == self.slots.len()
+            || class.len() + title.len() + full.map_or(0, str::len) > 2048
+        {
+            return normalize();
+        }
+
+        let mut hash = DefaultHasher::new();
+        (class, title, full).hash(&mut hash);
+        let index = hash.finish() as usize % self.slots.len();
+        let slot = &mut self.slots[index];
+        // A collision may evict an entry but must never change its mapping.
+        if let Some(entry) = slot {
+            if entry.class == class && entry.title == title && entry.full.as_deref() == full {
+                self.consecutive_misses = 0;
+                return entry.labels.clone();
+            }
+        }
+        self.consecutive_misses += 1;
+        let labels = normalize();
+        *slot = Some(CachedLabels {
+            class: class.to_owned(),
+            title: title.to_owned(),
+            full: full.map(str::to_owned),
+            labels: labels.clone(),
+        });
+        labels
+    }
 }
 
 fn normalize_display_labels_with_mappings(
@@ -578,12 +640,16 @@ fn query_samples(
     let mut rows = statement
         .query([format_seconds(range.start), format_seconds(range.end)])
         .map_err(|error| error.to_string())?;
-    let rules = prepare_rules(mapping_rules);
+    let mut labels = LabelCache::new(mapping_rules);
+    // Adjacent sessions often share an exact timestamp. Keep the original
+    // spelling as the key so offsets and fractional seconds stay intact.
+    let mut previous_end = String::new();
+    let mut previous_time = None;
     let mut previous_start = i64::MIN;
     let mut samples = Vec::new();
     while let Some(row) = rows.next().map_err(|error| error.to_string())? {
-        // Borrow cell text until the cursor advances. Only normalized labels
-        // need to outlive this row.
+        // Borrow SQLite text until the cursor advances. The caches own
+        // the keys they need to compare against later rows.
         let cell = |index: usize| row.get_ref(index).map_err(|error| error.to_string());
         let text = |index| cell(index)?.as_str().map_err(|error| error.to_string());
         let optional = |index| {
@@ -597,9 +663,17 @@ fn query_samples(
         let window_full = optional(3)?;
         let ended_at = optional(4)?;
         let last_seen = optional(5)?;
-        let sampled_at = parse_time(sampled_at_raw)?;
+        let sampled_at = match previous_time {
+            Some(time) if previous_end == sampled_at_raw => time,
+            _ => parse_time(sampled_at_raw)?,
+        };
         let effective_end = match ended_at.or(last_seen) {
-            Some(end) => parse_time(end)?,
+            Some(end) => {
+                let time = parse_time(end)?;
+                end.clone_into(&mut previous_end);
+                previous_time = Some(time);
+                time
+            }
             None => add_minute(&sampled_at),
         };
 
@@ -617,8 +691,7 @@ fn query_samples(
             continue;
         }
 
-        let (app_class, window_title) =
-            normalize_display_labels_with_mappings(app_class, window_title, window_full, &rules);
+        let (app_class, window_title) = labels.resolve(app_class, window_title, window_full);
 
         if let Some(filter) = activity.as_deref_mut() {
             // The hour and app dropdown cover all rows, before filtering.
@@ -634,10 +707,10 @@ fn query_samples(
                 filter.hour_minutes +=
                     (clipped_end.timestamp_millis() - from.timestamp_millis()) as f64 / 60_000.0;
             }
-            if !filter.classes.contains(&app_class) {
-                filter.classes.insert(app_class.clone());
+            if !filter.classes.contains(app_class.as_ref()) {
+                filter.classes.insert(app_class.to_string());
             }
-            if filter.app.is_some_and(|app| app != app_class)
+            if filter.app.is_some_and(|app| app != app_class.as_ref())
                 || !matches_search(&app_class, &window_title, filter.search)
             {
                 continue;
@@ -704,8 +777,8 @@ fn session_from_group(group: &[impl std::borrow::Borrow<ActivitySample>]) -> Act
     ActivitySession {
         start_at: format_seconds(first.sampled_at),
         end_at: format_seconds(end),
-        app_class: first.app_class.clone(),
-        window_title: first.window_title.clone(),
+        app_class: first.app_class.to_string(),
+        window_title: first.window_title.to_string(),
         duration_minutes: session_minutes(group),
         sample_count: group.len(),
     }
@@ -1162,7 +1235,7 @@ impl<'a> ApplicationGroups<'a> {
     ) -> usize {
         let position = *self
             .positions
-            .entry((sample.app_class.as_str(), sample.window_title.as_str()))
+            .entry((sample.app_class.as_ref(), sample.window_title.as_ref()))
             .or_insert_with(|| {
                 let index = self.entries.len();
                 self.entries.push(ApplicationMinutes {
@@ -1217,7 +1290,7 @@ fn build_applications(samples: &[ActivitySample], search: &str) -> Vec<Applicati
         counts.fill(0);
         for group in samples_by_time(samples).chunk_by(|a, b| continues_session(a, b)) {
             let first = group[0];
-            let position = positions[&(first.app_class.as_str(), first.window_title.as_str())];
+            let position = positions[&(first.app_class.as_ref(), first.window_title.as_ref())];
             counts[position] = (counts[position] + 1).min(5);
         }
     }
@@ -1232,8 +1305,8 @@ fn build_applications(samples: &[ActivitySample], search: &str) -> Vec<Applicati
             matches_search(&usage.first.app_class, &usage.first.window_title, search)
         })
         .map(|(usage, session_count)| ApplicationUsage {
-            window_title: usage.first.window_title.clone(),
-            app_class: usage.first.app_class.clone(),
+            window_title: usage.first.window_title.to_string(),
+            app_class: usage.first.app_class.to_string(),
             minutes: round_minutes(usage.minutes),
             share: if total_minutes == 0.0 {
                 0.0
@@ -1274,8 +1347,8 @@ fn rank_applications(groups: ApplicationGroups<'_>) -> (Vec<RankedApplication>, 
         .into_iter()
         .take(5)
         .map(|usage| RankedApplication {
-            window_title: usage.first.window_title.clone(),
-            app_class: usage.first.app_class.clone(),
+            window_title: usage.first.window_title.to_string(),
+            app_class: usage.first.app_class.to_string(),
             minutes: usage.minutes,
         })
         .collect();
@@ -1939,8 +2012,8 @@ mod tests {
         let interval = |name: &str, from, until| ActivitySample {
             sampled_at: start + Duration::minutes(from),
             ended_at: Some(start + Duration::minutes(until)),
-            app_class: name.to_string(),
-            window_title: name.to_string(),
+            app_class: name.into(),
+            window_title: name.into(),
         };
         let mut samples = [
             interval("long", 1380, 1500),
@@ -1969,8 +2042,8 @@ mod tests {
         let samples = vec![ActivitySample {
             sampled_at: parse_time("2026-06-10T09:00:00+05:30").unwrap(),
             ended_at: Some(parse_time("2026-06-10T10:00:00+05:30").unwrap()),
-            app_class: "code".to_string(),
-            window_title: "VS Code".to_string(),
+            app_class: "code".into(),
+            window_title: "VS Code".into(),
         }];
 
         let timeline = build_timeline(&samples, &range);
@@ -1995,20 +2068,20 @@ mod tests {
             ActivitySample {
                 sampled_at: parse_time("2026-06-10T09:00:00+05:30").unwrap(),
                 ended_at: Some(parse_time("2026-06-10T10:00:00+05:30").unwrap()),
-                app_class: "code".to_string(),
-                window_title: "VS Code".to_string(),
+                app_class: "code".into(),
+                window_title: "VS Code".into(),
             },
             ActivitySample {
                 sampled_at: parse_time("2026-06-10T10:00:00+05:30").unwrap(),
                 ended_at: Some(parse_time("2026-06-10T10:45:00+05:30").unwrap()),
-                app_class: "zen".to_string(),
-                window_title: "GitHub".to_string(),
+                app_class: "zen".into(),
+                window_title: "GitHub".into(),
             },
             ActivitySample {
                 sampled_at: parse_time("2026-06-10T11:00:00+05:30").unwrap(),
                 ended_at: Some(parse_time("2026-06-10T11:10:00+05:30").unwrap()),
-                app_class: "terminal".to_string(),
-                window_title: "Terminal".to_string(),
+                app_class: "terminal".into(),
+                window_title: "Terminal".into(),
             },
         ];
 
@@ -2098,8 +2171,8 @@ mod tests {
         let samples = vec![ActivitySample {
             sampled_at: parse_time("2026-06-14T09:00:00+05:30").unwrap(),
             ended_at: Some(parse_time("2026-06-14T09:30:00+05:30").unwrap()),
-            app_class: "code".to_string(),
-            window_title: "VS Code".to_string(),
+            app_class: "code".into(),
+            window_title: "VS Code".into(),
         }];
         let sessions = build_insight_sessions(&samples);
 
@@ -2572,7 +2645,7 @@ mod tests {
         let (rows, classes, hour, _) =
             read_activity_history(&conn, &range, &[], Some("chat"), "café").unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].window_title, "Café");
+        assert_eq!(rows[0].window_title.as_ref(), "Café");
         assert_eq!(classes, ["VS Code", "chat"]);
         // Ten minutes before midnight plus fifteen from today's visible range.
         assert_eq!(hour.tracked_minutes, 25.0);
