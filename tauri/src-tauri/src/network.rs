@@ -96,9 +96,8 @@ fn open_snapshot(database: &str) -> Result<Connection, String> {
 pub fn read_network_summary(database: &str, key: &str) -> Result<NetworkSummary, String> {
     let range = resolve_range(key)?;
     let connection = open_snapshot(database)?;
-    let mut summary = NetworkSummary::default();
     if !table_exists(&connection, "network_samples") {
-        return Ok(summary);
+        return Ok(NetworkSummary::default());
     }
     let start = range.start.timestamp();
     let end = range.end.timestamp();
@@ -110,21 +109,38 @@ pub fn read_network_summary(database: &str, key: &str) -> Result<NetworkSummary,
         ":first_day": first_day,
         ":last_day": last_day,
     };
-    let mut statement = connection
-        .prepare(
-            "SELECT rx_bytes, tx_bytes FROM network_samples WHERE sampled_at BETWEEN :start AND :end
-             UNION ALL
-             SELECT rx_bytes, tx_bytes FROM network_daily_summaries WHERE day BETWEEN :first_day AND :last_day",
-        )
-        .map_err(|e| e.to_string())?;
-    let mut rows = statement.query(bounds).map_err(|e| e.to_string())?;
-    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-        let rx: i64 = row.get(0).map_err(|e| e.to_string())?;
-        let tx: i64 = row.get(1).map_err(|e| e.to_string())?;
-        summary.rx_bytes += rx.max(0) as u64;
-        summary.tx_bytes += tx.max(0) as u64;
-        summary.measured = true;
-    }
+    // Aggregate the high-volume detail rows. HAVING keeps an empty range
+    // distinct from measured zero traffic. Archived rows are already grouped.
+    let read_totals = |sql: &str| -> rusqlite::Result<NetworkSummary> {
+        let mut totals = NetworkSummary::default();
+        let mut statement = connection.prepare(sql)?;
+        let mut rows = statement.query(bounds)?;
+        while let Some(row) = rows.next()? {
+            let rx: i64 = row.get(0)?;
+            let tx: i64 = row.get(1)?;
+            totals.rx_bytes += rx.max(0) as u64;
+            totals.tx_bytes += tx.max(0) as u64;
+            totals.measured = true;
+        }
+        Ok(totals)
+    };
+    let mut summary = match read_totals(
+        "SELECT SUM(MAX(rx_bytes, 0)), SUM(MAX(tx_bytes, 0)) FROM network_samples
+         WHERE sampled_at BETWEEN :start AND :end HAVING COUNT(*) > 0
+         UNION ALL
+         SELECT rx_bytes, tx_bytes FROM network_daily_summaries WHERE day BETWEEN :first_day AND :last_day",
+    ) {
+        // SQLite SUM stops at i64::MAX. Retry with the original unsigned
+        // accumulator in the same snapshot, without converting to floats.
+        Err(rusqlite::Error::SqliteFailure(_, Some(message))) if message == "integer overflow" => {
+            read_totals(
+                "SELECT rx_bytes, tx_bytes FROM network_samples WHERE sampled_at BETWEEN :start AND :end
+                 UNION ALL
+                 SELECT rx_bytes, tx_bytes FROM network_daily_summaries WHERE day BETWEEN :first_day AND :last_day",
+            )
+        }
+        result => result,
+    }.map_err(|error| error.to_string())?;
     if !summary.measured {
         summary.measured = connection
             .query_row(
@@ -262,10 +278,10 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
         let tx: i64 = row.get(5).map_err(|error| error.to_string())?;
         let rx = rx.max(0) as u64;
         let tx = tx.max(0) as u64;
-        if !apps.contains_key(app_id) {
-            apps.insert(app_id.to_owned(), BTreeMap::new());
-        }
-        let scopes = apps.get_mut(app_id).expect("application exists");
+        let scopes = match apps.get_mut(app_id) {
+            Some(scopes) => scopes,
+            None => apps.entry(app_id.to_owned()).or_default(),
+        };
         if let Some(app) = scopes.get_mut(scope) {
             app.rx_bytes += rx;
             app.tx_bytes += tx;
@@ -303,8 +319,16 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
             range.end.format("%Y-%m-%d").to_string(),
         ])
         .map_err(|e| e.to_string())?;
+    // The archive is ordered by day, with one row per app and scope.
+    let mut last_day = String::new();
+    let mut midnight = 0;
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-        add(day_start(row_text(row, 0)?)?.timestamp(), row)?;
+        let day = row_text(row, 0)?;
+        if last_day != day || last_day.is_empty() {
+            midnight = day_start(day)?.timestamp();
+            day.clone_into(&mut last_day);
+        }
+        add(midnight, row)?;
     }
     drop(add);
     // Coverage intervals are bounded by flush duration; split at chart bucket boundaries.
@@ -405,6 +429,83 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
 mod tests {
     use super::*;
     use crate::storage::initialize_database;
+
+    #[test]
+    fn summary_retries_signed_overflow_without_double_counting_detail_or_archive() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("network.db");
+        initialize_database(&path).unwrap();
+        let connection = Connection::open(&path).unwrap();
+        let range = resolve_range("7d").unwrap();
+        let start = range.start.timestamp();
+        connection
+            .execute(
+                "INSERT INTO network_samples VALUES
+             (?1, 'a', 'A', 'app', 11, 5000000000000000000),
+             (?2, 'b', 'B', 'app', 17, 5000000000000000000)",
+                [start, start + 1],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO network_daily_summaries VALUES (?1, 'a', 'A', 'app', 9, 12)",
+                [range.start.format("%Y-%m-%d").to_string()],
+            )
+            .unwrap();
+
+        let summary = read_network_summary(path.to_str().unwrap(), "7d").unwrap();
+        assert!(summary.measured);
+        assert_eq!(
+            (summary.rx_bytes, summary.tx_bytes),
+            (37, 10_000_000_000_000_000_012)
+        );
+    }
+
+    #[test]
+    fn dataflow_preserves_scope_ties_and_first_label_across_archived_days() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("network.db");
+        initialize_database(&path).unwrap();
+        let connection = Connection::open(&path).unwrap();
+        let range = resolve_range("7d").unwrap();
+        let start = range.start;
+        connection
+            .execute(
+                "INSERT INTO network_samples VALUES (?1, 'a', 'Current', 'app', 5, 1)",
+                [start.timestamp() + 2 * 86400],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO network_daily_summaries VALUES
+             (?1, 'a', 'Old', 'app', 2, 2),
+             (?1, 'a', 'Service', 'system', 4, 6),
+             (?2, 'b', 'Other', 'legacy', 7, 3)",
+                [
+                    start.format("%Y-%m-%d").to_string(),
+                    (start + Duration::days(1)).format("%Y-%m-%d").to_string(),
+                ],
+            )
+            .unwrap();
+
+        let data = read_network(path.to_str().unwrap(), "7d").unwrap();
+        assert_eq!(data.timeline[0].rx_bytes, Some(6));
+        assert_eq!(data.timeline[1].rx_bytes, Some(7));
+        assert_eq!(data.timeline[2].rx_bytes, Some(5));
+        let labels: Vec<_> = data
+            .applications
+            .iter()
+            .map(|app| (app.app_name.as_str(), app.scope.as_str()))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("Current", "app"),
+                ("Service", "system"),
+                ("Other", "legacy")
+            ]
+        );
+    }
 
     #[test]
     fn combines_archived_and_recent_usage_without_treating_gaps_as_zero() {
