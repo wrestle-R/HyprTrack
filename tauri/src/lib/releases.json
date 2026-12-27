@@ -1,5 +1,16 @@
 [
   {
+    "version": "2.2.8",
+    "date": "2026-12-27",
+    "title": "Lighter background tracking and faster network recovery",
+    "highlights": [
+      "The collector wakes less often when idle and skips repeated work when only a few apps transfer data.",
+      "Network tracking reconnects sooner when you switch adapters.",
+      "Starting the collector while the screen is locked no longer counts the last focused window as active time.",
+      "Daily summaries take less CPU to prepare and still keep 30 full days of detailed history plus today."
+    ]
+  },
+  {
     "version": "2.2.7",
     "date": "2026-12-14",
     "title": "Keep network usage through collector restarts",
