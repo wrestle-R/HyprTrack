@@ -862,6 +862,7 @@ function App() {
   const update = useAppUpdate()
   const releaseNotice = useReleaseNotice(update.infoLoaded ? update.info.version : null, update.info.hasExistingActivity ?? false)
   const [page, setPage] = React.useState<DesktopPage>("overview")
+  const openDataflow = React.useCallback(() => setPage("dataflow"), [])
   const [rangeOverride, setRangeOverride] = React.useState<RangeKey | null>(null)
   const [refreshVersion, setRefreshVersion] = React.useState(0)
   const [refreshRequestedAt, setRefreshRequestedAt] =
@@ -1110,7 +1111,7 @@ function App() {
             <OverviewPage
               range={range}
               refreshVersion={refreshVersion}
-              onOpenDataflow={() => setPage("dataflow")}
+              onOpenDataflow={openDataflow}
               mappingRules={preferences.mappingRules}
             />
           ) : null}

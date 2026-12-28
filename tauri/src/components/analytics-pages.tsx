@@ -641,7 +641,7 @@ const ActivityRhythmChart = memo(function ActivityRhythmChart({
   previous.timeline.every((point, index) => point.label === next.timeline[index].label)
 )
 
-export function OverviewPage({
+export const OverviewPage = memo(function OverviewPage({
   range,
   refreshVersion,
   onOpenDataflow,
@@ -751,7 +751,7 @@ export function OverviewPage({
       </div>
     </div>
   )
-}
+})
 
 const FocusTrend = memo(function FocusTrend({ points }: { points: DailyInsightPoint[] }) {
   return (

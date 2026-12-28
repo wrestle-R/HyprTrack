@@ -11,36 +11,37 @@ export function useDesktopQuery<T>(
     updatedAt: Date | null
     loading: boolean
     refreshing: boolean
-    scopeKey: string | null
+    scopeKey: string
   }>({
     data: null,
     error: null,
     updatedAt: null,
     loading: true,
     refreshing: false,
-    scopeKey: null,
+    scopeKey,
   })
 
   React.useEffect(() => {
     let cancelled = false
 
-    setState((current) =>
-      current.scopeKey === scopeKey && current.data !== null
-        ? {
-            ...current,
-            error: null,
-            loading: false,
-            refreshing: true,
-          }
-        : {
-            data: null,
-            error: null,
-            updatedAt: null,
-            loading: true,
-            refreshing: false,
-            scopeKey,
-          }
-    )
+    setState((current) => {
+      // The initial render already shows the loading state. A second
+      // request for the same scope can also reuse its pending indicator.
+      if (current.scopeKey === scopeKey) {
+        if (current.loading || current.refreshing) return current
+        if (current.data !== null) {
+          return { ...current, error: null, loading: false, refreshing: true }
+        }
+      }
+      return {
+        data: null,
+        error: null,
+        updatedAt: null,
+        loading: true,
+        refreshing: false,
+        scopeKey,
+      }
+    })
 
     void loader()
       .then((data) => {

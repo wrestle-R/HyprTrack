@@ -31,7 +31,7 @@ function TransferTooltip({ active, payload }: {
 
 type Series = "both" | "download" | "upload"
 
-export function DataflowPage({ range, refreshVersion }: { range: RangeKey; refreshVersion: number }) {
+export const DataflowPage = memo(function DataflowPage({ range, refreshVersion }: { range: RangeKey; refreshVersion: number }) {
   const [allHistory, setAllHistory] = useState(false)
   const [search, setSearch] = useState("")
   const deferredSearch = useDeferredValue(search)
@@ -99,7 +99,7 @@ export function DataflowPage({ range, refreshVersion }: { range: RangeKey; refre
     <footer className="dataflow-retention"><div><strong>Detail for 30 days. Daily totals for the long run.</strong><p>Older internet and screen-time records are compacted into daily app summaries. Totals stay; individual sessions and samples expire.</p></div><span>{data.archivedDays} internet days · {data.archivedActivityDays} screen-time days archived</span></footer>
     <p className="dataflow-accounting">Native TCP + UDP accounting on physical interfaces. Loopback and virtual interfaces are excluded. LAN traffic on those interfaces is included; totals can differ from your provider’s meter. Collection runs with your desktop session.</p>
   </div>
-}
+})
 
 // Keep chart toggles and urgent search input updates independent of the
 // ranked table. The deferred query still updates every matching row.
