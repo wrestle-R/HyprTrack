@@ -55,6 +55,21 @@ function WrappedDialog({ close }: {close: () => void}) {
   </dialog>
 }
 
+// A fixed-width reel keeps the final value in the accessibility tree and
+// lets CSS drive the roll, pause and reduced-motion version without timers.
+function Reel({value}: {value: number}) {
+  return <strong className="wp-reel" aria-label={number(value)}>
+    <span aria-hidden="true">
+      {Array.from({length: 15}, (_,i) => <span key={i}>{number(value * (1 - (1-i/14)**2))}</span>)}
+    </span>
+  </strong>
+}
+
+const paper: Record<string,string> = {
+  cover:"#141217", time:"#c1afff", star:"#291745", ranks:"#ff6948",
+  run:"#103029", clock:"#ffa6a4", traffic:"#071f34", ticket:"#4625bf",
+}
+
 export function Story({data,close}:{data:YearData;close:()=>void}) {
   const {days,apps,total,bestHour,longest,typical,streak} = useMemo(() => yearStats(data), [data])
   const [index,setIndex] = useState(0)
@@ -70,10 +85,10 @@ export function Story({data,close}:{data:YearData;close:()=>void}) {
     {id:"time",body:<>
       <svg viewBox="-200 -200 400 400" className="wp-dial" aria-hidden="true">
         {Array.from({length:60},(_,i)=><path key={i} transform={`rotate(${i*6})`} d={i%5?"M0 -164V-187":"M0 -130V-190"} stroke="currentColor" strokeWidth={i%5?3:9}/>)}
-        <path d="M-80 -80L0 0 65 -130" fill="none" stroke="#f9441c" strokeWidth="18" strokeLinecap="round"/>
+        <path className="wp-hand" d="M-80 -80L0 0 65 -130" fill="none" stroke="#f9441c" strokeWidth="18" strokeLinecap="round"/>
         <circle r="17"/>
       </svg>
-      <div className="wp-copy"><em>Screen time</em><strong>{number(total/60)}</strong><b>minutes</b><p>Across {days.length} recorded days, you spent the equivalent of {(total/86400).toFixed(1)} days at your desktop.</p></div>
+      <div className="wp-copy"><em>Screen time</em><Reel value={total/60}/><b>minutes</b><p>Across {days.length} recorded days, you spent the equivalent of {(total/86400).toFixed(1)} days at your desktop.</p></div>
     </>},
     {id:"star",body:<>
       <div className="wp-award" aria-hidden="true"><span>★</span><b>01</b><span>★</span></div>
@@ -81,24 +96,24 @@ export function Story({data,close}:{data:YearData;close:()=>void}) {
     </>},
     {id:"ranks",body:<>
       <div className="wp-copy"><em>By foreground time</em><strong>Your <br/>top {apps.length===5?"five":"apps"}</strong></div>
-      <ol>{apps.map(([name,t],i)=><li key={name} style={{animationDelay:i*100+"ms"}}>
+      <ol>{apps.map(([name,t],i)=><li key={name} style={{animationDelay:350+i*260+"ms"}}>
         <i style={{width:t/seconds*100+"%"}}/><span>0{i+1}</span><b title={name}>{name}</b><small>{duration(t)}</small>
       </li>)}</ol>
     </>},
     {id:"run",body:<>
-      <div className="wp-copy"><em>Longest streak</em><strong>{longest}</strong><b>{longest===1?"day":"days"} in a row</b><p>{dayLabel(streak[0][0])} – {dayLabel(streak[streak.length-1][0])}</p></div>
+      <div className="wp-copy"><em>Longest streak</em><Reel value={longest}/><b>{longest===1?"day":"days"} in a row</b><p>{dayLabel(streak[0][0])} – {dayLabel(streak[streak.length-1][0])}</p></div>
       <div className="wp-grid" style={{gridTemplateColumns:`repeat(${Math.ceil(Math.sqrt(longest))},1fr)`}} aria-hidden="true">
-        {streak.map(([date,t],i)=><i key={date} style={{opacity:Math.min(1,.28+t/48000),animationDelay:i*1.8/longest+"s"}}/>)}
+        {streak.map(([date,t],i)=><i key={date} style={{opacity:Math.min(1,.28+t/48000),animationDelay:.18+i*2.1/longest+"s"}}/>)}
       </div>
     </>},
     ...(data.detailDays ? [{id:"clock",body:<>
       <div className="wp-copy"><em>Peak hour · IST</em><strong>{hour(bestHour)}</strong><p>{duration(data.hours[bestHour])} between {hour(bestHour)} and {hour(bestHour+1)}, across {data.detailDays} days with hourly detail.</p></div>
-      <div className="wp-chart"><div>{data.hours.map((t,i)=><i key={i} className={i===bestHour?"peak":""} style={{height:Math.max(1,t/data.hours[bestHour]*100)+"%",animationDelay:i*30+"ms"}}/>)}</div>
+      <div className="wp-chart"><div>{data.hours.map((t,i)=><i key={i} className={i===bestHour?"peak":""} style={{height:Math.max(1,t/data.hours[bestHour]*100)+"%",animationDelay:220+i*53+"ms"}}/>)}</div>
       <small><span>Midnight</span><span>Noon</span><span>11 pm</span></small></div>
     </>}] : []),
     ...(data.rx+data.tx ? [{id:"traffic",body:<>
       <svg className="wp-waves" viewBox="0 0 800 400" preserveAspectRatio="none" aria-hidden="true">
-        {Array.from({length:25},(_,i)=><path key={i} d={`M-40 ${60+i*9} C240 ${-100+i*22} 440 ${570-i*20} 860 ${130+i*10}`} stroke={i%5?"#45ffe2":"#d4ff5a"} strokeWidth="3" fill="none"/>)}
+        {Array.from({length:25},(_,i)=><path key={i} d={`M-40 ${60+i*9} C240 ${-100+i*22} 440 ${570-i*20} 860 ${130+i*10}`} stroke={i%5?"#45ffe2":"#d4ff5a"} pathLength="1" style={{animationDelay:i*42+"ms"}} strokeWidth="3" fill="none"/>)}
       </svg>
       <div className="wp-copy"><em>Internet traffic</em><strong>{formatBytes(data.rx+data.tx)}</strong></div>
       <div className="wp-transfer"><b>↓ {formatBytes(data.rx)}</b><b>↑ {formatBytes(data.tx)}</b><p>Downloads and uploads include background services while tracking was on.</p></div>
@@ -111,26 +126,37 @@ export function Story({data,close}:{data:YearData;close:()=>void}) {
   ]
   const slide = slides[index]
   const last = index === slides.length - 1
-  const next = () => setIndex(last ? 0 : index+1)
-  useEffect(() => {
-    if (paused || last) return
-    const timer = window.setTimeout(() => setIndex(index+1), 6500)
-    return () => clearTimeout(timer)
-  },[index,paused,last])
+  const [still, setStill] = useState(false)
+  function go(position: number) {
+    if (position === index) return
+    setStill(paused)
+    setIndex(position)
+  }
+  const next = () => go(last ? 0 : index+1)
+  const toggle = () => {
+    if (last) return
+    if (paused) setStill(false)
+    setPaused(!paused)
+  }
   const stage = useRef<HTMLDivElement>(null)
-  useEffect(() => { stage.current?.focus() },[])
-  return <div className={`wrap-stage wp-${slide.id} ${paused ? "is-paused" : ""}`} ref={stage} tabIndex={-1}
+  useEffect(() => { stage.current?.focus() },[index])
+  return <div className={`wrap-stage wp-${slide.id} ${still?"is-still":""} ${paused ? "is-paused" : ""}`} ref={stage} tabIndex={-1}
     onKeyDown={e => {
       if (e.key==="ArrowRight") next()
-      if (e.key==="ArrowLeft") setIndex(Math.max(0,index-1))
-      if (e.key===" " && e.target===stage.current) {e.preventDefault();setPaused(!paused)}
+      if (e.key==="ArrowLeft") go(Math.max(0,index-1))
+      if (e.key===" " && e.target===stage.current) {e.preventDefault();toggle()}
     }}>
     <header><b>✳ HyprTrack</b><span>{data.year} &nbsp; / &nbsp; {index+1} of {slides.length}</span><button aria-label="Close Wrapped" onClick={close}>×</button></header>
     <div className="wrap-scene" key={slide.id} aria-live="polite">{slide.body}</div>
-    <footer><button disabled={!index} onClick={()=>setIndex(index-1)} aria-label="Previous story">←</button>
-      <button onClick={()=>setPaused(!paused)} disabled={last}>{last ? "End" : paused ? "Play" : "Pause"}</button>
+    {!last && <div key={"wipe"+index} aria-hidden="true" className="wp-wipe" style={{background:paper[slides[index+1].id]}}/>}
+    <footer><button disabled={!index} onClick={()=>go(index-1)} aria-label="Previous story">←</button>
+      <button onClick={toggle} disabled={last}>{last ? "End" : paused ? "Play" : "Pause"}</button>
       <button onClick={next}>{last ? "Replay" : "Next →"}</button>
     </footer>
-    <div className="wrap-progress">{slides.map((s,i)=><i key={s.id} className={i<=index?"seen":""}/>)}</div>
+    <div className="wrap-progress" key={"progress"+index} aria-hidden="true">
+      {slides.map((s,i)=><i key={s.id} className={i<index || last ? "seen":""}>
+        {i===index && !last && <span onAnimationEnd={next}/>}
+      </i>)}
+    </div>
   </div>
 }

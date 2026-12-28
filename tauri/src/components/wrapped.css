@@ -17,7 +17,7 @@
 .wrap-progress {position:absolute;bottom:2%;left:5%;right:5%;display:flex;gap:.7%}
 .wrap-progress i {flex:1;height:3px;background:currentColor;opacity:.22}
 .wrap-progress .seen {opacity:1}
-.wrap-scene {position:absolute;inset:12% 7% 17%;display:flex;align-items:center;justify-content:space-evenly;gap:5%;isolation:isolate;line-height:1.1;animation:wp-in .6s both}
+.wrap-scene {position:absolute;inset:12% 7% 17%;display:flex;align-items:center;justify-content:space-evenly;gap:5%;isolation:isolate;line-height:1.1;}
 .wp-copy {width:48%;flex:none;position:relative;z-index:1}
 .wrap-scene em {display:block;text-transform:uppercase;font:650 clamp(12px,2.2cqmin,32px)/1.3 Outfit,sans-serif;letter-spacing:.13em}
 .wrap-scene strong {display:block;font:700 min(10cqw,18cqh)/.94 "Bricolage Grotesque",sans-serif;letter-spacing:-.075em;margin:2.8cqmin 0;overflow-wrap:anywhere;color:inherit}
@@ -30,9 +30,9 @@
 .wp-vinyl b {position:absolute;inset:17%;display:grid;place-items:center;color:#141217;background:#f9f2d9;border-radius:50%;font:700 min(19cqw,27cqh)/1 "Bricolage Grotesque";letter-spacing:-.1em;padding-right:.09em}
 .wp-time {background:#c1afff;color:#22183b;--ink:#ff7347}
 .wp-time strong {font-size:min(11.4cqw,20cqh)}
-.wp-dial {width:min(39cqw,65cqh);flex:none;animation:wp-rock 8s ease-in-out infinite alternate}
+.wp-dial {width:min(39cqw,65cqh);flex:none;animation:wp-face 1.2s both}
 .wp-star {background:radial-gradient(ellipse at 25% 50%,#6b379e,#291745 46%,#160d23);--ink:#ffcc72}
-.wp-award {width:min(32cqw,46cqh);aspect-ratio:.8;flex:none;background:linear-gradient(135deg,#f1b95b,#fff2c3 26%,#f59081 51%,#d8b0ff 70%,#ffda76);border-radius:4cqmin;box-shadow:1cqmin 1.2cqmin #9960d1,2cqmin 2.4cqmin #493366;display:grid;color:#261337;align-content:space-between;transform:rotate(-8deg);animation:wp-tilt 5s ease-in-out alternate infinite}
+.wp-award {width:min(32cqw,46cqh);aspect-ratio:.8;flex:none;background:linear-gradient(135deg,#f1b95b,#fff2c3 26%,#f59081 51%,#d8b0ff 70%,#ffda76);border-radius:4cqmin;box-shadow:1cqmin 1.2cqmin #9960d1,2cqmin 2.4cqmin #493366;display:grid;color:#261337;align-content:space-between;transform:rotate(-8deg);animation:wp-flip 1.35s both,wp-tilt 4s 1.35s ease-in-out forwards}
 .wp-award span {padding:4%;font-size:5cqmin}
 .wp-award span:last-child {text-align:right}
 .wp-award b {text-align:center;font:700 min(23cqw,31cqh)/.9 "Bricolage Grotesque";letter-spacing:-.1em;padding-right:.1em}
@@ -67,7 +67,7 @@
 .wp-transfer b {font-size:min(5cqw,7cqh);letter-spacing:-.05em}
 .wp-transfer p {margin:0;font-size:2.5cqmin}
 .wp-ticket {background:#4625bf;--ink:#dffe5f}
-.wp-stub {display:flex;align-items:stretch;width:97%;background:#fff7dc;color:#221930;transform:rotate(-2deg);box-shadow:1.2cqmin 1.2cqmin #fd8eac;border-radius:2cqmin;animation:wp-drop .8s both}
+.wp-stub {display:flex;align-items:stretch;width:97%;background:#fff7dc;color:#221930;transform:rotate(-2deg);box-shadow:1.2cqmin 1.2cqmin #fd8eac;border-radius:2cqmin;animation:wp-drop .85s steps(12,end) both}
 .wp-stub>div,.wp-stub dl {width:50%;padding:5cqmin;margin:0;display:flex;flex-direction:column;justify-content:center}
 .wp-stub strong {font-size:min(6.7cqw,11cqh)}
 .wp-stub dl {border-left:2px dashed}
@@ -110,7 +110,6 @@
   .wp-bars {height:5cqh}
 }
 @keyframes wp-turn {to{transform:rotate(360deg)}}
-@keyframes wp-rock {from{transform:rotate(-16deg)}to{transform:rotate(24deg)}}
 @keyframes wp-tilt {to{transform:rotate(5deg) translateY(-1cqmin)}}
 @keyframes wp-in {from{opacity:0;translate:0 3cqmin}}
 @keyframes wp-pop {from{transform:scale(0)}}
@@ -118,15 +117,74 @@
 @keyframes wp-fill {from{transform:scaleX(0)}}
 @keyframes wp-wave {from{transform:translateX(-8%)}to{transform:translateX(8%)}}
 @keyframes wp-drop {from{opacity:0;transform:translateY(-15%) rotate(7deg)}}
-.wrap-stage.is-paused :is(.wp-dial,.wp-award,.wp-waves),.wrap-stage.is-paused .wp-vinyl::before {animation-play-state:paused}
 @container (min-aspect-ratio: 10/11) and (max-aspect-ratio: 4/3) {
   .wp-transfer b {white-space:nowrap;font-size:4.4cqw}
   .wp-transfer p {font-size:2.25cqw}
   .wp-vinyl {width:40cqw}
   .wp-cover strong {font-size:8.1cqw}
 }
-@media(prefers-reduced-motion:reduce){.wrap-stage *,.wp-vinyl::before {animation:none!important}}
 @media (max-width:900px) {
   .wrap-launch {flex:none;width:2.4rem;height:2.4rem;padding:0;font-size:1.35rem;align-self:center}
   .wrap-launch span {display:none}
 }
+/* CSS owns the clock. The progress animation ending advances the story. */
+.wrap-stage {--length:6.5s}
+.wrap-progress i {position:relative;opacity:1;background:transparent}
+.wrap-progress i::before,.wrap-progress span {content:"";position:absolute;inset:0;background:currentColor}
+.wrap-progress i::before {opacity:.22}
+.wrap-progress i.seen::before {opacity:1}
+.wrap-progress span {transform-origin:left;animation:wp-fill var(--length) linear both}
+.wp-wipe {position:absolute;inset:-2%;pointer-events:none;z-index:2;transform-origin:left;animation:wp-fill .48s 6.02s cubic-bezier(.7,0,.3,1) both}
+.wp-cover .wp-wipe,.wp-clock .wp-wipe {animation-name:wp-circle;transform:none}
+.wp-ranks .wp-wipe,.wp-traffic .wp-wipe {animation-name:wp-grow;transform-origin:bottom;transform:none}
+.wp-copy em {animation:wp-in .45s .12s both}
+.wp-copy strong {animation:wp-title .74s .35s both}
+.wp-copy p,.wp-copy>b,.wp-transfer p {animation:wp-in .55s 1.35s both}
+.wp-vinyl {animation:wp-disc var(--length) both}
+.wp-vinyl b {animation:wp-title .78s .28s both}
+.wp-hand {transform-origin:center;animation:wp-sweep 2.1s cubic-bezier(.23,.74,.14,1) both}
+.wp-reel {height:1.1em;line-height:1.1!important;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums}
+.wp-reel>span {display:block;transform:translateY(-93.333333%);animation:wp-roll 1.65s .45s steps(14,end) both}
+.wp-reel>span>span {display:block;height:1.1em}
+.wp-award {overflow:hidden}
+.wp-award::after {content:"";position:absolute;inset:-50%;background:linear-gradient(100deg,transparent 42%,#ffffffae 49%,transparent 56%);animation:wp-gleam 1.25s 1.15s both}
+.wp-star .wp-copy strong {animation-delay:1s}
+.wp-star .wp-copy p {animation-delay:1.92s}
+.wp-ranks li i {animation-delay:inherit}
+.wp-ranks li span {animation:wp-title .5s both;animation-delay:inherit}
+.wp-grid i {animation-name:wp-tile}
+.wp-clock strong {animation-delay:1.25s}
+.wp-clock .wp-copy p {animation-delay:1.95s}
+.wp-chart i.peak {animation-name:wp-peak;animation-duration:1.5s}
+.wp-waves path {stroke-dasharray:1;animation:wp-draw 1.4s both}
+.wp-transfer b {animation:wp-in .57s 1.4s both}
+.wp-transfer b+b {animation-delay:1.85s}
+.wp-transfer p {animation-delay:2.2s}
+.wp-stub dl>div:not(.wp-bars) {animation:wp-in .4s .85s both}
+.wp-stub dl>div:nth-child(2) {animation-delay:1s}
+.wp-stub dl>div:nth-child(3) {animation-delay:1.15s}
+.wp-stub dl>div:nth-child(4) {animation-delay:1.3s}
+.wp-stub strong {animation:wp-stamp .48s 2.5s both}
+.wp-bars {position:relative;animation:wp-fill .9s 1.45s both;transform-origin:left}
+.wp-bars::after {content:"";position:absolute;inset:-10% 0;background:#ff4538;width:3px;animation:wp-scan 1.05s 1.5s both}
+@keyframes wp-scan {0%{opacity:0}10%,90%{opacity:1}100%{left:100%;opacity:0}}
+@keyframes wp-stamp {0%{opacity:0;transform:scale(1.6) rotate(8deg)}60%{opacity:1;transform:scale(.94)}100%{transform:scale(1)}}
+@keyframes wp-draw {from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes wp-tile {from{transform:rotate(60deg) scale(0)}70%{transform:rotate(-5deg) scale(1.08)}}
+@keyframes wp-peak {from{transform:scaleY(0)}65%{transform:scaleY(1.12)}}
+@keyframes wp-flip {0%{transform:perspective(110cqmin) rotateY(-100deg) rotate(-20deg);opacity:0}62%{opacity:1;transform:perspective(110cqmin) rotateY(16deg) rotate(1deg)}}
+@keyframes wp-gleam {from{transform:translateX(-80%)}to{transform:translateX(80%)}}
+@keyframes wp-roll {from{transform:translateY(0)}to{transform:translateY(-93.333333%)}}
+@keyframes wp-sweep {from{transform:rotate(-460deg)}to{transform:rotate(0)}}
+@keyframes wp-face {from{transform:rotate(-80deg) scale(1.5);opacity:0}to{transform:rotate(0) scale(1)}}
+@keyframes wp-disc {0%{transform:scale(.1) rotate(-160deg)}16%{transform:scale(1.04) rotate(-8deg)}28%,86%{transform:scale(1) rotate(-13deg)}100%{transform:scale(1.56) rotate(54deg)}}
+@keyframes wp-circle {from{clip-path:circle(0 at 50% 50%)}to{clip-path:circle(75% at 50% 50%)}}
+@keyframes wp-title {from{opacity:0;transform:translateY(.4em) scale(.8)}70%{opacity:1;transform:scale(1.04)}}
+.wrap-stage.is-paused *,.wrap-stage.is-paused *::before,.wrap-stage.is-paused *::after {animation-play-state:paused!important}
+.wrap-stage.is-still .wrap-scene *,.wrap-stage.is-still .wrap-scene *::before,.wrap-stage.is-still .wrap-scene *::after {animation:none!important}
+.wrap-stage.is-still .wp-wipe,.wrap-stage.is-still .wp-bars::after {display:none}
+@media(prefers-reduced-motion:reduce){
+  .wrap-stage .wrap-scene *,.wrap-stage .wrap-scene *::before,.wrap-stage .wrap-scene *::after {animation:none!important}
+  .wp-wipe,.wp-bars::after {display:none}
+}
+@media(prefers-reduced-motion:reduce){.wp-award::after {display:none}}
