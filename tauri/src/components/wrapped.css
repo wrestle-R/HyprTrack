@@ -184,6 +184,9 @@
 .wrap-stage.is-still .wrap-scene *,.wrap-stage.is-still .wrap-scene *::before,.wrap-stage.is-still .wrap-scene *::after {animation:none!important}
 .wrap-stage.is-still .wp-wipe,.wrap-stage.is-still .wp-bars::after {display:none}
 @media(prefers-reduced-motion:reduce){
+  /* Keep the slide clock when global styles disable animation. A single
+     step at the end advances playback without moving the progress bar. */
+  .wrap-progress span {animation:wp-fill var(--length) step-end both!important}
   .wrap-stage .wrap-scene *,.wrap-stage .wrap-scene *::before,.wrap-stage .wrap-scene *::after {animation:none!important}
   .wp-wipe,.wp-bars::after {display:none}
 }
