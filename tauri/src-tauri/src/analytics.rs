@@ -602,9 +602,24 @@ fn query_samples(
     connection: &Connection,
     range: &EffectiveRange,
     mapping_rules: &[MappingRule],
-    mut activity: Option<&mut ActivityFilter<'_>>,
+    activity: Option<&mut ActivityFilter<'_>>,
     mut observe: impl FnMut(ActivitySample),
 ) -> Result<(), String> {
+    scan_samples(connection, range, mapping_rules, activity, |sample| {
+        observe(sample);
+        true
+    })?;
+    Ok(())
+}
+
+// A visitor may stop the scan to retry in chronological order.
+fn scan_samples(
+    connection: &Connection,
+    range: &EffectiveRange,
+    mapping_rules: &[MappingRule],
+    mut activity: Option<&mut ActivityFilter<'_>>,
+    mut observe: impl FnMut(ActivitySample) -> bool,
+) -> Result<bool, String> {
     let mut statement = connection
         .prepare("PRAGMA table_info(activity_samples)")
         .map_err(|error| error.to_string())?;
@@ -740,14 +755,16 @@ fn query_samples(
             previous_start = start;
         }
 
-        observe(ActivitySample {
+        if !observe(ActivitySample {
             sampled_at: clipped_start,
             ended_at: Some(clipped_end),
             labels: display,
-        });
+        }) {
+            return Ok(false);
+        }
     }
 
-    Ok(())
+    Ok(true)
 }
 
 impl ActivitySample {
@@ -810,103 +827,125 @@ fn session_from_group(group: &[impl std::borrow::Borrow<ActivitySample>]) -> Act
 
 // Insights needs session boundaries and labels, but never returns session rows.
 // Keep the whole-second precision of the Activity page's serialized timestamps.
-#[derive(Clone, Copy)]
-struct InsightSession<'a> {
+#[derive(Clone)]
+struct InsightSession {
     start_at: DateTime<FixedOffset>,
     end_at: DateTime<FixedOffset>,
-    app_class: &'a str,
-    window_title: &'a str,
+    labels: Rc<DisplayLabels>,
     duration_minutes: f64,
 }
 
-fn insight_session<'a>(
-    first: &'a ActivitySample,
+fn insight_session(
+    first: &ActivitySample,
     last: &ActivitySample,
     duration_minutes: f64,
-) -> InsightSession<'a> {
+) -> InsightSession {
     InsightSession {
         start_at: first.sampled_at.trunc_subsecs(0),
         end_at: last.end().trunc_subsecs(0),
-        app_class: &first.labels.app_class,
-        window_title: &first.labels.window_title,
+        labels: first.labels.clone(),
         duration_minutes,
     }
 }
 
-fn summarize_sessions<'a>(
-    samples: &'a [ActivitySample],
-    threshold: f64,
-    observe: impl FnMut(&InsightSession<'a>),
-) -> FocusQuality {
-    // SQLite orders timestamp text. Mixed offsets can change the actual order.
-    if samples.is_sorted_by_key(|s| s.sampled_at.timestamp_millis()) {
-        let sessions = samples
-            .chunk_by(continues_session)
-            .map(|g| insight_session(&g[0], &g[g.len() - 1], session_minutes(g)));
-        return calculate_focus_quality(sessions.inspect(observe), threshold);
+fn is_context_switch(previous: &InsightSession, current: &InsightSession) -> bool {
+    let gap = current.start_at.timestamp_millis() - previous.end_at.timestamp_millis();
+    (0..=300_000).contains(&gap) && previous.labels != current.labels
+}
+
+struct FocusTotals {
+    tracked_minutes: f64,
+    focused_minutes: f64,
+    longest_focused_block_minutes: f64,
+    context_switches: usize,
+    count: usize,
+    previous: Option<InsightSession>,
+}
+
+impl FocusTotals {
+    fn new() -> Self {
+        Self {
+            tracked_minutes: -0.0,
+            focused_minutes: -0.0,
+            longest_focused_block_minutes: 0.0,
+            context_switches: 0,
+            count: 0,
+            previous: None,
+        }
     }
+
+    fn observe(&mut self, session: InsightSession, threshold: f64) {
+        self.count += 1;
+        self.tracked_minutes += session.duration_minutes;
+        if session.duration_minutes >= threshold {
+            self.focused_minutes += session.duration_minutes;
+            self.longest_focused_block_minutes = self
+                .longest_focused_block_minutes
+                .max(session.duration_minutes);
+        }
+        if self
+            .previous
+            .as_ref()
+            .is_some_and(|last| is_context_switch(last, &session))
+        {
+            self.context_switches += 1;
+        }
+        self.previous = Some(session);
+    }
+
+    fn finish(self) -> FocusQuality {
+        let Self {
+            tracked_minutes,
+            focused_minutes,
+            longest_focused_block_minutes,
+            context_switches,
+            count,
+            ..
+        } = self;
+        FocusQuality {
+            focused_minutes: round_minutes(focused_minutes),
+            continuity_percent: if tracked_minutes == 0.0 {
+                0.0
+            } else {
+                round_minutes((focused_minutes / tracked_minutes) * 100.0)
+            },
+            longest_focused_block_minutes: round_minutes(longest_focused_block_minutes),
+            average_session_minutes: if count == 0 {
+                0.0
+            } else {
+                round_minutes(tracked_minutes / count as f64)
+            },
+            context_switches,
+            switches_per_tracked_hour: if tracked_minutes == 0.0 {
+                0.0
+            } else {
+                round_minutes(context_switches as f64 / (tracked_minutes / 60.0))
+            },
+        }
+    }
+}
+
+fn calculate_focus_quality(
+    sessions: impl IntoIterator<Item = InsightSession>,
+    threshold: f64,
+) -> FocusQuality {
+    let mut totals = FocusTotals::new();
+    for session in sessions {
+        totals.observe(session, threshold);
+    }
+    totals.finish()
+}
+
+fn summarize_sessions(
+    samples: &[ActivitySample],
+    threshold: f64,
+    observe: impl FnMut(&InsightSession),
+) -> FocusQuality {
     let ordered = samples_by_time(samples);
     let sessions = ordered
         .chunk_by(|a, b| continues_session(a, b))
         .map(|g| insight_session(g[0], g[g.len() - 1], session_minutes(g)));
     calculate_focus_quality(sessions.inspect(observe), threshold)
-}
-
-fn is_context_switch(previous: &InsightSession<'_>, current: &InsightSession<'_>) -> bool {
-    let gap = current.start_at.timestamp_millis() - previous.end_at.timestamp_millis();
-    (0..=300_000).contains(&gap)
-        && (previous.app_class != current.app_class
-            || previous.window_title != current.window_title)
-}
-
-fn calculate_focus_quality<'a>(
-    sessions: impl IntoIterator<Item = InsightSession<'a>>,
-    focus_threshold_minutes: f64,
-) -> FocusQuality {
-    // Keep the signed zero of an empty floating-point sum.
-    let mut tracked_minutes = -0.0;
-    let mut focused_minutes = -0.0;
-    let mut longest_focused_block_minutes = 0.0_f64;
-    let mut context_switches = 0;
-    let mut count = 0_usize;
-    let mut previous = None;
-    for session in sessions {
-        count += 1;
-        tracked_minutes += session.duration_minutes;
-        if session.duration_minutes >= focus_threshold_minutes {
-            focused_minutes += session.duration_minutes;
-            longest_focused_block_minutes =
-                longest_focused_block_minutes.max(session.duration_minutes);
-        }
-        if previous
-            .as_ref()
-            .is_some_and(|last| is_context_switch(last, &session))
-        {
-            context_switches += 1;
-        }
-        previous = Some(session);
-    }
-
-    FocusQuality {
-        focused_minutes: round_minutes(focused_minutes),
-        continuity_percent: if tracked_minutes == 0.0 {
-            0.0
-        } else {
-            round_minutes((focused_minutes / tracked_minutes) * 100.0)
-        },
-        longest_focused_block_minutes: round_minutes(longest_focused_block_minutes),
-        average_session_minutes: if count == 0 {
-            0.0
-        } else {
-            round_minutes(tracked_minutes / count as f64)
-        },
-        context_switches,
-        switches_per_tracked_hour: if tracked_minutes == 0.0 {
-            0.0
-        } else {
-            round_minutes(context_switches as f64 / (tracked_minutes / 60.0))
-        },
-    }
 }
 
 fn comparison_value(current: f64, previous: f64) -> ComparisonValue {
@@ -982,78 +1021,91 @@ fn overlap_minutes(
     }
 }
 
+fn add_rhythm_interval(
+    cells: &mut [f64],
+    start: DateTime<FixedOffset>,
+    end: DateTime<FixedOffset>,
+) {
+    let day_count = cells.len() / 24;
+    if start >= end {
+        return;
+    }
+    // IST has no clock changes. Walk its hour boundaries directly, keeping
+    // the same millisecond precision and addition order as overlap_minutes.
+    if *start.offset() == ist()
+        && start.timestamp_subsec_nanos() < 1_000_000_000
+        && end.timestamp_subsec_nanos() < 1_000_000_000
+    {
+        const HOUR: i64 = 3_600_000;
+        let shift = i64::from(ist().local_minus_utc()) * 1000;
+        let mut cursor = start.timestamp_millis() + shift;
+        let stop = end.timestamp_millis() + shift;
+        while cursor < stop {
+            let hour = cursor.div_euclid(HOUR);
+            let next = ((hour + 1) * HOUR).min(stop);
+            // The epoch was a Thursday, three days after Monday.
+            let index = (hour + 3 * 24).rem_euclid(cells.len() as i64) as usize;
+            cells[index] += (next - cursor) as f64 / 60_000.0;
+            cursor = next;
+        }
+        return;
+    }
+
+    // Imported timestamps may use another offset. Preserve their original
+    // wall-clock bucket and the transition to IST at the next boundary.
+    let mut cursor = start;
+    while cursor < end {
+        let from = ist()
+            .with_ymd_and_hms(
+                cursor.year(),
+                cursor.month(),
+                cursor.day(),
+                cursor.hour(),
+                0,
+                0,
+            )
+            .single()
+            .expect("valid hour bucket");
+        let until = from + Duration::hours(1);
+        let day = if day_count == 1 {
+            0
+        } else {
+            cursor.weekday().num_days_from_monday() as usize
+        };
+        cells[day * 24 + cursor.hour() as usize] += overlap_minutes(start, end, from, until);
+        cursor = if until > cursor {
+            until
+        } else {
+            cursor + Duration::hours(1)
+        };
+    }
+}
+
+#[cfg(test)]
 fn build_rhythm(
     samples: &[ActivitySample],
     focused_intervals: &[(DateTime<FixedOffset>, DateTime<FixedOffset>)],
     range: &EffectiveRange,
 ) -> Vec<RhythmCell> {
+    let mut tracked = vec![0.0; if range.key == RANGE_TODAY { 24 } else { 168 }];
+    for sample in samples {
+        add_rhythm_interval(&mut tracked, sample.sampled_at, sample.end());
+    }
+    rhythm_cells(&tracked, focused_intervals, range)
+}
+
+fn rhythm_cells(
+    tracked: &[f64],
+    focused_intervals: &[(DateTime<FixedOffset>, DateTime<FixedOffset>)],
+    range: &EffectiveRange,
+) -> Vec<RhythmCell> {
     let day_labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     let day_count = if range.key == RANGE_TODAY { 1 } else { 7 };
-    let mut tracked = vec![0.0; day_count * 24];
+
     let mut focused = vec![0.0; day_count * 24];
 
-    let add_interval = |cells: &mut [f64],
-                        start: DateTime<FixedOffset>,
-                        end: DateTime<FixedOffset>| {
-        if start >= end {
-            return;
-        }
-        // IST has no clock changes. Walk its hour boundaries directly, keeping
-        // the same millisecond precision and addition order as overlap_minutes.
-        if *start.offset() == ist()
-            && start.timestamp_subsec_nanos() < 1_000_000_000
-            && end.timestamp_subsec_nanos() < 1_000_000_000
-        {
-            const HOUR: i64 = 3_600_000;
-            let shift = i64::from(ist().local_minus_utc()) * 1000;
-            let mut cursor = start.timestamp_millis() + shift;
-            let stop = end.timestamp_millis() + shift;
-            while cursor < stop {
-                let hour = cursor.div_euclid(HOUR);
-                let next = ((hour + 1) * HOUR).min(stop);
-                // The epoch was a Thursday, three days after Monday.
-                let index = (hour + 3 * 24).rem_euclid(cells.len() as i64) as usize;
-                cells[index] += (next - cursor) as f64 / 60_000.0;
-                cursor = next;
-            }
-            return;
-        }
-
-        // Imported timestamps may use another offset. Preserve their original
-        // wall-clock bucket and the transition to IST at the next boundary.
-        let mut cursor = start;
-        while cursor < end {
-            let from = ist()
-                .with_ymd_and_hms(
-                    cursor.year(),
-                    cursor.month(),
-                    cursor.day(),
-                    cursor.hour(),
-                    0,
-                    0,
-                )
-                .single()
-                .expect("valid hour bucket");
-            let until = from + Duration::hours(1);
-            let day = if day_count == 1 {
-                0
-            } else {
-                cursor.weekday().num_days_from_monday() as usize
-            };
-            cells[day * 24 + cursor.hour() as usize] += overlap_minutes(start, end, from, until);
-            cursor = if until > cursor {
-                until
-            } else {
-                cursor + Duration::hours(1)
-            };
-        }
-    };
-
-    for sample in samples {
-        add_interval(&mut tracked, sample.sampled_at, sample.end());
-    }
     for &(start, end) in focused_intervals {
-        add_interval(&mut focused, start, end);
+        add_rhythm_interval(&mut focused, start, end);
     }
 
     (0..day_count)
@@ -1097,6 +1149,28 @@ fn add_bucket_minutes(
 ) {
     let start = start.max(range.start);
     let end = end.min(range.end);
+    // The normal hour/day grid has a fixed UTC offset. Split in integer
+    // milliseconds, matching the overlap calculation for each bucket.
+    // Preserve chrono's duration semantics for leap seconds.
+    if start.timestamp_subsec_nanos() < 1_000_000_000
+        && end.timestamp_subsec_nanos() < 1_000_000_000
+        && range.start.timestamp_subsec_nanos() == 0
+    {
+        let base = range.start.timestamp_millis();
+        let width = step.num_milliseconds();
+        let mut from = start.timestamp_millis();
+        let stop = end.timestamp_millis();
+        let first = ((from - base) / width) as usize;
+        for (i, total) in totals.iter_mut().enumerate().skip(first) {
+            if from >= stop {
+                break;
+            }
+            let until = (base + (i as i64 + 1) * width).min(stop);
+            *total += (until - from) as f64 / 60_000.0;
+            from = until;
+        }
+        return;
+    }
     let first = ((start - range.start).num_seconds() / step.num_seconds()) as usize;
     for (index, total) in totals.iter_mut().enumerate().skip(first) {
         let bucket_start = range.start + step * index as i32;
@@ -1107,6 +1181,7 @@ fn add_bucket_minutes(
     }
 }
 
+#[cfg(test)]
 fn tracked_bucket_minutes(
     samples: &[ActivitySample],
     range: &EffectiveRange,
@@ -1119,6 +1194,7 @@ fn tracked_bucket_minutes(
     minutes
 }
 
+#[cfg(test)]
 fn build_focus_trend(
     samples: &[ActivitySample],
     focused_intervals: &[(DateTime<FixedOffset>, DateTime<FixedOffset>)],
@@ -1129,7 +1205,23 @@ fn build_focus_trend(
     } else {
         Duration::days(1)
     };
-    let tracked = tracked_bucket_minutes(samples, range, bucket_duration);
+    focus_trend(
+        tracked_bucket_minutes(samples, range, bucket_duration),
+        focused_intervals,
+        range,
+    )
+}
+
+fn focus_trend(
+    tracked: Vec<f64>,
+    focused_intervals: &[(DateTime<FixedOffset>, DateTime<FixedOffset>)],
+    range: &EffectiveRange,
+) -> Vec<DailyInsightPoint> {
+    let bucket_duration = if range.key == RANGE_TODAY {
+        Duration::hours(1)
+    } else {
+        Duration::days(1)
+    };
     let mut focused = vec![0.0; tracked.len()];
     for &(start, end) in focused_intervals {
         add_bucket_minutes(&mut focused, range, bucket_duration, start, end);
@@ -1159,20 +1251,20 @@ fn build_focus_trend(
 }
 
 // Mixed offsets can interleave local dates. Keep one predecessor per day.
-struct DaySwitches<'a> {
+struct DaySwitches {
     first: usize,
-    last: InsightSession<'a>,
+    last: InsightSession,
     count: usize,
 }
 
 #[derive(Default)]
-struct InsightCharts<'a> {
-    days: HashMap<chrono::NaiveDate, DaySwitches<'a>>,
+struct InsightCharts {
+    days: HashMap<chrono::NaiveDate, DaySwitches>,
     focused: Vec<(DateTime<FixedOffset>, DateTime<FixedOffset>)>,
 }
 
-impl<'a> InsightCharts<'a> {
-    fn observe(&mut self, session: &InsightSession<'a>, threshold: f64) {
+impl InsightCharts {
+    fn observe(&mut self, session: &InsightSession, threshold: f64) {
         if session.duration_minutes >= threshold {
             self.focused.push((session.start_at, session.end_at));
         }
@@ -1181,11 +1273,11 @@ impl<'a> InsightCharts<'a> {
             .entry(session.start_at.date_naive())
             .and_modify(|day| {
                 day.count += usize::from(is_context_switch(&day.last, session));
-                day.last = *session;
+                day.last = session.clone();
             })
-            .or_insert(DaySwitches {
+            .or_insert_with(|| DaySwitches {
                 first,
-                last: *session,
+                last: session.clone(),
                 count: 0,
             });
     }
@@ -1663,6 +1755,109 @@ pub fn read_overview(
     })
 }
 
+struct InsightPeriod {
+    minutes: f64,
+    tracked: Vec<f64>,
+    rhythm: Vec<f64>,
+    charts: InsightCharts,
+    quality: FocusQuality,
+}
+
+fn insight_period(
+    connection: &Connection,
+    range: &EffectiveRange,
+    rules: &[MappingRule],
+    threshold: f64,
+    current: bool,
+) -> Result<InsightPeriod, String> {
+    let hourly = range.key == RANGE_TODAY;
+    let step = if hourly {
+        Duration::hours(1)
+    } else {
+        Duration::days(1)
+    };
+    let mut minutes = -0.0;
+    let mut tracked = vec![0.0; bucket_count(range)];
+    let mut rhythm = if current {
+        vec![0.0; if hourly { 24 } else { 168 }]
+    } else {
+        Vec::new()
+    };
+    let mut charts = InsightCharts::default();
+    let mut totals = FocusTotals::new();
+    let mut open: Option<PendingSession> = None;
+    let mut last_start = i64::MIN;
+    let record =
+        |sample: &ActivitySample, minutes: &mut f64, tracked: &mut [f64], rhythm: &mut [f64]| {
+            *minutes += sample_minutes(sample);
+            if current || !hourly {
+                add_bucket_minutes(tracked, range, step, sample.sampled_at, sample.end());
+            }
+            if current {
+                add_rhythm_interval(rhythm, sample.sampled_at, sample.end());
+            }
+        };
+    let mut close = |pending: PendingSession| {
+        let session = insight_session(&pending.interval, &pending.interval, pending.minutes);
+        if current {
+            charts.observe(&session, threshold);
+        }
+        totals.observe(session, threshold);
+    };
+    let ordered = scan_samples(connection, range, rules, None, |sample| {
+        let start = sample.sampled_at.timestamp_millis();
+        if start < last_start {
+            return false;
+        }
+        last_start = start;
+        record(&sample, &mut minutes, &mut tracked, &mut rhythm);
+        if let Some(last) = &mut open {
+            if last.extend(&sample) {
+                return true;
+            }
+        }
+        if let Some(previous) = open.replace(PendingSession::new(sample)) {
+            close(previous);
+        }
+        true
+    })?;
+    if !ordered {
+        // Imported offsets can invalidate a prefix. Re-read the same SQLite
+        // snapshot, accumulating chart minutes in database order and sorting
+        // only the session input.
+        let samples = read_samples(connection, range, rules)?;
+        minutes = -0.0;
+        tracked.fill(0.0);
+        rhythm.fill(0.0);
+        charts = InsightCharts::default();
+        for sample in &samples {
+            record(sample, &mut minutes, &mut tracked, &mut rhythm);
+        }
+        let quality = summarize_sessions(&samples, threshold, |session| {
+            if current {
+                charts.observe(session, threshold)
+            }
+        });
+        return Ok(InsightPeriod {
+            minutes,
+            tracked,
+            rhythm,
+            charts,
+            quality,
+        });
+    }
+    if let Some(last) = open {
+        close(last);
+    }
+    Ok(InsightPeriod {
+        minutes,
+        tracked,
+        rhythm,
+        charts,
+        quality: totals.finish(),
+    })
+}
+
 pub fn read_insights(
     database_path: &str,
     range_key: &str,
@@ -1672,22 +1867,35 @@ pub fn read_insights(
     let connection = open_database(database_path)?;
     let range = resolve_range(range_key)?;
     let previous = previous_range(&range);
-    let samples = read_samples(&connection, &range, mapping_rules)?;
-    let mut charts = InsightCharts::default();
-    let quality = summarize_sessions(&samples, focus_threshold_minutes, |session| {
-        charts.observe(session, focus_threshold_minutes);
-    });
-    let tracked_minutes = samples.iter().map(sample_minutes).sum::<f64>();
-    let rhythm = build_rhythm(&samples, &charts.focused, &range);
-    let daily_trend = build_focus_trend(&samples, &charts.focused, &range);
+    let InsightPeriod {
+        minutes: tracked_minutes,
+        tracked,
+        rhythm,
+        charts,
+        quality,
+    } = insight_period(
+        &connection,
+        &range,
+        mapping_rules,
+        focus_threshold_minutes,
+        true,
+    )?;
+    let rhythm = rhythm_cells(&rhythm, &charts.focused, &range);
+    let daily_trend = focus_trend(tracked, &charts.focused, &range);
     let highlights = build_highlights(&rhythm, &daily_trend, charts.most_fragmented(), &quality);
-
-    // The previous period needs only scalar metrics, no chart history.
     drop(charts);
-    drop(samples);
-    let previous_samples = read_samples(&connection, &previous, mapping_rules)?;
-    let previous_quality = summarize_sessions(&previous_samples, focus_threshold_minutes, |_| {});
-    let previous_tracked_minutes = previous_samples.iter().map(sample_minutes).sum::<f64>();
+    let InsightPeriod {
+        minutes: previous_tracked_minutes,
+        tracked: previous_days,
+        quality: previous_quality,
+        ..
+    } = insight_period(
+        &connection,
+        &previous,
+        mapping_rules,
+        focus_threshold_minutes,
+        false,
+    )?;
     let active_day_average = if range.key == RANGE_TODAY {
         comparison_value(tracked_minutes, previous_tracked_minutes)
     } else {
@@ -1695,7 +1903,7 @@ pub fn read_insights(
             .iter()
             .map(|point| point.tracked_minutes)
             .collect::<Vec<_>>();
-        let previous_days = tracked_bucket_minutes(&previous_samples, &previous, Duration::days(1))
+        let previous_days = previous_days
             .into_iter()
             .map(round_minutes)
             .collect::<Vec<_>>();
@@ -1774,6 +1982,23 @@ struct PendingSession {
 }
 
 impl PendingSession {
+    fn new(sample: ActivitySample) -> Self {
+        Self {
+            minutes: round_minutes(sample_minutes(&sample)),
+            interval: sample,
+            count: 1,
+        }
+    }
+    fn extend(&mut self, sample: &ActivitySample) -> bool {
+        if !continues_session(&self.interval, sample) {
+            return false;
+        }
+        self.interval.ended_at = sample.ended_at;
+        self.count += 1;
+        self.minutes = round_minutes(self.minutes + sample_minutes(sample));
+        true
+    }
+
     fn finish(self) -> ActivitySession {
         ActivitySession {
             start_at: format_seconds(self.interval.sampled_at),
@@ -1832,23 +2057,13 @@ pub fn read_activity(
             &normalized_search,
             true,
             |sample| {
-                let minutes = sample_minutes(&sample);
-                if let Some(last) = recent.back_mut() {
-                    if continues_session(&last.interval, &sample) {
-                        last.interval.ended_at = sample.ended_at;
-                        last.count += 1;
-                        last.minutes = round_minutes(last.minutes + minutes);
-                        return;
-                    }
+                if recent.back_mut().is_some_and(|last| last.extend(&sample)) {
+                    return;
                 }
                 if recent.len() == keep {
                     recent.pop_front();
                 }
-                recent.push_back(PendingSession {
-                    interval: sample,
-                    minutes: round_minutes(minutes),
-                    count: 1,
-                });
+                recent.push_back(PendingSession::new(sample));
                 total += 1;
             },
         )?
@@ -1933,14 +2148,14 @@ mod tests {
         })
     }
 
-    fn build_insight_sessions(samples: &[ActivitySample]) -> Vec<InsightSession<'_>> {
+    fn build_insight_sessions(samples: &[ActivitySample]) -> Vec<InsightSession> {
         samples_by_time(samples)
             .chunk_by(|a, b| continues_session(a, b))
             .map(|g| insight_session(g[0], g[g.len() - 1], session_minutes(g)))
             .collect()
     }
 
-    fn charts<'a>(sessions: &[InsightSession<'a>], threshold: f64) -> InsightCharts<'a> {
+    fn charts(sessions: &[InsightSession], threshold: f64) -> InsightCharts {
         let mut charts = InsightCharts::default();
         for session in sessions {
             charts.observe(session, threshold);
@@ -1948,18 +2163,17 @@ mod tests {
         charts
     }
 
-    fn session<'a>(
+    fn session(
         start_at: &str,
         end_at: &str,
-        app_class: &'a str,
-        window_title: &'a str,
+        app_class: &str,
+        window_title: &str,
         duration_minutes: f64,
-    ) -> InsightSession<'a> {
+    ) -> InsightSession {
         InsightSession {
             start_at: parse_time(start_at).unwrap(),
             end_at: parse_time(end_at).unwrap(),
-            app_class,
-            window_title,
+            labels: labels(app_class, window_title),
             duration_minutes,
         }
     }
@@ -2004,7 +2218,7 @@ mod tests {
             labels: labels(app, app),
         });
         let sessions = build_insight_sessions(&samples);
-        let quality = calculate_focus_quality(sessions.iter().copied(), 0.0);
+        let quality = calculate_focus_quality(sessions.iter().cloned(), 0.0);
         assert_eq!(quality.context_switches, 1);
         assert_eq!(sessions[1].duration_minutes, 1.0);
         assert_eq!(sessions[1].start_at.nanosecond(), 0);
@@ -2045,7 +2259,7 @@ mod tests {
                 0.17,
             ),
         ];
-        let quality = calculate_focus_quality(sessions.iter().copied(), 15.0);
+        let quality = calculate_focus_quality(sessions.iter().cloned(), 15.0);
         assert_eq!(quality.context_switches, 1);
         let highlights = build_highlights(
             &[],
@@ -2109,7 +2323,7 @@ mod tests {
             ),
         ];
 
-        let quality = calculate_focus_quality(sessions.iter().copied(), 25.0);
+        let quality = calculate_focus_quality(sessions.iter().cloned(), 25.0);
 
         assert_eq!(quality.focused_minutes, 55.0);
         assert_eq!(quality.continuity_percent, 84.62);
