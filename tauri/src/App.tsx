@@ -478,6 +478,61 @@ function ActivityPage({
   )
 }
 
+// Search keystrokes and refresh status can change while the results stay put.
+const ApplicationsTable = React.memo(function ApplicationsTable({
+  items,
+}: {
+  items: ApplicationsData["items"]
+}) {
+  return (
+    <section className="panel full-width-panel">
+      <div className="table-scroll">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Rank</th>
+              <th>Application</th>
+              <th>Class</th>
+              <th>Usage</th>
+              <th>Sessions</th>
+              <th>Last active</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item, index) => (
+              <tr key={`${item.appClass}-${item.windowTitle}`}>
+                <td>{String(index + 1).padStart(2, "0")}</td>
+                <td>
+                  <strong>{item.windowTitle}</strong>
+                  <div className="usage-bar inline">
+                    <div style={{ width: `${item.share}%` }} />
+                  </div>
+                </td>
+                <td>{item.appClass}</td>
+                <td>
+                  {formatDuration(item.minutes)} · {item.share}%
+                </td>
+                <td>{item.sessionCount}</td>
+                <td>{formatTimestamp(item.lastSeen, true)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}, (previous, next) => previous.items === next.items || (
+  previous.items.length === next.items.length && previous.items.every((item, index) => {
+    const other = next.items[index]
+    return item.appClass === other.appClass &&
+      item.windowTitle === other.windowTitle &&
+      item.minutes === other.minutes &&
+      item.share === other.share &&
+      item.sessionCount === other.sessionCount &&
+      item.lastSeen === other.lastSeen
+  })
+))
+
 function ApplicationsPage({
   range,
   refreshVersion,
@@ -533,41 +588,7 @@ function ApplicationsPage({
         </div>
       </section>
 
-      <section className="panel full-width-panel">
-        <div className="table-scroll">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Rank</th>
-              <th>Application</th>
-              <th>Class</th>
-              <th>Usage</th>
-              <th>Sessions</th>
-              <th>Last active</th>
-            </tr>
-          </thead>
-          <tbody>
-            {query.data.items.map((item, index) => (
-              <tr key={`${item.appClass}-${item.windowTitle}`}>
-                <td>{String(index + 1).padStart(2, "0")}</td>
-                <td>
-                  <strong>{item.windowTitle}</strong>
-                  <div className="usage-bar inline">
-                    <div style={{ width: `${item.share}%` }} />
-                  </div>
-                </td>
-                <td>{item.appClass}</td>
-                <td>
-                  {formatDuration(item.minutes)} · {item.share}%
-                </td>
-                <td>{item.sessionCount}</td>
-                <td>{formatTimestamp(item.lastSeen, true)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        </div>
-      </section>
+      <ApplicationsTable items={query.data.items} />
     </div>
   )
 }
