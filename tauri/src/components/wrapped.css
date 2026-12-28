@@ -1,0 +1,44 @@
+.wrap-launch { background:#d6ff51; color:#171821; padding:.8rem; font-weight:750; border:0; border-radius:12px; cursor:pointer; }
+.wrap-dialog { position:fixed; inset:0; margin:auto; padding:0; color:#fff; background:#101013; border:none; width:min(100vw,62vh,600px); height:min(100vh,178vw,1000px); max-width:100vw; max-height:100vh; overflow:hidden; }
+.wrap-dialog::backdrop { background:#06050af0 }
+.wrap-wait {display:grid;place-content:center;text-align:center;height:100%}
+.wrap-dialog button { background:transparent; color:inherit; font:inherit; border:none; padding:.5em; cursor:pointer }
+.wrap-dialog button:disabled {opacity:.35;cursor:default}
+.wrap-dialog button:focus-visible {outline:2px solid currentColor}
+.wrap-stage { container-type:size; height:100%; overflow:hidden; position:relative; outline:none; font-family:Outfit,sans-serif; color: #faf8f3; background:#101013 }
+.wrap-stage header,.wrap-stage footer { position:absolute; z-index:2; left:6%; right:6%; display:flex; align-items:center; justify-content:space-between; font-size:min(3.6cqw,2.4cqh);font-weight:550 }
+.wrap-stage header {top:2%}
+.wrap-stage header b {font-size:1.2em;letter-spacing:-.04em}
+.wrap-stage header button {font-size:1.6em;padding:.12em .3em}
+.wrap-stage footer {bottom:4%;gap:2%;background:#101013e8;border-radius:4em;padding:.25em}
+.wrap-stage footer button:last-child {border-radius:3em;background:var(--ink);color:#101013;padding:.7em 1.3em;font-weight:700}
+.wrap-stage footer button:first-child {font-size:1.5em;line-height:1}
+.wrap-progress {position:absolute;bottom:2%;left:6%;right:6%;display:flex;gap:1%}
+.wrap-progress i {flex:1;height:3px;background:#49494f}
+.wrap-progress .seen {background:var(--ink)}
+.wrap-scene {position:absolute;inset:0;display:grid;place-items:center;isolation:isolate}
+.wrap-scene::before {content:"";position:absolute;inset:0;z-index:-1;background:repeating-radial-gradient(circle at center,#ffffff12 0 1px,transparent 1px 5px);opacity:.25}
+.wrap-orbit {position:absolute;width:137%;left:-18.5%;top:calc(10% - 69cqw);color:var(--ink);animation:wrap-spin 28s linear infinite;z-index:-2}
+.wrap-scene::after {content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(#101013 0%,#101013bb 8%,transparent 16%,#101013 39%,#101013 78%,transparent 100%)}
+.wrap-text {width:89%;text-align:center;animation:wrap-enter .65s cubic-bezier(.2,.9,.2,1) both;transform:translateY(5cqh)}
+.wrap-tag {font-size:min(5cqw,3.5cqh);font-weight:600;letter-spacing:-.025em}
+.wrap-big {font-family:"Bricolage Grotesque",sans-serif;line-height:1.04;letter-spacing:-.075em;font-weight:800;color:var(--ink);margin:2.5cqh 0;overflow-wrap:anywhere}
+.wrap-text p {margin:2cqh auto 0;width:90%;font-size:min(4.7cqw,3cqh);line-height:1.32;text-wrap:balance;color:#f4f2ef}
+.wrap-text ol {padding:0;margin:2cqh 0;list-style:none}
+.wrap-text li {display:flex;align-items:center;gap:3%;border-top:1px solid #ffffff4d;min-height:6.5cqh;font-size:min(5.6cqw,3.6cqh);animation:wrap-rise .5s ease-out both}
+.wrap-text li b {flex:1;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;letter-spacing:-.03em}
+.wrap-text li:last-child {border-bottom:1px solid #ffffff4d}
+.wrap-text li small,.wrap-text li span {font-size:.68em;font-variant-numeric:tabular-nums}
+.wrap-text li small:first-child {text-align:left;width:42%}
+.wrap-text li small:first-child+b {text-align:right}
+.wrap-clock {height:12cqh;display:flex;align-items:end;gap:1%;margin:0 5% 3cqh}
+.wrap-clock i {background:var(--ink);flex:1;transform-origin:bottom;animation:wrap-grow .6s both}
+.is-intro .wrap-orbit {width:112%;left:-6%;top:calc(33% - 56cqw)}
+.is-intro .wrap-text {transform:translateY(15cqh)}
+.is-intro::after {background:linear-gradient(#101013 0%,transparent 18%,transparent 38%,#101013 60%)}
+.is-paused .wrap-orbit {animation-play-state:paused}
+@keyframes wrap-spin {to {transform:rotate(360deg)}}
+@keyframes wrap-enter {from {opacity:0;scale:.82}}
+@keyframes wrap-rise {from {opacity:0;transform:translateY(2cqh)}}
+@keyframes wrap-grow {from {transform:scaleY(0)}}
+@media(prefers-reduced-motion:reduce){.wrap-stage * {animation:none!important}}

@@ -21,6 +21,10 @@ export function useDesktopQuery<T>(
     scopeKey,
   })
 
+  // The desktop serializes reads. Wait here so superseded requests can
+  // drop out before they enter the shared database queue.
+  const inFlight = React.useRef<Promise<void> | null>(null)
+
   React.useEffect(() => {
     let cancelled = false
 
@@ -43,8 +47,9 @@ export function useDesktopQuery<T>(
       }
     })
 
-    void loader()
-      .then((data) => {
+    async function load() {
+      try {
+        const data = await loader()
         if (cancelled) {
           return
         }
@@ -56,8 +61,7 @@ export function useDesktopQuery<T>(
           refreshing: false,
           scopeKey,
         })
-      })
-      .catch((error: unknown) => {
+      } catch (error: unknown) {
         if (cancelled) {
           return
         }
@@ -70,7 +74,16 @@ export function useDesktopQuery<T>(
           loading: false,
           refreshing: false,
         }))
-      })
+      } finally {
+        inFlight.current = null
+      }
+    }
+
+    function start() {
+      if (!cancelled) inFlight.current = load()
+    }
+    if (inFlight.current) void inFlight.current.then(start)
+    else start()
 
     return () => {
       cancelled = true

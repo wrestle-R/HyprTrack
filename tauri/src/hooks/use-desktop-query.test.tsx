@@ -91,3 +91,32 @@ describe("useDesktopQuery", () => {
     expect(result.current.refreshing).toBe(false)
   })
 })
+
+it("skips obsolete queued loads even if the running report fails", async () => {
+  const first = deferred<string>()
+  const calls: number[] = []
+  const { result, rerender } = renderHook((version) => useDesktopQuery(() => {
+    calls.push(version)
+    return version === 1 ? first.promise : Promise.resolve(String(version))
+  }, [version], String(version)), { initialProps: 1 })
+  rerender(2)
+  rerender(3)
+  expect(calls).toEqual([1])
+  await act(async () => first.reject(new Error("busy")))
+  expect(calls).toEqual([1, 3])
+  expect(result.current.data).toBe("3")
+  expect(result.current.error).toBeNull()
+})
+
+it("drops a waiting report when leaving the page", async () => {
+  const first = deferred<string>()
+  let count = 0
+  const { rerender, unmount } = renderHook((id) => useDesktopQuery(() => {
+    count++
+    return first.promise
+  }, [id], "today"), { initialProps: 1 })
+  rerender(2)
+  unmount()
+  await act(async () => first.resolve("done"))
+  expect(count).toBe(1)
+})

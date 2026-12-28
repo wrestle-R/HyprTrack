@@ -3,6 +3,7 @@ mod desktop_integration;
 mod network;
 mod storage;
 mod updater;
+mod wrapped;
 
 use std::{fs, path::PathBuf};
 
@@ -58,6 +59,37 @@ async fn read_report<T: Send + 'static>(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn get_wrapped(state: State<'_, AppState>) -> Result<wrapped::Wrapped, String> {
+    let database = database_string(&state);
+    read_report(move || wrapped::read(&database).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+async fn history_policy(
+    mode: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let path = database_string(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = rusqlite::Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(value) = mode {
+            db.execute("UPDATE history_policy SET mode=? WHERE id=1", [value])
+                .map_err(|e| e.to_string())?;
+        }
+        db.query_row("SELECT mode FROM history_policy WHERE id=1", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -307,6 +339,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            get_wrapped,
+            history_policy,
             get_overview,
             get_insights,
             get_activity,

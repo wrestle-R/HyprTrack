@@ -1,3 +1,5 @@
+import { HistorySettings } from "./components/history-settings"
+import { WrappedEntry } from "./components/wrapped"
 import * as React from "react"
 import {
   Activity01Icon,
@@ -678,6 +680,7 @@ function SettingsPage({
 
   return (
     <div className="page-stack">
+      <HistorySettings />
       <section className="settings-grid">
         <div className="panel">
           <div className="panel-header">
@@ -1030,6 +1033,7 @@ function App() {
           </div>
         </div>
         <nav className="nav-stack" aria-label="Primary navigation">
+          <WrappedEntry />
           {PAGES.map((item) => (
             <button
               key={item.id}

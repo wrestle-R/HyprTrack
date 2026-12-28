@@ -43,3 +43,9 @@ CREATE TABLE IF NOT EXISTS history_maintenance (
     compacted_before TEXT NOT NULL,
     completed_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS history_policy (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    mode TEXT NOT NULL CHECK (mode IN ('summarize','forever','delete'))
+);
+INSERT OR IGNORE INTO history_policy VALUES (1, 'summarize');

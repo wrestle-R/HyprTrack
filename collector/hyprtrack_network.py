@@ -1,10 +1,11 @@
-"""Process-level network accounting and transactional 30-day compaction.
+"""Process-level network accounting and transactional history maintenance.
 
 The native NetHogs executable owns capture privileges. This module, the
 Hyprland collector and the desktop always run unprivileged. No packet content,
 connection addresses, command lines or browser titles are stored here.
 """
 
+import calendar
 import contextlib
 import os
 import selectors
@@ -152,18 +153,28 @@ def _activity_totals(rows):
                 yield date, app, seconds
 
 
+def history_cutoff(now):
+    year, month = divmod(now.year * 12 + now.month - 4, 12)
+    day = min(now.day, calendar.monthrange(year, month + 1)[1])
+    return now.replace(year=year, month=month + 1, day=day,
+                       hour=0, minute=0, second=0, microsecond=0)
+
+
 def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
-    """Summarize then delete in ONE transaction. Retain 30 full IST days + today.
+    """Summarize then delete in ONE transaction. Keep three calendar months of detail by default.
 
     Existing activity detail crossing the cutoff stays until its whole closed
     interval is eligible. Malformed/open activity rows are never deleted.
     SQLite reuses freed pages; no blocking full VACUUM runs in the collector.
     """
     now = datetime.now(IST) if now is None else now.astimezone(IST)
-    cutoff = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=30)
+    cutoff = history_cutoff(now)
     cutoff_ts = int(cutoff.timestamp())
     with contextlib.closing(connect(db_path)) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
+        policy = connection.execute("SELECT mode FROM history_policy WHERE id=1").fetchone()
+        if policy not in (("summarize",), ("delete",)):
+            return 0
         # Bound work per pass so normal collection and dashboard reads can proceed.
         # Stream the detail and keep only the keys needed for deletion. Finish
         # each cursor before mutating its source table in this transaction.
@@ -298,7 +309,17 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
             "INSERT OR REPLACE INTO history_maintenance VALUES (1, ?, ?)",
             (cutoff.isoformat(), int(now.timestamp())),
         )
-        return archived + len(activity_ids)
+        removed = 0
+        if policy == ("delete",):
+            # This includes summaries created under a previous policy. Keep
+            # each transaction bounded even after years of archived history.
+            for table in ("activity_daily_summaries", "network_daily_summaries", "network_daily_coverage"):
+                removed += connection.execute(
+                    f"DELETE FROM {table} WHERE rowid IN "
+                    f"(SELECT rowid FROM {table} WHERE day < ? LIMIT ?)",
+                    (cutoff.date().isoformat(), batch_size),
+                ).rowcount
+        return archived + len(activity_ids) + removed
 
 
 APP_ALIASES = {

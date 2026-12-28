@@ -96,7 +96,7 @@ export const DataflowPage = memo(function DataflowPage({ range, refreshVersion }
       {unknown > 0 ? <p className="dataflow-footnote">{formatBytes(unknown)} could not be linked to a process. It stays in Unattributed and is included in the total.</p> : null}
     </section>
 
-    <footer className="dataflow-retention"><div><strong>Detail for 30 days. Daily totals for the long run.</strong><p>Older internet and screen-time records are compacted into daily app summaries. Totals stay; individual sessions and samples expire.</p></div><span>{data.archivedDays} internet days · {data.archivedActivityDays} screen-time days archived</span></footer>
+    <footer className="dataflow-retention"><div><strong>History storage</strong><p>Choose how long to keep screen time and internet usage in Settings.</p></div><span>{data.archivedDays} internet days · {data.archivedActivityDays} screen-time days archived</span></footer>
     <p className="dataflow-accounting">Native TCP + UDP accounting on physical interfaces. Loopback and virtual interfaces are excluded. LAN traffic on those interfaces is included; totals can differ from your provider’s meter. Collection runs with your desktop session.</p>
   </div>
 })

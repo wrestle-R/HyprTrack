@@ -546,8 +546,27 @@ class NetworkTests(unittest.TestCase):
                          [("2026-10-01", 0.5)])
         self.assertEqual(list(network.day_parts(midnight, midnight)), [])
 
+    def test_history_policy_preserves_detail_or_removes_old_archives(self):
+        now = datetime(2024, 5, 31, 14, tzinfo=network.IST)
+        self.assertEqual(network.history_cutoff(now), datetime(2024, 2, 29, tzinfo=network.IST))
+        with database_connection(self.path) as db:
+            db.execute("UPDATE history_policy SET mode='forever'")
+            db.execute("INSERT INTO network_samples VALUES (1, 'zen', 'Zen', 'app', 12, 4)")
+            db.execute("INSERT INTO activity_daily_summaries VALUES ('2023-12-31','zen',60,1)")
+            db.execute("INSERT INTO network_daily_coverage VALUES ('2024-02-29',60)")
+        self.assertEqual(network.compact_history(self.path, now), 0)
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM network_samples").fetchone()[0], 1)
+            db.execute("UPDATE history_policy SET mode='delete'")
+        network.compact_history(self.path, now)
+        self.assertEqual(network.compact_history(self.path, now), 0)
+        with database_connection(self.path) as db:
+            for table in ("activity_daily_summaries", "network_daily_summaries", "network_samples"):
+                self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT observed_seconds FROM network_daily_coverage").fetchone()[0], 60)
+
     def test_compaction_preserves_totals_both_histories_and_is_idempotent(self):
-        now = datetime(2026, 10, 26, 12, tzinfo=network.IST)
+        now = datetime(2026, 12, 26, 12, tzinfo=network.IST)
         old = int(datetime(2026, 9, 1, 12, tzinfo=network.IST).timestamp())
         recent = int(now.timestamp()) - 10
         with database_connection(self.path) as connection:
@@ -569,7 +588,7 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT observed_seconds FROM network_daily_coverage").fetchone()[0], 10)
 
     def test_compaction_restarts_across_ist_midnight_and_skipped_days(self):
-        now = datetime(2026, 10, 26, tzinfo=network.IST)
+        now = datetime(2026, 12, 26, tzinfo=network.IST)
         midnight = int(datetime(2026, 9, 2, tzinfo=network.IST).timestamp())
         with database_connection(self.path) as db:
             db.executemany("INSERT INTO network_samples VALUES (?, 'zen', 'Zen', 'app', ?, ?)", [
@@ -588,7 +607,7 @@ class NetworkTests(unittest.TestCase):
                              [("2026-09-01", 3), ("2026-09-02", 7)])
 
     def test_indexed_cutoff_keeps_local_day_and_crossing_coverage(self):
-        now = datetime(2026, 10, 26, 12, tzinfo=network.IST)
+        now = datetime(2026, 12, 26, 12, tzinfo=network.IST)
         cutoff = int(datetime(2026, 9, 26, tzinfo=network.IST).timestamp())
         with database_connection(self.path) as db:
             db.execute("CREATE INDEX activity_samples_by_start ON activity_samples(sampled_at)")
@@ -607,7 +626,7 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT observed_seconds FROM network_daily_coverage").fetchone(), (10,))
 
     def test_activity_batch_rolls_back_and_retries_across_midnight(self):
-        now = datetime(2026, 12, 27, tzinfo=network.IST)
+        now = datetime(2027, 1, 27, tzinfo=network.IST)
         with database_connection(self.path) as db:
             db.executemany("INSERT INTO activity_samples VALUES (?, ?, ?, NULL, 'zen')", [
                 (1, "2026-10-01T23:59:59.750", "2026-10-02T00:00:00.500"),
@@ -637,8 +656,8 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM network_samples").fetchone()[0], 1)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM network_daily_summaries").fetchone()[0], 0)
 
-    def test_cutoff_is_ist_and_keeps_thirty_complete_days(self):
-        now = datetime(2026, 10, 26, 12, tzinfo=network.IST)
+    def test_cutoff_is_ist_and_keeps_three_calendar_months(self):
+        now = datetime(2026, 12, 26, 12, tzinfo=network.IST)
         cutoff = int(datetime(2026, 9, 26, tzinfo=network.IST).timestamp())
         with database_connection(self.path) as connection:
             connection.executemany("INSERT INTO network_samples VALUES (?, 'zen', 'Zen', 'app', 10, 1)", [(cutoff - 1,), (cutoff,)])
@@ -648,7 +667,7 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT day FROM network_daily_summaries").fetchone()[0], "2026-09-25")
 
     def test_retention_preserves_malformed_rows_and_keeps_archiving_eligible_rows(self):
-        now = datetime(2026, 10, 26, 12, tzinfo=network.IST)
+        now = datetime(2026, 12, 26, 12, tzinfo=network.IST)
         with database_connection(self.path) as db:
             db.executemany("INSERT INTO activity_samples VALUES (?, ?, ?, NULL, 'zen')", [
                 (1, "2026-09-01T12:00:00+05:30", "invalid end"),
@@ -717,7 +736,7 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual(checkpoints, [begin] * 4 + [begin + 86_400])
 
     def test_coverage_merges_contiguous_writes_but_keeps_gaps_and_ist_midnight(self):
-        now = datetime(2026, 10, 26, 12, tzinfo=network.IST)
+        now = datetime(2026, 12, 26, 12, tzinfo=network.IST)
         start = int(datetime(2026, 9, 25, 23, 59, 50, tzinfo=network.IST).timestamp())
         accumulator = network.TraceAccumulator()
         for begin, end in ((0, 5), (5, 15), (15, 20), (15, 20)):
