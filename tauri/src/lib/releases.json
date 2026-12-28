@@ -1,5 +1,16 @@
 [
   {
+    "version": "2.3.0",
+    "date": "2026-12-28",
+    "title": "HyprTrack Wrapped and history controls",
+    "highlights": [
+      "Open Wrapped in the sidebar on December 30 and 31, India time. Your recap uses local history and never sends it off your device.",
+      "Settings now keeps three calendar months of detail by default, then daily app totals. Choose to keep all detail or permanently delete older history instead.",
+      "Restart the collector or sign out and back in after updating. Previously archived sessions cannot be restored.",
+      "Long reports run off the window thread. Rapid refreshes skip obsolete requests, and Dataflow reuses rankings as you type."
+    ]
+  },
+  {
     "version": "2.2.9",
     "date": "2026-12-28",
     "title": "Faster reports with less memory",
