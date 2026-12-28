@@ -151,10 +151,10 @@ pub fn read_network_summary(database: &str, key: &str) -> Result<NetworkSummary,
     };
     let hint = detail_index_hint(&connection, key, start, end)?;
     let mut summary = match read_totals(&format!(
-        "SELECT SUM(CASE WHEN rx_bytes < 0 THEN 0 ELSE rx_bytes END),
-                SUM(CASE WHEN tx_bytes < 0 THEN 0 ELSE tx_bytes END)
+        "SELECT SUM(CASE WHEN rx_bytes < 0 THEN 0 ELSE rx_bytes END) AS rx,
+                SUM(CASE WHEN tx_bytes < 0 THEN 0 ELSE tx_bytes END) AS tx
          FROM network_samples {hint}
-         WHERE sampled_at BETWEEN :start AND :end HAVING COUNT(*) > 0
+         WHERE sampled_at BETWEEN :start AND :end HAVING rx IS NOT NULL OR tx IS NOT NULL
          UNION ALL
          SELECT rx_bytes, tx_bytes FROM network_daily_summaries WHERE day BETWEEN :first_day AND :last_day",
     )) {
