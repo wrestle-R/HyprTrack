@@ -1,6 +1,7 @@
 mod analytics;
 mod desktop_integration;
 mod network;
+mod snapshot;
 mod storage;
 mod updater;
 mod wrapped;
@@ -340,6 +341,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_wrapped,
+            snapshot::copy_snapshot,
+            snapshot::save_snapshot,
             history_policy,
             get_overview,
             get_insights,

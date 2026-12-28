@@ -1,3 +1,4 @@
+import { WrappedSnapshot } from "./wrapped-snapshot"
 import { useEffect, useRef, useState, useMemo } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { formatBytes } from "../lib/network"
@@ -67,7 +68,7 @@ function Reel({value}: {value: number}) {
 
 const paper: Record<string,string> = {
   cover:"#141217", time:"#c1afff", star:"#291745", ranks:"#ff6948",
-  run:"#103029", clock:"#ffa6a4", traffic:"#071f34", ticket:"#4625bf",
+  run:"#103029", clock:"#ffa6a4", traffic:"#071f34", ticket:"#4625bf", share:"#d5c5ff",
 }
 
 export function Story({data,close}:{data:YearData;close:()=>void}) {
@@ -123,6 +124,7 @@ export function Story({data,close}:{data:YearData;close:()=>void}) {
       <dl>{[["Top app",top],["Active days",days.length],["Median day",duration(typical)],["Longest streak",longest+"d"]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
       <div className="wp-bars" aria-hidden="true"/></dl></div>
     </>},
+    {id:"share",body:null},
   ]
   const slide = slides[index]
   const last = index === slides.length - 1
@@ -146,17 +148,19 @@ export function Story({data,close}:{data:YearData;close:()=>void}) {
       if (e.key==="ArrowLeft") go(Math.max(0,index-1))
       if (e.key===" " && e.target===stage.current) {e.preventDefault();toggle()}
     }}>
+    {last ? <WrappedSnapshot data={data} back={()=>go(index-1)} replay={next} close={close}/> : <>
     <header><b>✳ HyprTrack</b><span>{data.year} &nbsp; / &nbsp; {index+1} of {slides.length}</span><button aria-label="Close Wrapped" onClick={close}>×</button></header>
     <div className="wrap-scene" key={slide.id} aria-live="polite">{slide.body}</div>
-    {!last && <div key={"wipe"+index} aria-hidden="true" className="wp-wipe" style={{background:paper[slides[index+1].id]}}/>}
+    <div key={"wipe"+index} aria-hidden="true" className="wp-wipe" style={{background:paper[slides[index+1].id]}}/>
     <footer><button disabled={!index} onClick={()=>go(index-1)} aria-label="Previous story">←</button>
-      <button onClick={toggle} disabled={last}>{last ? "End" : paused ? "Play" : "Pause"}</button>
-      <button onClick={next}>{last ? "Replay" : "Next →"}</button>
+      <button onClick={toggle}>{paused ? "Play" : "Pause"}</button>
+      <button onClick={next}>{index===slides.length-2 ? "Snapshot →" : "Next →"}</button>
     </footer>
     <div className="wrap-progress" key={"progress"+index} aria-hidden="true">
-      {slides.map((s,i)=><i key={s.id} className={i<index || last ? "seen":""}>
-        {i===index && !last && <span onAnimationEnd={next}/>}
+      {slides.map((s,i)=><i key={s.id} className={i<index ? "seen":""}>
+        {i===index && <span onAnimationEnd={next}/>}
       </i>)}
     </div>
+    </>}
   </div>
 }

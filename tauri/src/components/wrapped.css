@@ -188,3 +188,16 @@
   .wp-wipe,.wp-bars::after {display:none}
 }
 @media(prefers-reduced-motion:reduce){.wp-award::after {display:none}}
+.wp-share-panel {position:absolute;inset:0;display:flex;align-items:center;flex-direction:column;gap:1.4cqmin;background:#d5c5ff;color:#20143c;padding:2.4cqmin 3cqmin 1cqmin;overflow:auto}
+.wp-share h2 {margin:0;font:700 min(6cqh,7cqw)/1 "Bricolage Grotesque",sans-serif;letter-spacing:-.045em;color:inherit}
+.wp-preview {display:flex;flex:1;align-items:center;justify-content:center;min-height:90px;width:100%}
+.wp-preview canvas {max-width:100%;max-height:100%;object-fit:contain;border-radius:1.8cqmin;box-shadow:0 1cqmin 4cqmin #21143b22}
+.wp-controls,.wp-controls>div {display:flex;justify-content:center;gap:4px;flex-wrap:wrap;align-items:center}
+.wp-controls {gap:clamp(4px,1cqmin,16px);font-size:clamp(12px,1.8cqmin,21px)}
+.wp-controls [role=group] {background:#28144813;border-radius:.85em;padding:3px;gap:0}
+.wp-controls [role=group] button:not([aria-pressed=true]) {background:transparent}
+.wp-controls button {transition:none;min-height:34px;padding:.65em .85em;background:#28144818;border-radius:.7em;font-weight:550}
+.wp-controls button:hover {background:#2814482e}
+.wp-controls button[aria-pressed=true],.wp-controls>div:last-child button:last-child {background:#20143c;color:#fff}
+.wp-controls button:focus-visible {outline:3px solid #5439ab;outline-offset:1px}
+.wp-share [role=status] {font-size:clamp(11px,1.6cqmin,18px);min-height:1.3em;max-width:100%;overflow-wrap:anywhere;text-align:center}

@@ -1,10 +1,10 @@
 [
   {
-    "version": "2.3.2",
+    "version": "2.3.3",
     "date": "2026-12-28",
     "title": "HyprTrack Wrapped and history controls",
     "highlights": [
-      "Open Wrapped in the sidebar on December 30 and 31, India time. Your recap uses local history and never sends it off your device.",
+      "Open Wrapped in the sidebar on December 30 and 31, India time. Copy your portrait or landscape snapshot or save it as a PNG. All processing stays on your device.",
       "Smart storage keeps three months of screen-time detail, 30 days of network detail and daily totals indefinitely. Choose Keep everything or Privacy mode in Settings.",
       "Restart the collector or sign out and back in after updating. Previously archived sessions cannot be restored.",
       "Long reports run off the window thread. Rapid refreshes skip obsolete requests, and Dataflow reuses rankings as you type."

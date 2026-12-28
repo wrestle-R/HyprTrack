@@ -1605,9 +1605,11 @@ dependencies = [
 
 [[package]]
 name = "hyprtrack-desktop"
-version = "2.3.2"
+version = "2.3.3"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
+ "gtk",
  "rusqlite",
  "serde",
  "serde_json",
