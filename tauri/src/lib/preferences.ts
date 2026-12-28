@@ -142,6 +142,9 @@ export function getPreferencesSnapshot() {
     // neither refetch reports nor replace an editor's unchanged inputs.
     cachedPreferences = {
       ...next,
+      productiveTitles: JSON.stringify(next.productiveTitles) === JSON.stringify(cachedPreferences.productiveTitles)
+        ? cachedPreferences.productiveTitles
+        : next.productiveTitles,
       mappingRules: JSON.stringify(next.mappingRules) === JSON.stringify(cachedPreferences.mappingRules)
         ? cachedPreferences.mappingRules
         : next.mappingRules,

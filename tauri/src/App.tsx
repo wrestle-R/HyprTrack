@@ -572,6 +572,71 @@ function ApplicationsPage({
   )
 }
 
+type UpdatePreferences = ReturnType<typeof useDesktopPreferences>["updatePreferences"]
+
+const ProductiveRow = React.memo(function ProductiveRow({
+  application, checked, updatePreferences,
+}: {
+  application: ApplicationsData["items"][number]
+  checked: boolean
+  updatePreferences: UpdatePreferences
+}) {
+  const title = application.windowTitle
+  return (
+    <div className="toggle-row productive-app-row">
+      <div className="productive-app-copy">
+        <strong>{title}</strong>
+        <p>{getApplicationSourceLabel(application.appClass)}</p>
+      </div>
+      <label className="switch">
+        <input
+          type="checkbox"
+          aria-label={`Count ${title} as productive`}
+          checked={checked}
+          onChange={(event) => {
+            const nextChecked = event.currentTarget.checked
+            updatePreferences((current) => ({
+              ...current,
+              productiveTitles: nextChecked
+                ? [...new Set([...current.productiveTitles, title])]
+                : current.productiveTitles.filter((candidate) => candidate !== title),
+            }))
+          }}
+        />
+        <span />
+      </label>
+    </div>
+  )
+})
+
+const ProductiveList = React.memo(function ProductiveList({
+  items, source, refreshing, productiveTitles, updatePreferences,
+}: {
+  items: ApplicationsData["items"] | undefined
+  source: ApplicationSource
+  refreshing: boolean
+  productiveTitles: string[]
+  updatePreferences: UpdatePreferences
+}) {
+  const visible = React.useMemo(
+    () => items?.filter((app) => getApplicationSource(app.appClass) === source) ?? [],
+    [items, source]
+  )
+  const selected = new Set(productiveTitles)
+  return (
+    <div className="toggle-list productive-app-list" aria-busy={refreshing}>
+      {visible.map((application) => (
+        <ProductiveRow
+          key={`${application.appClass}-${application.windowTitle}`}
+          application={application}
+          checked={selected.has(application.windowTitle)}
+          updatePreferences={updatePreferences}
+        />
+      ))}
+    </div>
+  )
+})
+
 function SettingsPage({
   preferences,
   updatePreferences,
@@ -579,11 +644,7 @@ function SettingsPage({
 }: {
   preferences: DesktopPreferences
   update: AppUpdateState
-  updatePreferences: (
-    update:
-      | Partial<DesktopPreferences>
-      | ((current: DesktopPreferences) => DesktopPreferences)
-  ) => void
+  updatePreferences: UpdatePreferences
 }) {
   const [applicationSource, setApplicationSource] =
     React.useState<ApplicationSource>("app")
@@ -593,12 +654,6 @@ function SettingsPage({
     [preferences.mappingRules],
     applicationsScopeKey
   )
-
-  const visibleApplications =
-    applications.data?.items.filter(
-      (application) =>
-        getApplicationSource(application.appClass) === applicationSource
-    ) ?? []
 
   return (
     <div className="page-stack">
@@ -767,52 +822,13 @@ function SettingsPage({
               refreshing={applications.refreshing}
               error={applications.error}
             />
-            <div
-              className="toggle-list productive-app-list"
-              aria-busy={applications.refreshing}
-            >
-              {visibleApplications.map((application) => {
-                const checked = preferences.productiveTitles.includes(
-                  application.windowTitle
-                )
-                return (
-                  <div
-                    key={`${application.appClass}-${application.windowTitle}`}
-                    className="toggle-row productive-app-row"
-                  >
-                    <div className="productive-app-copy">
-                      <strong>{application.windowTitle}</strong>
-                      <p>{getApplicationSourceLabel(application.appClass)}</p>
-                    </div>
-                    <label className="switch">
-                      <input
-                        type="checkbox"
-                        aria-label={`Count ${application.windowTitle} as productive`}
-                        checked={checked}
-                        onChange={(event) => {
-                          const nextChecked = event.currentTarget.checked
-                          updatePreferences((current) => ({
-                            ...current,
-                            productiveTitles: nextChecked
-                              ? [
-                                  ...new Set([
-                                    ...current.productiveTitles,
-                                    application.windowTitle,
-                                  ]),
-                                ]
-                              : current.productiveTitles.filter(
-                                  (candidate) =>
-                                    candidate !== application.windowTitle
-                                ),
-                          }))
-                        }}
-                      />
-                      <span />
-                    </label>
-                  </div>
-                )
-              })}
-            </div>
+            <ProductiveList
+              items={applications.data?.items}
+              source={applicationSource}
+              refreshing={applications.refreshing}
+              productiveTitles={preferences.productiveTitles}
+              updatePreferences={updatePreferences}
+            />
           </>
         )}
       </section>
