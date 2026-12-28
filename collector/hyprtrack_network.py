@@ -133,6 +133,25 @@ def write_samples(db_path, pending, start, end, *, timeout, writer=None):
         connection.execute("INSERT OR REPLACE INTO network_status VALUES (1, 'recording', '', ?)", (end,))
 
 
+def _delete_rows(connection, statement, ids):
+    # Keep the exact selected IDs, including gaps at batch boundaries.
+    for offset in range(0, len(ids), 500):
+        part = ids[offset:offset + 500]
+        placeholders = ",".join("?" * len(part))
+        connection.execute(statement.format(placeholders), part)
+
+
+def _activity_totals(rows):
+    for day, app, duration in rows:
+        if day is not None:
+            yield day, app, duration
+        else:
+            # Split unusual intervals lazily, without expanding a multi-day
+            # record into an unbounded list in the collector.
+            for date, seconds in day_parts(*duration):
+                yield date, app, seconds
+
+
 def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
     """Summarize then delete in ONE transaction. Retain 30 full IST days + today.
 
@@ -157,7 +176,7 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
         totals = defaultdict(lambda: [0, 0, ""])
         next_midnight = None
         for rowid, ts, app_id, name, scope, rx, tx in rows:
-            network_ids.append((rowid,))
+            network_ids.append(rowid)
             # Samples arrive in time order. IST has a fixed offset, so one
             # formatted date covers every integer timestamp until midnight.
             if next_midnight is None or ts >= next_midnight or not isinstance(ts, int):
@@ -184,7 +203,7 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
             ).fetchone()
             if after != (before[0] + rx, before[1] + tx):
                 raise sqlite3.IntegrityError("Network summary verification failed")
-        connection.executemany("DELETE FROM network_samples WHERE rowid=?", network_ids)
+        _delete_rows(connection, "DELETE FROM network_samples WHERE rowid IN ({})", network_ids)
         archived = len(network_ids)
         del network_ids, totals
 
@@ -196,8 +215,19 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
             (cutoff_ts, batch_size),
         )
         covered_seconds = defaultdict(int)
+        midnight = None
         for start, end in coverage:
-            coverage_ids.append((start,))
+            coverage_ids.append(start)
+            # Recorded coverage is integral and normally stays within an
+            # IST day. Reuse its date for the rest of that day, retaining
+            # day_parts for imported fractional or cross-day intervals.
+            if isinstance(start, int) and isinstance(end, int) and start < end:
+                if midnight is None or not midnight <= start < midnight + 86_400:
+                    midnight = (start + IST_OFFSET_SECONDS) // 86_400 * 86_400 - IST_OFFSET_SECONDS
+                    coverage_day = datetime.fromtimestamp(start, IST).date().isoformat()
+                if end <= midnight + 86_400:
+                    covered_seconds[coverage_day] += end - start
+                    continue
             for day, seconds in day_parts(start, end):
                 covered_seconds[day] += int(seconds)
         connection.executemany(
@@ -205,14 +235,16 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
             "DO UPDATE SET observed_seconds=observed_seconds+excluded.observed_seconds",
             covered_seconds.items(),
         )
-        connection.executemany("DELETE FROM network_coverage WHERE started_at=?", coverage_ids)
+        _delete_rows(connection, "DELETE FROM network_coverage WHERE started_at IN ({})", coverage_ids)
         archived += len(coverage_ids)
         del coverage_ids
 
         table_exists = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE name='activity_samples'"
         ).fetchone()
+        activity_ids = []
         activity_rows = []
+        last_day = None
         if table_exists:
             # Use the existing start index to skip retained days. Include a
             # margin for timezone offsets and still check the exact IST cutoff.
@@ -226,7 +258,7 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
             # Malformed and open rows cannot consume the deletion batch.
             with contextlib.closing(candidates):
                 for rowid, start_text, end_text, app in candidates:
-                    if 0 <= batch_size <= len(activity_rows):
+                    if 0 <= batch_size <= len(activity_ids):
                         break
                     try:
                         start = datetime.fromisoformat(start_text)
@@ -237,7 +269,19 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
                             end = end.replace(tzinfo=IST)
                         if start >= cutoff or end > cutoff or end < start:
                             continue
-                        activity_rows.append((rowid, start.timestamp(), end.timestamp(), app))
+                        # Ordinary records already use IST. Within these years
+                        # a float epoch round-trip preserves every microsecond.
+                        day = start.date()
+                        if (1970 <= start.year < 2100 and start.tzinfo == end.tzinfo == IST
+                                and day == end.date()):
+                            if start < end:
+                                if day != last_day:
+                                    last_day = day
+                                    day_text = day.isoformat()
+                                activity_rows.append((day_text, app, (end - start).total_seconds()))
+                        else:
+                            activity_rows.append((None, app, (start.timestamp(), end.timestamp())))
+                        activity_ids.append(rowid)
                     except (ValueError, TypeError, OverflowError):
                         continue
 
@@ -247,18 +291,14 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
                 "INSERT INTO activity_daily_summaries VALUES (?, ?, ?, 1) "
                 "ON CONFLICT(day, app_class) DO UPDATE SET "
                 "seconds=seconds+excluded.seconds, interval_count=interval_count+1",
-                ((day, app, seconds) for _, start, end, app in activity_rows
-                 for day, seconds in day_parts(start, end)),
+                _activity_totals(activity_rows),
             )
-            connection.executemany(
-                "DELETE FROM activity_samples WHERE id=?",
-                ((rowid,) for rowid, _, _, _ in activity_rows),
-            )
+            _delete_rows(connection, "DELETE FROM activity_samples WHERE id IN ({})", activity_ids)
         connection.execute(
             "INSERT OR REPLACE INTO history_maintenance VALUES (1, ?, ?)",
             (cutoff.isoformat(), int(now.timestamp())),
         )
-        return archived + len(activity_rows)
+        return archived + len(activity_ids)
 
 
 APP_ALIASES = {
