@@ -56,14 +56,25 @@ export function formatBytes(bytes: number) {
   return `${formatter.format(value)} ${byteUnits[exponent]}`
 }
 
-export function rankedApplications(
-  applications: NetworkApplication[], search: string,
-  scope: "all" | NetworkApplication["scope"], sort: "total" | "download" | "upload"
+export function sortApplications(
+  applications: NetworkApplication[], sort: "total" | "download" | "upload"
+) {
+  const value = (app: NetworkApplication) => sort === "download" ? app.rxBytes : sort === "upload" ? app.txBytes : app.rxBytes + app.txBytes
+  return applications.slice().sort((a, b) => value(b) - value(a) || a.appName.localeCompare(b.appName))
+}
+
+export function applicationSearchText(app: NetworkApplication) {
+  return `${app.appName} ${app.appId}`.toLocaleLowerCase()
+}
+
+export function filterApplications(
+  ranked: NetworkApplication[], search: string,
+  scope: "all" | NetworkApplication["scope"], labels: string[] | null
 ) {
   const query = search.trim().toLocaleLowerCase()
-  const value = (app: NetworkApplication) => sort === "download" ? app.rxBytes : sort === "upload" ? app.txBytes : app.rxBytes + app.txBytes
-  return applications.filter((app) =>
+  if (!query && scope === "all") return ranked
+  return ranked.filter((app, index) =>
     (scope === "all" || app.scope === scope) &&
-    (!query || `${app.appName} ${app.appId}`.toLocaleLowerCase().includes(query))
-  ).sort((a, b) => value(b) - value(a) || a.appName.localeCompare(b.appName))
+    (!query || (labels?.[index] ?? applicationSearchText(app)).includes(query))
+  )
 }

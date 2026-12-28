@@ -5,7 +5,7 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 import { useDesktopQuery } from "../hooks/use-desktop-query"
 import { getNetwork } from "../lib/desktop-api"
 import { formatTimestamp } from "../lib/format"
-import { formatBytes, rankedApplications, type NetworkApplication, type NetworkData, type NetworkPoint } from "../lib/network"
+import { applicationSearchText, filterApplications, formatBytes, sortApplications, type NetworkApplication, type NetworkData, type NetworkPoint } from "../lib/network"
 import type { RangeKey } from "../lib/types"
 import { DataPageSkeleton, RefreshStatus } from "./data-loading"
 import "./dataflow.css"
@@ -113,7 +113,10 @@ const ApplicationTable = memo(function ApplicationTable({
   scope: "all" | NetworkApplication["scope"]
   sort: "total" | "download" | "upload"
 }) {
-  const apps = rankedApplications(applications, search, scope, sort)
+  const ranked = useMemo(() => sortApplications(applications, sort), [applications, sort])
+  const searching = Boolean(search.trim())
+  const labels = useMemo(() => searching ? ranked.map(applicationSearchText) : null, [ranked, searching])
+  const apps = filterApplications(ranked, search, scope, labels)
   if (!apps.length) {
     return <p className="dataflow-table-empty">
       {applications.length ? "No applications match these filters." : "Apps will appear as their traffic is recorded."}

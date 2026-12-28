@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { formatBytes, rankedApplications, type NetworkApplication } from "./network"
+import { applicationSearchText, filterApplications, formatBytes, sortApplications, type NetworkApplication } from "./network"
 
 describe("network measurements", () => {
   it("uses decimal units and handles observed zero without invalid labels", () => {
@@ -21,9 +21,11 @@ describe("network measurements", () => {
       { appId: "zen", appName: "Zen", scope: "app", rxBytes: 5000, txBytes: 10 },
       { appId: "resolved", appName: "Resolver", scope: "system", rxBytes: 200, txBytes: 1000 },
     ]
-    expect(rankedApplications(apps, "", "all", "upload")[0].appId).toBe("resolved")
-    expect(rankedApplications(apps, " ZEN ", "app", "total").map((app) => app.appId)).toEqual(["zen"])
-    expect(rankedApplications(apps, "zen", "system", "total")).toEqual([])
+    const ranked = sortApplications(apps, "upload")
+    const labels = ranked.map(applicationSearchText)
+    expect(ranked[0].appId).toBe("resolved")
+    expect(filterApplications(ranked, " ZEN ", "app", labels).map((app) => app.appId)).toEqual(["zen"])
+    expect(filterApplications(ranked, "zen", "system", labels)).toEqual([])
     expect(apps[0].appId).toBe("zen")
   })
 })
