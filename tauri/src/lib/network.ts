@@ -54,6 +54,6 @@ export function rankedApplications(
   const value = (app: NetworkApplication) => sort === "download" ? app.rxBytes : sort === "upload" ? app.txBytes : app.rxBytes + app.txBytes
   return applications.filter((app) =>
     (scope === "all" || app.scope === scope) &&
-    `${app.appName} ${app.appId}`.toLocaleLowerCase().includes(query)
+    (!query || `${app.appName} ${app.appId}`.toLocaleLowerCase().includes(query))
   ).sort((a, b) => value(b) - value(a) || a.appName.localeCompare(b.appName))
 }
