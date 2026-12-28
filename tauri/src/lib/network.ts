@@ -41,7 +41,17 @@ const fractionalBytes = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 
 export function formatBytes(bytes: number) {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
   const exponent = Math.min(Math.floor(Math.log10(bytes) / 3), byteUnits.length - 1)
-  const value = bytes / 1000 ** exponent
+  const scale = 1000 ** exponent
+  const value = bytes / scale
+  // Most table cells are integer byte counts below a terabyte. Round in
+  // whole bytes to avoid double rounding, and let Intl handle grouping
+  // (including a rounded 1,000), larger values and fractional chart ticks.
+  if (Number.isInteger(bytes) && bytes < 1e12 && value < 999.5) {
+    const rounded = exponent === 0 || value >= 100
+      ? Math.round(value)
+      : Math.round(bytes / (scale / 10)) / 10
+    return `${rounded} ${byteUnits[exponent]}`
+  }
   const formatter = exponent === 0 || value >= 100 ? wholeBytes : fractionalBytes
   return `${formatter.format(value)} ${byteUnits[exponent]}`
 }
