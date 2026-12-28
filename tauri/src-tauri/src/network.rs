@@ -89,7 +89,7 @@ fn open_snapshot(database: &str) -> Result<Connection, String> {
     // One snapshot: a compaction transaction cannot make rows disappear between
     // reading detail and reading summaries (or make them appear twice).
     connection
-        .execute_batch("BEGIN DEFERRED")
+        .execute_batch("PRAGMA cache_size = -256; BEGIN DEFERRED")
         .map_err(|e| e.to_string())?;
     Ok(connection)
 }
@@ -279,10 +279,10 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
             dt.format("%Y-%m-%d").to_string()
         }
     };
-    let mut buckets = BTreeMap::new();
+    let mut buckets = Vec::new();
     let mut cursor = range.start;
     while cursor < range.end {
-        buckets.insert(cursor.timestamp(), (cursor, 0_u64, 0_u64, 0_i64));
+        buckets.push((cursor, 0_u64, 0_u64, 0_i64));
         cursor = if key == "today" {
             cursor + Duration::hours(1)
         } else if monthly {
@@ -298,19 +298,40 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
             cursor + Duration::days(1)
         };
     }
-    let mut apps = HashMap::<String, BTreeMap<String, (i64, NetworkApplication)>>::new();
+    // IST hours and days have fixed widths. For all-history months the
+    // first bucket can start mid-month, so search the actual boundaries.
+    let start = range.start.timestamp();
+    let end = range.end.timestamp();
+    let starts: Vec<_> = buckets.iter().map(|b| b.0.timestamp()).collect();
+    let bucket_index = |timestamp: i64| -> Option<usize> {
+        if timestamp < start || starts.is_empty() {
+            return None;
+        }
+        if monthly {
+            return starts.partition_point(|&t| t <= timestamp).checked_sub(1);
+        }
+        let width = if key == "today" { 3600 } else { 86_400 };
+        Some(((timestamp - start) / width).min(starts.len() as i64 - 1) as usize)
+    };
+    // There are usually only three scopes, but thousands of applications.
+    // Group by scope first so that we allocate one lookup table per scope.
+    let mut apps = BTreeMap::<String, HashMap<Vec<u8>, (i64, NetworkApplication)>>::new();
     let mut add = |timestamp: i64, label_order: i64, row: &Row<'_>| -> Result<(), String> {
-        let app_id = row_text(row, 1)?;
+        // Validate text on insertion. A matching key has identical UTF-8 bytes.
+        let value = row.get_ref(1).map_err(|error| error.to_string())?;
+        let rusqlite::types::ValueRef::Text(app_id) = value else {
+            return Err("Invalid network application ID".into());
+        };
         let scope = row_text(row, 3)?;
         let rx: i64 = row.get(4).map_err(|error| error.to_string())?;
         let tx: i64 = row.get(5).map_err(|error| error.to_string())?;
         let rx = rx.max(0) as u64;
         let tx = tx.max(0) as u64;
-        let scopes = match apps.get_mut(app_id) {
-            Some(scopes) => scopes,
-            None => apps.entry(app_id.to_owned()).or_default(),
+        let by_id = match apps.get_mut(scope) {
+            Some(by_id) => by_id,
+            None => apps.entry(scope.to_owned()).or_default(),
         };
-        if let Some((first, app)) = scopes.get_mut(scope) {
+        if let Some((first, app)) = by_id.get_mut(app_id) {
             // A table scan can return detail rows out of timestamp order.
             if label_order < *first {
                 row_text(row, 2)?.clone_into(&mut app.app_name);
@@ -319,12 +340,15 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
             app.rx_bytes += rx;
             app.tx_bytes += tx;
         } else {
-            scopes.insert(
-                scope.to_owned(),
+            by_id.insert(
+                app_id.to_owned(),
                 (
                     label_order,
                     NetworkApplication {
-                        app_id: app_id.to_owned(),
+                        app_id: value
+                            .as_str()
+                            .map_err(|error| error.to_string())?
+                            .to_owned(),
                         app_name: row_text(row, 2)?.to_owned(),
                         scope: scope.to_owned(),
                         rx_bytes: rx,
@@ -333,7 +357,8 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
                 ),
             );
         }
-        if let Some((_, bucket)) = buckets.range_mut(..=timestamp).next_back() {
+        if let Some(i) = bucket_index(timestamp) {
+            let bucket = &mut buckets[i];
             bucket.1 += rx;
             bucket.2 += tx;
         }
@@ -341,8 +366,6 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
         data.tx_bytes += tx;
         Ok(())
     };
-    let start = range.start.timestamp();
-    let end = range.end.timestamp();
     let hint = detail_index_hint(&connection, key, start, end)?;
     let mut statement = connection
         .prepare(&format!(
@@ -402,11 +425,13 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
         }
         data.observed_seconds += end - start;
         // Find the bucket containing the start, then split only at chart boundaries.
-        if let Some((&bucket_start, _)) = buckets.range(..=start).next_back() {
-            let mut active = buckets.range_mut(bucket_start..end).peekable();
-            while let Some((_, bucket)) = active.next() {
-                let boundary = active.peek().map_or(end, |(&next, _)| next);
+        if let Some(first) = bucket_index(start) {
+            for (i, bucket) in buckets.iter_mut().enumerate().skip(first) {
+                let boundary = starts.get(i + 1).copied().unwrap_or(end).min(end);
                 bucket.3 += boundary - start;
+                if boundary == end {
+                    break;
+                }
                 start = boundary;
             }
         }
@@ -427,11 +452,8 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
         .map_err(|e| e.to_string())?;
     for row in rows {
         let (day, seconds) = row.map_err(|e| e.to_string())?;
-        if let Some((_, bucket)) = buckets
-            .range_mut(..=day_start(&day)?.timestamp())
-            .next_back()
-        {
-            bucket.3 += seconds;
+        if let Some(i) = bucket_index(day_start(&day)?.timestamp()) {
+            buckets[i].3 += seconds;
         }
         data.observed_seconds += seconds;
     }
@@ -441,7 +463,7 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
         .clamp(0.0, 1000.0)
         / 10.0;
     data.timeline = buckets
-        .into_values()
+        .into_iter()
         .map(|(dt, rx, tx, seconds)| NetworkPoint {
             label: if key == "today" {
                 dt.format("%-I %p").to_string()
@@ -458,7 +480,7 @@ pub fn read_network(database: &str, key: &str) -> Result<NetworkData, String> {
         .collect();
     data.applications = apps
         .into_values()
-        .flat_map(BTreeMap::into_values)
+        .flat_map(HashMap::into_values)
         .map(|(_, app)| app)
         .collect();
     // Keep ties deterministic even though the app lookup is unordered.
