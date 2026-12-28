@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import type { AppUpdateState } from "../hooks/use-app-update"
 import { installedReleaseHistory, type ReleaseNotice } from "../hooks/use-release-notice"
 import "./app-updates.css"
@@ -15,8 +15,11 @@ function progressLabel(update: AppUpdateState) {
 export function UpdateControl({ update, compact = false }: { update: AppUpdateState; compact?: boolean }) {
   const [open, setOpen] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
+  const history = useMemo(
+    () => compact ? null : installedReleaseHistory(update.info.version),
+    [compact, update.info.version]
+  )
   if (compact && !update.availableVersion && !update.busy) return null
-  const history = compact ? null : installedReleaseHistory(update.info.version)
   const percent = update.progress?.total ? Math.min(100, Math.round(update.progress.downloaded / update.progress.total * 100)) : null
   const install = () => { setOpen(true); void update.install() }
   return <div className={compact ? "app-update-control" : "app-update-settings"}>
@@ -39,6 +42,7 @@ export function UpdateControl({ update, compact = false }: { update: AppUpdateSt
 }
 
 export function ReleaseNoticeDialog({ notice, history = false, onDismiss }: { notice: ReleaseNotice; history?: boolean; onDismiss: () => void }) {
+  const releaseDate = useMemo(() => new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" }), [])
   const dialog = useRef<HTMLDialogElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -51,7 +55,7 @@ export function ReleaseNoticeDialog({ notice, history = false, onDismiss }: { no
     <div className="release-notice-header"><p className="eyebrow">{history ? "Installed" : "Updated to"} v{notice.version}</p><h1 id="release-notice-title">{history ? "Release history" : "What’s new in HyprTrack"}</h1>
       {!history && <p>{notice.previousVersion ? `Changes since v${notice.previousVersion}.` : "Here’s what changed in this release."} {notice.releases.length > 1 ? `${notice.releases.length} updates included.` : ""}</p>}</div>
     <div className="release-notice-content">{notice.releases.map(release => <article className="release-entry" key={release.version}>
-      <div className="release-entry-meta"><span className="pill">v{release.version}</span><time dateTime={release.date}>{new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" }).format(new Date(`${release.date}T00:00:00+05:30`))}</time></div>
+      <div className="release-entry-meta"><span className="pill">v{release.version}</span><time dateTime={release.date}>{releaseDate.format(new Date(`${release.date}T00:00:00+05:30`))}</time></div>
       <h2>{release.title}</h2><ul>{release.highlights.map(highlight => <li key={highlight}>{highlight}</li>)}</ul>
     </article>)}</div>
     <div className="release-notice-footer">{!history && <span>Find these notes again in Settings.</span>}<button ref={closeButton} className="button primary" type="button" onClick={onDismiss}>{history ? "Close" : "Continue to HyprTrack"}</button></div>
