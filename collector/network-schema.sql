@@ -49,3 +49,10 @@ CREATE TABLE IF NOT EXISTS history_policy (
     mode TEXT NOT NULL CHECK (mode IN ('summarize','forever','delete'))
 );
 INSERT OR IGNORE INTO history_policy VALUES (1, 'summarize');
+
+-- The original maintenance row tracks activity. Network has its own cutoff.
+CREATE TABLE IF NOT EXISTS network_maintenance (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    compacted_before TEXT NOT NULL,
+    completed_at INTEGER NOT NULL
+);

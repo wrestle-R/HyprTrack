@@ -161,7 +161,7 @@ def history_cutoff(now):
 
 
 def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
-    """Summarize then delete in ONE transaction. Keep three calendar months of detail by default.
+    """Summarize then delete in ONE transaction. Smart storage keeps three months of activity and 30 days of network detail.
 
     Existing activity detail crossing the cutoff stays until its whole closed
     interval is eligible. Malformed/open activity rows are never deleted.
@@ -169,12 +169,15 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
     """
     now = datetime.now(IST) if now is None else now.astimezone(IST)
     cutoff = history_cutoff(now)
-    cutoff_ts = int(cutoff.timestamp())
     with contextlib.closing(connect(db_path)) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
         policy = connection.execute("SELECT mode FROM history_policy WHERE id=1").fetchone()
         if policy not in (("summarize",), ("delete",)):
             return 0
+        network_cutoff = cutoff
+        if policy == ("summarize",):
+            network_cutoff = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=30)
+        cutoff_ts = int(network_cutoff.timestamp())
         # Bound work per pass so normal collection and dashboard reads can proceed.
         # Stream the detail and keep only the keys needed for deletion. Finish
         # each cursor before mutating its source table in this transaction.
@@ -308,6 +311,10 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
         connection.execute(
             "INSERT OR REPLACE INTO history_maintenance VALUES (1, ?, ?)",
             (cutoff.isoformat(), int(now.timestamp())),
+        )
+        connection.execute(
+            "INSERT OR REPLACE INTO network_maintenance VALUES (1, ?, ?)",
+            (network_cutoff.isoformat(), int(now.timestamp())),
         )
         removed = 0
         if policy == ("delete",):

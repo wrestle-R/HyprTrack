@@ -25,16 +25,16 @@ export function HistorySettings() {
   }
   return <section className="panel page-stack">
     <h2>History storage</h2>
-    <p>Applies to screen time and internet usage. The cutoff is midnight in India three calendar months ago. Existing summaries cannot be expanded back into sessions.</p>
+    <p>Cleanup runs on India time. Existing summaries cannot be expanded back into sessions.</p>
     <select className="select" aria-label="History storage" disabled={!mode || busy} value={pending} onChange={event => { setPending(event.target.value); setStatus("") }}>
       {!mode && <option value="">Loading…</option>}
-      <option value="summarize">Keep three months of detail, then daily app totals</option>
-      <option value="forever">Keep all future detail forever</option>
-      <option value="delete">Delete history older than three months</option>
+      <option value="summarize">Smart storage (recommended)</option>
+      <option value="forever">Keep everything</option>
+      <option value="delete">Privacy mode</option>
     </select>
-    {pending === "delete" && <strong role="alert">This permanently removes older sessions, network samples and daily summaries, including existing archives. Wrapped will lose those days.</strong>}
-    {pending === "summarize" && <p>Older days keep app time, interval counts and network totals. Window titles and exact times expire.</p>}
-    {pending === "forever" && <p>Existing detail stays too. Your database will keep growing.</p>}
+    {pending === "delete" && <strong role="alert">Permanently delete sessions, network samples and daily summaries older than three calendar months, including existing archives. Wrapped will lose those days.</strong>}
+    {pending === "summarize" && <p>Keep screen-time detail for three calendar months and network detail for 30 days. Daily app totals and network coverage stay forever for trends and Wrapped.</p>}
+    {pending === "forever" && <p>Keep all available and future details and summaries indefinitely. Your database will keep growing.</p>}
     <p>After upgrading, restart your collector or sign out and back in to load the new policy.</p>
     <div><button className="button primary" disabled={!mode || mode === pending || busy} onClick={save}>{pending === "delete" ? "Confirm permanent deletion" : "Save history setting"}</button></div>
     {status && <p role="status">{status}</p>}
