@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react"
+import { useEffect, useRef, useState, useMemo } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { formatBytes } from "../lib/network"
 import { wrappedLive, yearStats, type YearData } from "../lib/wrapped"
@@ -10,8 +10,6 @@ const duration = (s: number) => {
   return Math.floor(minutes / 60) + "h " + minutes % 60 + "m"
 }
 const dayLabel = (day: string) => new Date(day).toLocaleDateString("en-GB", {day:"numeric",month:"short",timeZone:"UTC"})
-const colors = ["#d6ff51","#b8a6ff","#ffa295","#74f8dc","#ff9bd4","#d6ff51","#9ccaff","#ff987e"]
-
 export function WrappedEntry() {
   const [live,setLive] = useState(() => wrappedLive(new Date()))
   const [open,setOpen] = useState(false)
@@ -34,7 +32,7 @@ export function WrappedEntry() {
   },[])
   if (!live) return null
   return <>
-    <button className="wrap-launch" onClick={() => setOpen(true)}>✳ HyprTrack Wrapped</button>
+    <button className="wrap-launch" title="HyprTrack Wrapped" aria-label="HyprTrack Wrapped" onClick={() => setOpen(true)}>✳ <span>HyprTrack Wrapped</span></button>
     {open && <WrappedDialog close={() => setOpen(false)}/>}
   </>
 }
@@ -57,29 +55,59 @@ function WrappedDialog({ close }: {close: () => void}) {
   </dialog>
 }
 
-function Orbit({ scene }: {scene:number}) {
-  return <svg className="wrap-orbit" viewBox="-200 -200 400 400" aria-hidden="true">
-    {Array.from({length:32},(_,i) => <ellipse key={i} cx={scene%2 ? i*1.9 : 0} cy={i*1.25} rx={168-i*1.8} ry={scene%3===1 ? 150-i*3.5 : 66+scene%4*11}
-      transform={`rotate(${i*(scene%3===2 ? 12 : 5+scene%3)} 0 0)`} fill="none" stroke={i%8===0 ? "#fff" : i%8<4 ? "currentColor" : colors[(scene+3)%colors.length]} strokeWidth={i%8===0 ? 2 : 3.6}/>)}
-  </svg>
-}
-
 export function Story({data,close}:{data:YearData;close:()=>void}) {
-  const {days,apps,total,bestHour,longest,typical} = yearStats(data)
+  const {days,apps,total,bestHour,longest,typical,streak} = useMemo(() => yearStats(data), [data])
   const [index,setIndex] = useState(0)
   const [paused,setPaused] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches)
   const [top,seconds] = apps[0]
   const span = dayLabel(days[0][0]) + " – " + dayLabel(days[days.length-1][0])
   const hour = (h:number) => (h%12 || 12) + (h%24 < 12 ? " am" : " pm")
   const slides = [
-    {tag:span, big:"Wrapped", detail:"Your desktop in " + data.year + ".", intro:true},
-    {tag:"Active screen time",big:number(total/60),detail:`minutes across ${days.length} recorded days. That’s ${(total/86400).toFixed(1)} full days.`},
-    {tag:"Your most used app",big:top,detail:`${duration(seconds)} in the foreground. ${Math.round(seconds/total*100)}% of all your tracked time.`},
-    {tag:apps.length===5 ? "Your top five" : "Your top apps",big:"",detail:"By foreground time",list:true},
-    {tag:"Your longest streak",big:longest + (longest===1 ? " day" : " days"),detail:"of consecutive activity. Your median recorded day was " + duration(typical) + "."},
-    ...(data.detailDays ? [{tag:"Your busiest hour",big:hour(bestHour),detail:`${duration(data.hours[bestHour])} between ${hour(bestHour)} and ${hour(bestHour+1)} IST across ${data.detailDays} days with detailed records.`,chart:true}] : []),
-    ...(data.rx+data.tx ? [{tag:"Internet traffic",big:formatBytes(data.rx+data.tx),detail:`${formatBytes(data.rx)} down. ${formatBytes(data.tx)} up. Includes background services while network tracking was on.`}] : []),
-    {tag:"Your year in numbers",big:duration(total),detail:span,summary:true},
+    {id:"cover",body:<>
+      <div className="wp-vinyl" aria-hidden="true"><b>{String(data.year).slice(-2)}</b></div>
+      <div className="wp-copy"><em>{span}</em><strong>HyprTrack<br/>Wrapped</strong><p>Your desktop in {data.year}.</p></div>
+    </>},
+    {id:"time",body:<>
+      <svg viewBox="-200 -200 400 400" className="wp-dial" aria-hidden="true">
+        {Array.from({length:60},(_,i)=><path key={i} transform={`rotate(${i*6})`} d={i%5?"M0 -164V-187":"M0 -130V-190"} stroke="currentColor" strokeWidth={i%5?3:9}/>)}
+        <path d="M-80 -80L0 0 65 -130" fill="none" stroke="#f9441c" strokeWidth="18" strokeLinecap="round"/>
+        <circle r="17"/>
+      </svg>
+      <div className="wp-copy"><em>Screen time</em><strong>{number(total/60)}</strong><b>minutes</b><p>Across {days.length} recorded days, you spent the equivalent of {(total/86400).toFixed(1)} days at your desktop.</p></div>
+    </>},
+    {id:"star",body:<>
+      <div className="wp-award" aria-hidden="true"><span>★</span><b>01</b><span>★</span></div>
+      <div className="wp-copy"><em>Your most used app</em><strong title={top}>{top}</strong><p>{duration(seconds)} in the foreground. That’s {Math.round(seconds/total*100)}% of your screen time.</p></div>
+    </>},
+    {id:"ranks",body:<>
+      <div className="wp-copy"><em>By foreground time</em><strong>Your <br/>top {apps.length===5?"five":"apps"}</strong></div>
+      <ol>{apps.map(([name,t],i)=><li key={name} style={{animationDelay:i*100+"ms"}}>
+        <i style={{width:t/seconds*100+"%"}}/><span>0{i+1}</span><b title={name}>{name}</b><small>{duration(t)}</small>
+      </li>)}</ol>
+    </>},
+    {id:"run",body:<>
+      <div className="wp-copy"><em>Longest streak</em><strong>{longest}</strong><b>{longest===1?"day":"days"} in a row</b><p>{dayLabel(streak[0][0])} – {dayLabel(streak[streak.length-1][0])}</p></div>
+      <div className="wp-grid" style={{gridTemplateColumns:`repeat(${Math.ceil(Math.sqrt(longest))},1fr)`}} aria-hidden="true">
+        {streak.map(([date,t],i)=><i key={date} style={{opacity:Math.min(1,.28+t/48000),animationDelay:i*1.8/longest+"s"}}/>)}
+      </div>
+    </>},
+    ...(data.detailDays ? [{id:"clock",body:<>
+      <div className="wp-copy"><em>Peak hour · IST</em><strong>{hour(bestHour)}</strong><p>{duration(data.hours[bestHour])} between {hour(bestHour)} and {hour(bestHour+1)}, across {data.detailDays} days with hourly detail.</p></div>
+      <div className="wp-chart"><div>{data.hours.map((t,i)=><i key={i} className={i===bestHour?"peak":""} style={{height:Math.max(1,t/data.hours[bestHour]*100)+"%",animationDelay:i*30+"ms"}}/>)}</div>
+      <small><span>Midnight</span><span>Noon</span><span>11 pm</span></small></div>
+    </>}] : []),
+    ...(data.rx+data.tx ? [{id:"traffic",body:<>
+      <svg className="wp-waves" viewBox="0 0 800 400" preserveAspectRatio="none" aria-hidden="true">
+        {Array.from({length:25},(_,i)=><path key={i} d={`M-40 ${60+i*9} C240 ${-100+i*22} 440 ${570-i*20} 860 ${130+i*10}`} stroke={i%5?"#45ffe2":"#d4ff5a"} strokeWidth="3" fill="none"/>)}
+      </svg>
+      <div className="wp-copy"><em>Internet traffic</em><strong>{formatBytes(data.rx+data.tx)}</strong></div>
+      <div className="wp-transfer"><b>↓ {formatBytes(data.rx)}</b><b>↑ {formatBytes(data.tx)}</b><p>Downloads and uploads include background services while tracking was on.</p></div>
+    </>}] : []),
+    {id:"ticket",body:<>
+      <div className="wp-stub"><div><em>{data.year} · HyprTrack</em><strong>{duration(total)}</strong><p>{span}</p></div>
+      <dl>{[["Top app",top],["Active days",days.length],["Median day",duration(typical)],["Longest streak",longest+"d"]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+      <div className="wp-bars" aria-hidden="true"/></dl></div>
+    </>},
   ]
   const slide = slides[index]
   const last = index === slides.length - 1
@@ -91,29 +119,18 @@ export function Story({data,close}:{data:YearData;close:()=>void}) {
   },[index,paused,last])
   const stage = useRef<HTMLDivElement>(null)
   useEffect(() => { stage.current?.focus() },[])
-  return <div className={`wrap-stage ${paused ? "is-paused" : ""}`} ref={stage} tabIndex={-1}
-    style={{"--ink":colors[index]} as CSSProperties}
+  return <div className={`wrap-stage wp-${slide.id} ${paused ? "is-paused" : ""}`} ref={stage} tabIndex={-1}
     onKeyDown={e => {
       if (e.key==="ArrowRight") next()
       if (e.key==="ArrowLeft") setIndex(Math.max(0,index-1))
       if (e.key===" " && e.target===stage.current) {e.preventDefault();setPaused(!paused)}
     }}>
     <header><b>✳ HyprTrack</b><span>{data.year} &nbsp; / &nbsp; {index+1} of {slides.length}</span><button aria-label="Close Wrapped" onClick={close}>×</button></header>
-    <div className={`wrap-scene ${"intro" in slide ? "is-intro" : ""}`} key={index} aria-live="polite">
-      <Orbit scene={index}/>
-      <div className="wrap-text">
-        <div className="wrap-tag">{slide.tag}</div>
-        {slide.big && <div className="wrap-big" style={{fontSize:`min(${Math.min(23,134/slide.big.length)}cqw, 14cqh)`}}>{slide.big}</div>}
-        {"list" in slide && <ol>{apps.map(([app,t],i)=><li key={app} style={{animationDelay:i*130+"ms"}}><span>0{i+1}</span><b>{app}</b><small>{duration(t)}</small></li>)}</ol>}
-        {"chart" in slide && <div className="wrap-clock" aria-hidden="true">{data.hours.map((n,i)=><i key={i} style={{height:Math.max(2,n/data.hours[bestHour]*100)+"%",opacity:i===bestHour?1:.48,animationDelay:i*32+"ms"}}/>)}</div>}
-        {"summary" in slide && <ol>{[["Top app",top],["Active days",days.length],["Median day",duration(typical)],["Longest streak",longest+"d"]].map(([k,v])=><li key={k}><small>{k}</small><b>{v}</b></li>)}</ol>}
-        <p>{slide.detail}</p>
-      </div>
-    </div>
+    <div className="wrap-scene" key={slide.id} aria-live="polite">{slide.body}</div>
     <footer><button disabled={!index} onClick={()=>setIndex(index-1)} aria-label="Previous story">←</button>
       <button onClick={()=>setPaused(!paused)} disabled={last}>{last ? "End" : paused ? "Play" : "Pause"}</button>
       <button onClick={next}>{last ? "Replay" : "Next →"}</button>
     </footer>
-    <div className="wrap-progress">{slides.map((s,i)=><i key={s.tag} className={i<=index?"seen":""}/>)}</div>
+    <div className="wrap-progress">{slides.map((s,i)=><i key={s.id} className={i<=index?"seen":""}/>)}</div>
   </div>
 }

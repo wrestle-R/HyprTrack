@@ -34,14 +34,14 @@ export function yearStats(data: YearData) {
   }
   const apps = [...grouped].sort((a,b) => b[1] - a[1]).slice(0,5)
   const bestHour = data.hours.indexOf(Math.max(...data.hours))
-  let run = 0, longest = 0, previous = 0
-  for (const [day] of days) {
+  let run = 0, longest = 0, previous = 0, endIndex = 0
+  for (const [index, [day]] of days.entries()) {
     const date = Date.parse(day)
     run = date - previous === 86400000 ? run + 1 : 1
-    longest = Math.max(run, longest)
+    if (run > longest) { longest = run; endIndex = index }
     previous = date
   }
   const median = [...days].sort((a,b) => a[1]-b[1])
   const typical = days.length ? (median[Math.floor((days.length-1)/2)][1] + median[Math.floor(days.length/2)][1])/2 : 0
-  return { days, apps, bestHour, total, longest, typical }
+  return { days, apps, bestHour, total, longest, typical, streak: days.slice(endIndex + 1 - longest, endIndex + 1) }
 }
