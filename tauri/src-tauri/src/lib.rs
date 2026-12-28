@@ -44,32 +44,46 @@ fn database_string(state: &AppState) -> String {
     state.database_path.to_string_lossy().into_owned()
 }
 
+// SQLite reads can take hundreds of milliseconds. Keep them off the window
+// thread, but still run one at a time so rapid refreshes cannot multiply the
+// number of open snapshots, page caches or blocking workers.
+async fn read_report<T: Send + 'static>(
+    read: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    static QUEUE: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
+    let slot = QUEUE.lock().await;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _slot = slot;
+        read()
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
-fn get_overview(
+async fn get_overview(
     range: String,
     mapping_rules: Vec<MappingRule>,
     state: State<'_, AppState>,
 ) -> Result<OverviewData, String> {
-    read_overview(&database_string(&state), &range, &mapping_rules)
+    let database = database_string(&state);
+    read_report(move || read_overview(&database, &range, &mapping_rules)).await
 }
 
 #[tauri::command]
-fn get_insights(
+async fn get_insights(
     range: String,
     focus_threshold_minutes: f64,
     mapping_rules: Vec<MappingRule>,
     state: State<'_, AppState>,
 ) -> Result<InsightsData, String> {
-    read_insights(
-        &database_string(&state),
-        &range,
-        focus_threshold_minutes,
-        &mapping_rules,
-    )
+    let database = database_string(&state);
+    read_report(move || read_insights(&database, &range, focus_threshold_minutes, &mapping_rules))
+        .await
 }
 
 #[tauri::command]
-fn get_activity(
+async fn get_activity(
     range: String,
     page: usize,
     page_size: usize,
@@ -78,38 +92,48 @@ fn get_activity(
     mapping_rules: Vec<MappingRule>,
     state: State<'_, AppState>,
 ) -> Result<ActivityData, String> {
-    read_activity(
-        &database_string(&state),
-        &range,
-        app,
-        search,
-        page,
-        page_size,
-        &mapping_rules,
-    )
+    let database = database_string(&state);
+    read_report(move || {
+        read_activity(
+            &database,
+            &range,
+            app,
+            search,
+            page,
+            page_size,
+            &mapping_rules,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
-fn get_applications(
+async fn get_applications(
     range: String,
     search: Option<String>,
     mapping_rules: Vec<MappingRule>,
     state: State<'_, AppState>,
 ) -> Result<ApplicationsData, String> {
-    read_applications(&database_string(&state), &range, search, &mapping_rules)
+    let database = database_string(&state);
+    read_report(move || read_applications(&database, &range, search, &mapping_rules)).await
 }
 
 #[tauri::command]
-fn get_network(range: String, state: State<'_, AppState>) -> Result<network::NetworkData, String> {
-    network::read_network(&database_string(&state), &range)
+async fn get_network(
+    range: String,
+    state: State<'_, AppState>,
+) -> Result<network::NetworkData, String> {
+    let database = database_string(&state);
+    read_report(move || network::read_network(&database, &range)).await
 }
 
 #[tauri::command]
-fn get_network_summary(
+async fn get_network_summary(
     range: String,
     state: State<'_, AppState>,
 ) -> Result<network::NetworkSummary, String> {
-    network::read_network_summary(&database_string(&state), &range)
+    let database = database_string(&state);
+    read_report(move || network::read_network_summary(&database, &range)).await
 }
 
 #[tauri::command]
