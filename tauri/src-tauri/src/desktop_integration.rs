@@ -34,6 +34,14 @@ fn desktop_entry(appimage_path: &Path) -> String {
     )
 }
 
+fn write_if_changed(path: &Path, contents: &[u8]) -> Result<(), String> {
+    // Avoid waking launcher and icon watchers on every unchanged launch.
+    if fs::read(path).is_ok_and(|existing| existing == contents) {
+        return Ok(());
+    }
+    fs::write(path, contents).map_err(|error| error.to_string())
+}
+
 fn install_appimage_desktop_entry(
     data_home: &Path,
     appimage_path: &Path,
@@ -45,8 +53,8 @@ fn install_appimage_desktop_entry(
 
     fs::create_dir_all(&applications_dir).map_err(|error| error.to_string())?;
     fs::create_dir_all(&icon_dir).map_err(|error| error.to_string())?;
-    fs::write(&icon_path, ICON_BYTES).map_err(|error| error.to_string())?;
-    fs::write(&launcher_path, desktop_entry(appimage_path)).map_err(|error| error.to_string())?;
+    write_if_changed(&icon_path, ICON_BYTES)?;
+    write_if_changed(&launcher_path, desktop_entry(appimage_path).as_bytes())?;
 
     Ok(launcher_path)
 }

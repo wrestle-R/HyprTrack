@@ -227,8 +227,10 @@ fn install_collector_script() -> Result<PathBuf, String> {
         let mut permissions = fs::metadata(&script_path)
             .map_err(|error| error.to_string())?
             .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&script_path, permissions).map_err(|error| error.to_string())?;
+        if permissions.mode() & 0o7777 != 0o755 {
+            permissions.set_mode(0o755);
+            fs::set_permissions(&script_path, permissions).map_err(|error| error.to_string())?;
+        }
     }
 
     Ok(script_path)
