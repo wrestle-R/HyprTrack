@@ -137,8 +137,19 @@ let cachedPreferences = DEFAULT_PREFERENCES
 export function getPreferencesSnapshot() {
   const raw = localStorage.getItem(PREFERENCES_KEY)
   if (raw !== cachedRaw) {
+    const next = parsePreferences(raw)
+    // Only compare on a storage change. Unrelated appearance changes should
+    // neither refetch reports nor replace an editor's unchanged inputs.
+    cachedPreferences = {
+      ...next,
+      mappingRules: JSON.stringify(next.mappingRules) === JSON.stringify(cachedPreferences.mappingRules)
+        ? cachedPreferences.mappingRules
+        : next.mappingRules,
+      keybindings: JSON.stringify(next.keybindings) === JSON.stringify(cachedPreferences.keybindings)
+        ? cachedPreferences.keybindings
+        : next.keybindings,
+    }
     cachedRaw = raw
-    cachedPreferences = parsePreferences(raw)
   }
   return cachedPreferences
 }
