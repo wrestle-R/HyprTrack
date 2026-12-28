@@ -1,7 +1,7 @@
 use chrono::{DateTime, Datelike, Duration, FixedOffset, SubsecRound, TimeZone, Timelike, Utc};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
 
 const RANGE_TODAY: &str = "today";
@@ -20,8 +20,7 @@ pub struct EffectiveRange {
 struct ActivitySample {
     sampled_at: DateTime<FixedOffset>,
     ended_at: Option<DateTime<FixedOffset>>,
-    app_class: Rc<str>,
-    window_title: Rc<str>,
+    labels: Rc<DisplayLabels>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -119,36 +118,61 @@ fn prepare_rules(rules: &[MappingRule]) -> Vec<PreparedRule<'_>> {
     prepared
 }
 
+// The app and title always travel together, including in the group key.
+#[derive(Hash, PartialEq, Eq)]
+struct DisplayLabels {
+    app_class: String,
+    window_title: String,
+}
+
 struct CachedLabels {
     class: String,
     title: String,
     full: Option<String>,
-    labels: (Rc<str>, Rc<str>),
+    labels: (Rc<DisplayLabels>, bool),
 }
 
 // Windows often regain focus with the same title. Limit both the number
 // of entries and the size of retained keys. Each query owns its rules.
 struct LabelCache<'a> {
     rules: Vec<PreparedRule<'a>>,
+    app: Option<&'a str>,
+    search: &'a str,
     slots: [Option<CachedLabels>; 128],
     consecutive_misses: usize,
 }
 
 impl<'a> LabelCache<'a> {
-    fn new(rules: &'a [MappingRule]) -> Self {
+    fn new(rules: &'a [MappingRule], filter: Option<&ActivityFilter<'a>>) -> Self {
         Self {
             rules: prepare_rules(rules),
+            app: filter.and_then(|f| f.app),
+            search: filter.map_or("", |f| f.search),
             slots: [const { None }; 128],
             consecutive_misses: 0,
         }
     }
 
-    fn resolve(&mut self, class: &str, title: &str, full: Option<&str>) -> (Rc<str>, Rc<str>) {
+    fn resolve(
+        &mut self,
+        class: &str,
+        title: &str,
+        full: Option<&str>,
+    ) -> (Rc<DisplayLabels>, bool) {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let normalize = || {
             let (app, label) =
                 normalize_display_labels_with_mappings(class, title, full, &self.rules);
-            (Rc::from(app), Rc::from(label))
+            // These filters are fixed for the lifetime of this query.
+            let matches = self.app.is_none_or(|filter| filter == app)
+                && matches_search(&app, &label, self.search);
+            (
+                Rc::new(DisplayLabels {
+                    app_class: app,
+                    window_title: label,
+                }),
+                matches,
+            )
         };
         // Stop copying keys if a full cache worth of titles yielded no reuse.
         if self.consecutive_misses == self.slots.len()
@@ -483,7 +507,7 @@ fn parse_time(value: &str) -> Result<DateTime<FixedOffset>, String> {
 }
 
 fn format_seconds(value: DateTime<FixedOffset>) -> String {
-    value.format("%Y-%m-%dT%H:%M:%S%:z").to_string()
+    value.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
 }
 
 fn open_database(database_path: &str) -> Result<Connection, String> {
@@ -496,26 +520,8 @@ fn open_database(database_path: &str) -> Result<Connection, String> {
         .busy_timeout(std::time::Duration::from_secs(3))
         .map_err(|error| error.to_string())?;
     connection
-        .execute_batch("BEGIN DEFERRED")
+        .execute_batch("PRAGMA cache_size = -256; BEGIN DEFERRED")
         .map_err(|error| error.to_string())?;
-
-    let mut statement = connection
-        .prepare("PRAGMA table_info(activity_samples)")
-        .map_err(|error| error.to_string())?;
-    let columns = statement
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|error| error.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())?;
-    let required = ["sampled_at", "app_class", "window_title"];
-    if columns.is_empty()
-        || required
-            .iter()
-            .any(|column| !columns.iter().any(|candidate| candidate == column))
-    {
-        return Err("The activity database schema is not supported.".into());
-    }
-    drop(statement);
 
     Ok(connection)
 }
@@ -568,7 +574,11 @@ fn read_samples(
     range: &EffectiveRange,
     mapping_rules: &[MappingRule],
 ) -> Result<Vec<ActivitySample>, String> {
-    query_samples(connection, range, mapping_rules, None)
+    let mut samples = Vec::new();
+    query_samples(connection, range, mapping_rules, None, |sample| {
+        samples.push(sample)
+    })?;
+    Ok(samples)
 }
 
 fn matches_search(app: &str, title: &str, search: &str) -> bool {
@@ -578,6 +588,7 @@ fn matches_search(app: &str, title: &str, search: &str) -> bool {
 }
 
 struct ActivityFilter<'a> {
+    stop_on_disorder: bool,
     ordered: bool,
     app: Option<&'a str>,
     search: &'a str,
@@ -592,7 +603,8 @@ fn query_samples(
     range: &EffectiveRange,
     mapping_rules: &[MappingRule],
     mut activity: Option<&mut ActivityFilter<'_>>,
-) -> Result<Vec<ActivitySample>, String> {
+    mut observe: impl FnMut(ActivitySample),
+) -> Result<(), String> {
     let mut statement = connection
         .prepare("PRAGMA table_info(activity_samples)")
         .map_err(|error| error.to_string())?;
@@ -601,6 +613,14 @@ fn query_samples(
         .map_err(|error| error.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
+    let required = ["sampled_at", "app_class", "window_title"];
+    if columns.is_empty()
+        || required
+            .iter()
+            .any(|column| !columns.iter().any(|candidate| candidate == column))
+    {
+        return Err("The activity database schema is not supported.".into());
+    }
     let has_intervals = columns.iter().any(|column| column == "ended_at")
         && columns.iter().any(|column| column == "last_seen_at");
 
@@ -640,13 +660,12 @@ fn query_samples(
     let mut rows = statement
         .query([format_seconds(range.start), format_seconds(range.end)])
         .map_err(|error| error.to_string())?;
-    let mut labels = LabelCache::new(mapping_rules);
+    let mut labels = LabelCache::new(mapping_rules, activity.as_deref());
     // Adjacent sessions often share an exact timestamp. Keep the original
     // spelling as the key so offsets and fractional seconds stay intact.
     let mut previous_end = String::new();
     let mut previous_time = None;
     let mut previous_start = i64::MIN;
-    let mut samples = Vec::new();
     while let Some(row) = rows.next().map_err(|error| error.to_string())? {
         // Borrow SQLite text until the cursor advances. The caches own
         // the keys they need to compare against later rows.
@@ -691,7 +710,7 @@ fn query_samples(
             continue;
         }
 
-        let (app_class, window_title) = labels.resolve(app_class, window_title, window_full);
+        let (display, matches) = labels.resolve(app_class, window_title, window_full);
 
         if let Some(filter) = activity.as_deref_mut() {
             // The hour and app dropdown cover all rows, before filtering.
@@ -707,28 +726,28 @@ fn query_samples(
                 filter.hour_minutes +=
                     (clipped_end.timestamp_millis() - from.timestamp_millis()) as f64 / 60_000.0;
             }
-            if !filter.classes.contains(app_class.as_ref()) {
-                filter.classes.insert(app_class.to_string());
+            if !filter.classes.contains(&display.app_class) {
+                filter.classes.insert(display.app_class.clone());
             }
-            if filter.app.is_some_and(|app| app != app_class.as_ref())
-                || !matches_search(&app_class, &window_title, filter.search)
-            {
+            if !matches {
                 continue;
             }
             let start = clipped_start.timestamp_millis();
             filter.ordered &= start >= previous_start;
+            if !filter.ordered && filter.stop_on_disorder {
+                break;
+            }
             previous_start = start;
         }
 
-        samples.push(ActivitySample {
+        observe(ActivitySample {
             sampled_at: clipped_start,
             ended_at: Some(clipped_end),
-            app_class,
-            window_title,
+            labels: display,
         });
     }
 
-    Ok(samples)
+    Ok(())
 }
 
 impl ActivitySample {
@@ -754,13 +773,18 @@ fn samples_by_time(samples: &[ActivitySample]) -> Vec<&ActivitySample> {
 }
 
 fn continues_session(previous: &ActivitySample, current: &ActivitySample) -> bool {
-    if previous.app_class != current.app_class || previous.window_title != current.window_title {
+    if previous.labels != current.labels {
         return false;
     }
-    let end = previous.end();
-    // Session boundaries have always used the preceding end at second precision.
-    let end_millis = end.timestamp_millis().div_euclid(1000) * 1000;
-    current.sampled_at.timestamp_millis() - end_millis <= 90_000
+    within_session_gap(
+        previous.end().timestamp_millis(),
+        current.sampled_at.timestamp_millis(),
+    )
+}
+
+fn within_session_gap(end: i64, start: i64) -> bool {
+    // Session boundaries use the preceding end at second precision.
+    start - end.div_euclid(1000) * 1000 <= 90_000
 }
 
 fn session_minutes(group: &[impl std::borrow::Borrow<ActivitySample>]) -> f64 {
@@ -777,8 +801,8 @@ fn session_from_group(group: &[impl std::borrow::Borrow<ActivitySample>]) -> Act
     ActivitySession {
         start_at: format_seconds(first.sampled_at),
         end_at: format_seconds(end),
-        app_class: first.app_class.to_string(),
-        window_title: first.window_title.to_string(),
+        app_class: first.labels.app_class.clone(),
+        window_title: first.labels.window_title.clone(),
         duration_minutes: session_minutes(group),
         sample_count: group.len(),
     }
@@ -803,8 +827,8 @@ fn insight_session<'a>(
     InsightSession {
         start_at: first.sampled_at.trunc_subsecs(0),
         end_at: last.end().trunc_subsecs(0),
-        app_class: &first.app_class,
-        window_title: &first.window_title,
+        app_class: &first.labels.app_class,
+        window_title: &first.labels.window_title,
         duration_minutes,
     }
 }
@@ -1213,38 +1237,30 @@ fn build_highlights(
     }
 }
 
-struct ApplicationMinutes<'a> {
-    first: &'a ActivitySample,
+struct ApplicationMinutes {
+    labels: Rc<DisplayLabels>,
     last_seen: DateTime<FixedOffset>,
     minutes: f64,
 }
 
 #[derive(Default)]
-struct ApplicationGroups<'a> {
-    entries: Vec<ApplicationMinutes<'a>>,
-    positions: HashMap<(&'a str, &'a str), usize>,
+struct ApplicationGroups {
+    entries: Vec<ApplicationMinutes>,
+    positions: HashMap<Rc<DisplayLabels>, usize>,
 }
 
-impl<'a> ApplicationGroups<'a> {
-    #[inline]
-    fn add(
-        &mut self,
-        sample: &'a ActivitySample,
-        end: DateTime<FixedOffset>,
-        minutes: f64,
-    ) -> usize {
-        let position = *self
-            .positions
-            .entry((sample.app_class.as_ref(), sample.window_title.as_ref()))
-            .or_insert_with(|| {
-                let index = self.entries.len();
-                self.entries.push(ApplicationMinutes {
-                    first: sample,
-                    last_seen: end,
-                    minutes: 0.0,
-                });
-                index
+impl ApplicationGroups {
+    fn add(&mut self, sample: &ActivitySample, end: DateTime<FixedOffset>, minutes: f64) -> usize {
+        let key = sample.labels.clone();
+        let position = *self.positions.entry(key).or_insert_with(|| {
+            let index = self.entries.len();
+            self.entries.push(ApplicationMinutes {
+                labels: sample.labels.clone(),
+                last_seen: end,
+                minutes: 0.0,
             });
+            index
+        });
         let usage = &mut self.entries[position];
         usage.minutes += minutes;
         usage.last_seen = end;
@@ -1252,7 +1268,8 @@ impl<'a> ApplicationGroups<'a> {
     }
 }
 
-fn group_application_minutes(samples: &[ActivitySample]) -> ApplicationGroups<'_> {
+#[cfg(test)]
+fn group_application_minutes(samples: &[ActivitySample]) -> ApplicationGroups {
     let mut groups = ApplicationGroups::default();
     for sample in samples {
         let end = sample.end();
@@ -1261,74 +1278,101 @@ fn group_application_minutes(samples: &[ActivitySample]) -> ApplicationGroups<'_
     groups
 }
 
-fn build_applications(samples: &[ActivitySample], search: &str) -> Vec<ApplicationUsage> {
-    let mut ordered = true;
-    let mut last_time = i64::MIN;
-    let mut groups = ApplicationGroups::default();
-    let mut counts = Vec::new();
-    let mut total_minutes = -0.0;
-    let mut previous = None;
-    for sample in samples {
-        let minutes = sample_minutes(sample);
-        total_minutes += minutes;
-        let position = groups.add(sample, sample.end(), minutes);
-        if position == counts.len() {
-            counts.push(0);
-        }
-        let time = sample.sampled_at.timestamp_millis();
-        ordered &= time >= last_time;
-        last_time = time;
-        if ordered && previous.is_none_or(|prior| !continues_session(prior, sample)) {
-            counts[position] = (counts[position] + 1).min(5);
-        }
-        previous = Some(sample);
-    }
-    let ApplicationGroups { entries, positions } = groups;
-    // Mixed offsets may need a stable sort for sessions only. Keep totals and
-    // last_seen in database order, including their original rounding.
-    if !ordered {
-        counts.fill(0);
-        for group in samples_by_time(samples).chunk_by(|a, b| continues_session(a, b)) {
-            let first = group[0];
-            let position = positions[&(first.app_class.as_ref(), first.window_title.as_ref())];
-            counts[position] = (counts[position] + 1).min(5);
-        }
-    }
-
-    drop(positions);
-    let mut applications = entries
-        .into_iter()
-        .zip(counts)
-        // Filter after grouping so shares and session boundaries still reflect
-        // the entire history. Only format and sort visible applications.
-        .filter(|(usage, _)| {
-            matches_search(&usage.first.app_class, &usage.first.window_title, search)
-        })
-        .map(|(usage, session_count)| ApplicationUsage {
-            window_title: usage.first.window_title.to_string(),
-            app_class: usage.first.app_class.to_string(),
-            minutes: round_minutes(usage.minutes),
-            share: if total_minutes == 0.0 {
-                0.0
-            } else {
-                ((usage.minutes / total_minutes) * 10_000.0).round() / 100.0
-            },
-            session_count,
-            last_seen: format_seconds(usage.last_seen),
-        })
-        .collect::<Vec<_>>();
-
-    applications.sort_by(|left, right| {
-        right
-            .minutes
-            .partial_cmp(&left.minutes)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| left.window_title.cmp(&right.window_title))
-    });
-    applications
+// Totals and last_seen follow database order. Session boundaries must
+// follow chronological order, so retain just the sort keys and group IDs.
+struct AppInterval {
+    start: i64,
+    end: i64,
+    group: usize,
 }
 
-fn rank_applications(groups: ApplicationGroups<'_>) -> (Vec<RankedApplication>, f64) {
+struct ApplicationReport {
+    groups: ApplicationGroups,
+    intervals: Vec<AppInterval>,
+    total_minutes: f64,
+}
+
+impl ApplicationReport {
+    fn new() -> Self {
+        Self {
+            groups: ApplicationGroups::default(),
+            intervals: Vec::new(),
+            total_minutes: -0.0,
+        }
+    }
+
+    fn add(&mut self, sample: &ActivitySample) {
+        let minutes = sample_minutes(sample);
+        self.total_minutes += minutes;
+        self.intervals.push(AppInterval {
+            start: sample.sampled_at.timestamp_millis(),
+            end: sample.end().timestamp_millis(),
+            group: self.groups.add(sample, sample.end(), minutes),
+        });
+    }
+
+    fn finish(self, search: &str) -> Vec<ApplicationUsage> {
+        let Self {
+            groups,
+            mut intervals,
+            total_minutes,
+        } = self;
+        let ApplicationGroups { entries, positions } = groups;
+        drop(positions);
+        if !intervals.is_sorted_by_key(|row| row.start) {
+            intervals.sort_by_key(|row| row.start);
+        }
+        let mut counts = vec![0; entries.len()];
+        for group in
+            intervals.chunk_by(|a, b| a.group == b.group && within_session_gap(a.end, b.start))
+        {
+            let count = &mut counts[group[0].group];
+            *count = (*count + 1).min(5);
+        }
+        drop(intervals);
+        let mut applications = entries
+            .into_iter()
+            .zip(counts)
+            // Filter after grouping so shares and session boundaries still reflect
+            // the entire history. Only format and sort visible applications.
+            .filter(|(usage, _)| {
+                matches_search(&usage.labels.app_class, &usage.labels.window_title, search)
+            })
+            .map(|(usage, session_count)| ApplicationUsage {
+                window_title: usage.labels.window_title.clone(),
+                app_class: usage.labels.app_class.clone(),
+                minutes: round_minutes(usage.minutes),
+                share: if total_minutes == 0.0 {
+                    0.0
+                } else {
+                    ((usage.minutes / total_minutes) * 10_000.0).round() / 100.0
+                },
+                session_count,
+                last_seen: format_seconds(usage.last_seen),
+            })
+            .collect::<Vec<_>>();
+
+        applications.sort_by(|left, right| {
+            right
+                .minutes
+                .partial_cmp(&left.minutes)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| left.window_title.cmp(&right.window_title))
+        });
+        applications
+    }
+}
+
+#[cfg(test)]
+fn build_applications(samples: &[ActivitySample], search: &str) -> Vec<ApplicationUsage> {
+    let mut report = ApplicationReport::new();
+    for sample in samples {
+        report.add(sample);
+    }
+    report.finish(search)
+}
+
+fn rank_applications(groups: ApplicationGroups) -> (Vec<RankedApplication>, f64) {
     // Release the lookup table before the stable sort allocates its scratch space.
     let mut applications = groups.entries;
     drop(groups.positions);
@@ -1340,98 +1384,132 @@ fn rank_applications(groups: ApplicationGroups<'_>) -> (Vec<RankedApplication>, 
         right
             .minutes
             .total_cmp(&left.minutes)
-            .then_with(|| left.first.window_title.cmp(&right.first.window_title))
+            .then_with(|| left.labels.window_title.cmp(&right.labels.window_title))
     });
     let total_minutes = applications.iter().map(|usage| usage.minutes).sum();
     let top_five = applications
         .into_iter()
         .take(5)
         .map(|usage| RankedApplication {
-            window_title: usage.first.window_title.to_string(),
-            app_class: usage.first.app_class.to_string(),
+            window_title: usage.labels.window_title.clone(),
+            app_class: usage.labels.app_class.clone(),
             minutes: usage.minutes,
         })
         .collect();
     (top_five, total_minutes)
 }
 
-fn build_timeline(samples: &[ActivitySample], range: &EffectiveRange) -> Vec<TimelinePoint> {
-    let hourly = range.key == RANGE_TODAY;
-    let step = if hourly {
-        Duration::hours(1)
-    } else {
-        Duration::days(1)
-    };
-    let count = bucket_count(range);
-    let mut points = Vec::with_capacity(count);
-    // RFC3339 strings with different offsets can sort out of time order.
-    // Only stop early when the parsed starts are actually chronological.
-    let ordered = samples.is_sorted_by_key(|sample| sample.sampled_at);
-    let mut remaining = samples;
-
-    for index in 0..count {
-        let start = range.start + step * index as i32;
-        let end = start + step;
-        let mut apps = ApplicationGroups::default();
-        // Match Iterator::sum for an empty bucket.
-        let mut minutes = -0.0;
-
-        // Retire only an expired prefix. An earlier interval may outlast
-        // later ones and must still contribute to the next bucket.
-        while let Some(sample) = remaining.first() {
-            if sample.end() > start {
-                break;
-            }
-            remaining = &remaining[1..];
-        }
-        for sample in remaining {
-            if ordered && sample.sampled_at >= end {
-                break;
-            }
-            let from = sample.sampled_at.max(start);
-            let until = sample.end().min(end);
-            if from >= until {
-                continue;
-            }
-            let overlap = (until.timestamp_millis() - from.timestamp_millis()) as f64 / 60_000.0;
-            minutes += overlap;
-            if !hourly {
-                apps.add(sample, until, overlap);
-            }
-        }
-        let label = if index == count - 1 {
-            range.end.format("%-d %b · %-I:%M %P").to_string()
-        } else if hourly {
-            format!("{index:02}:00")
-        } else {
-            start.format("%b %-d").to_string()
-        };
-        points.push(TimelinePoint {
-            bucket: start
-                .format(if hourly { "%Y-%m-%dT%H" } else { "%Y-%m-%d" })
-                .to_string(),
-            label,
-            minutes: round_minutes(minutes),
-            top_applications: if hourly {
-                Vec::new()
-            } else {
-                rank_applications(apps).0
-            },
-        });
-    }
-    points
+struct TimelineBucket {
+    start: DateTime<FixedOffset>,
+    end: DateTime<FixedOffset>,
+    minutes: f64,
+    apps: ApplicationGroups,
 }
 
-fn read_activity_history(
+struct Timeline {
+    hourly: bool,
+    buckets: Vec<TimelineBucket>,
+}
+
+impl Timeline {
+    fn new(range: &EffectiveRange) -> Self {
+        let hourly = range.key == RANGE_TODAY;
+        let step = if hourly {
+            Duration::hours(1)
+        } else {
+            Duration::days(1)
+        };
+        let buckets = (0..bucket_count(range))
+            .map(|index| {
+                let start = range.start + step * index as i32;
+                TimelineBucket {
+                    start,
+                    end: start + step,
+                    minutes: -0.0,
+                    apps: ApplicationGroups::default(),
+                }
+            })
+            .collect();
+        Self { hourly, buckets }
+    }
+
+    fn add(&mut self, sample: &ActivitySample) {
+        // Bucket ends are sorted even when imported samples have mixed offsets.
+        // Visit only the overlapping buckets, preserving SQLite order within each.
+        let first = self
+            .buckets
+            .partition_point(|bucket| bucket.end <= sample.sampled_at);
+        for bucket in &mut self.buckets[first..] {
+            if bucket.start >= sample.end() {
+                break;
+            }
+            let from = sample.sampled_at.max(bucket.start);
+            let until = sample.end().min(bucket.end);
+            let overlap = (until.timestamp_millis() - from.timestamp_millis()) as f64 / 60_000.0;
+            bucket.minutes += overlap;
+            if !self.hourly {
+                bucket.apps.add(sample, until, overlap);
+            }
+        }
+    }
+
+    fn finish(self, range: &EffectiveRange) -> Vec<TimelinePoint> {
+        let count = self.buckets.len();
+        self.buckets
+            .into_iter()
+            .enumerate()
+            .map(|(index, bucket)| {
+                let label = if index == count - 1 {
+                    range.end.format("%-d %b · %-I:%M %P").to_string()
+                } else if self.hourly {
+                    format!("{index:02}:00")
+                } else {
+                    bucket.start.format("%b %-d").to_string()
+                };
+                TimelinePoint {
+                    bucket: bucket
+                        .start
+                        .format(if self.hourly {
+                            "%Y-%m-%dT%H"
+                        } else {
+                            "%Y-%m-%d"
+                        })
+                        .to_string(),
+                    label,
+                    minutes: round_minutes(bucket.minutes),
+                    top_applications: if self.hourly {
+                        Vec::new()
+                    } else {
+                        rank_applications(bucket.apps).0
+                    },
+                }
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+fn build_timeline(samples: &[ActivitySample], range: &EffectiveRange) -> Vec<TimelinePoint> {
+    let mut timeline = Timeline::new(range);
+    for sample in samples {
+        timeline.add(sample);
+    }
+    timeline.finish(range)
+}
+
+fn visit_activity_history(
     connection: &Connection,
     range: &EffectiveRange,
     mapping_rules: &[MappingRule],
     app: Option<&str>,
     search: &str,
-) -> Result<(Vec<ActivitySample>, Vec<String>, LastHourCoverage, bool), String> {
+    stop_on_disorder: bool,
+    observe: impl FnMut(ActivitySample),
+) -> Result<Option<(Vec<String>, LastHourCoverage, bool)>, String> {
     let window_start = range.end - Duration::minutes(60);
     let mut filter = ActivityFilter {
         ordered: true,
+        stop_on_disorder,
         app,
         search,
         classes: BTreeSet::new(),
@@ -1440,17 +1518,20 @@ fn read_activity_history(
         // Match the signed zero returned by an empty f64 iterator sum.
         hour_minutes: -0.0,
     };
-    let samples = query_samples(connection, range, mapping_rules, Some(&mut filter))?;
+    query_samples(connection, range, mapping_rules, Some(&mut filter), observe)?;
+    if stop_on_disorder && !filter.ordered {
+        return Ok(None);
+    }
     // During the first hour of the day, Today omits part of the window.
     if range.start > window_start {
         let full_hour = EffectiveRange {
             start: window_start,
             ..range.clone()
         };
-        filter.hour_minutes = read_samples(connection, &full_hour, &[])?
-            .iter()
-            .map(sample_minutes)
-            .sum();
+        filter.hour_minutes = -0.0;
+        query_samples(connection, &full_hour, &[], None, |sample| {
+            filter.hour_minutes += sample_minutes(&sample);
+        })?;
     }
     let tracked_minutes = round_minutes(filter.hour_minutes);
     let coverage = LastHourCoverage {
@@ -1460,12 +1541,32 @@ fn read_activity_history(
         window_start: filter.hour_bound,
         window_end: format_seconds(range.end),
     };
-    Ok((
-        samples,
+    Ok(Some((
         filter.classes.into_iter().collect(),
         coverage,
         filter.ordered,
-    ))
+    )))
+}
+
+fn read_activity_history(
+    connection: &Connection,
+    range: &EffectiveRange,
+    mapping_rules: &[MappingRule],
+    app: Option<&str>,
+    search: &str,
+) -> Result<(Vec<ActivitySample>, Vec<String>, LastHourCoverage, bool), String> {
+    let mut samples = Vec::new();
+    let (classes, coverage, ordered) = visit_activity_history(
+        connection,
+        range,
+        mapping_rules,
+        app,
+        search,
+        false,
+        |sample| samples.push(sample),
+    )?
+    .expect("full collection never stops early");
+    Ok((samples, classes, coverage, ordered))
 }
 
 fn calculate_streak(connection: &Connection, end: &DateTime<FixedOffset>) -> Result<usize, String> {
@@ -1482,7 +1583,7 @@ fn calculate_streak(connection: &Connection, end: &DateTime<FixedOffset>) -> Res
         days.push(day);
         // RFC3339 uses a date prefix, so the bare date bounds the search to
         // previous days. This lets SQLite seek past every row on this day.
-        before = day.format("%Y-%m-%d").to_string();
+        before = day.to_string();
     }
     let has_archive: bool = connection
         .query_row(
@@ -1531,12 +1632,19 @@ pub fn read_overview(
 ) -> Result<OverviewData, String> {
     let connection = open_database(database_path)?;
     let range = resolve_range(range_key)?;
-    let samples = read_samples(&connection, &range, mapping_rules)?;
-    let (applications, application_minutes) =
-        rank_applications(group_application_minutes(&samples));
-    let tracked_minutes = round_minutes(samples.iter().map(sample_minutes).sum());
+    let mut groups = ApplicationGroups::default();
+    let mut timeline = Timeline::new(&range);
+    let mut tracked_minutes = -0.0;
+    query_samples(&connection, &range, mapping_rules, None, |sample| {
+        let minutes = sample_minutes(&sample);
+        tracked_minutes += minutes;
+        groups.add(&sample, sample.end(), minutes);
+        timeline.add(&sample);
+    })?;
+    let (applications, application_minutes) = rank_applications(groups);
+    let tracked_minutes = round_minutes(tracked_minutes);
     let streak_days = calculate_streak(&connection, &range.end)?;
-    let timeline = build_timeline(&samples, &range);
+    let timeline = timeline.finish(&range);
     let latest_sample_at = connection
         .query_row("SELECT MAX(sampled_at) FROM activity_samples", [], |row| {
             row.get::<_, Option<String>>(0)
@@ -1656,6 +1764,28 @@ pub fn read_insights(
     Ok(data)
 }
 
+// Keep just the newest sessions needed for the requested page. The
+// interval retains its first start and the most recent end, just as
+// session_from_group does. Accumulate minutes in chronological order.
+struct PendingSession {
+    interval: ActivitySample,
+    minutes: f64,
+    count: usize,
+}
+
+impl PendingSession {
+    fn finish(self) -> ActivitySession {
+        ActivitySession {
+            start_at: format_seconds(self.interval.sampled_at),
+            end_at: format_seconds(self.interval.end()),
+            app_class: self.interval.labels.app_class.clone(),
+            window_title: self.interval.labels.window_title.clone(),
+            duration_minutes: self.minutes,
+            sample_count: self.count,
+        }
+    }
+}
+
 fn activity_page(
     samples: &[impl std::borrow::Borrow<ActivitySample>],
     page: usize,
@@ -1688,21 +1818,70 @@ pub fn read_activity(
     let connection = open_database(database_path)?;
     let range = resolve_range(range_key)?;
     let normalized_search = search.unwrap_or_default().trim().to_lowercase();
-    let (samples, app_classes, last_hour_coverage, ordered) = read_activity_history(
-        &connection,
-        &range,
-        mapping_rules,
-        app.as_deref(),
-        &normalized_search,
-    )?;
     let page = page.max(1);
-    // Most histories are already chronological. Mixed offsets can put SQL
-    // text order out of sync with timestamps, so keep the stable fallback.
-    let (paged, total_items) = if ordered {
-        activity_page(&samples, page, page_size)
+    let keep = page.saturating_mul(page_size);
+    let mut recent = VecDeque::<PendingSession>::new();
+    let mut total = 0;
+    // For deep pages the ring would retain most of the history anyway.
+    let streamed = if (1..=1024).contains(&keep) {
+        visit_activity_history(
+            &connection,
+            &range,
+            mapping_rules,
+            app.as_deref(),
+            &normalized_search,
+            true,
+            |sample| {
+                let minutes = sample_minutes(&sample);
+                if let Some(last) = recent.back_mut() {
+                    if continues_session(&last.interval, &sample) {
+                        last.interval.ended_at = sample.ended_at;
+                        last.count += 1;
+                        last.minutes = round_minutes(last.minutes + minutes);
+                        return;
+                    }
+                }
+                if recent.len() == keep {
+                    recent.pop_front();
+                }
+                recent.push_back(PendingSession {
+                    interval: sample,
+                    minutes: round_minutes(minutes),
+                    count: 1,
+                });
+                total += 1;
+            },
+        )?
     } else {
-        activity_page(&samples_by_time(&samples), page, page_size)
+        None
     };
+    let (paged, total_items, app_classes, last_hour_coverage) =
+        if let Some((classes, coverage, _)) = streamed {
+            let paged = recent
+                .into_iter()
+                .rev()
+                .skip(keep - page_size)
+                .map(PendingSession::finish)
+                .collect();
+            (paged, total, classes, coverage)
+        } else {
+            // SQL text order can differ from chronological order for imported
+            // timestamps. Discard the partial page and reread the same snapshot.
+            drop(recent);
+            let (samples, classes, coverage, ordered) = read_activity_history(
+                &connection,
+                &range,
+                mapping_rules,
+                app.as_deref(),
+                &normalized_search,
+            )?;
+            let (paged, total) = if ordered {
+                activity_page(&samples, page, page_size)
+            } else {
+                activity_page(&samples_by_time(&samples), page, page_size)
+            };
+            (paged, total, classes, coverage)
+        };
     let total_pages = total_items.max(1).div_ceil(page_size.max(1));
 
     Ok(ActivityData {
@@ -1727,9 +1906,12 @@ pub fn read_applications(
 ) -> Result<ApplicationsData, String> {
     let connection = open_database(database_path)?;
     let range = resolve_range(range_key)?;
-    let samples = read_samples(&connection, &range, mapping_rules)?;
+    let mut report = ApplicationReport::new();
+    query_samples(&connection, &range, mapping_rules, None, |sample| {
+        report.add(&sample)
+    })?;
     let normalized_search = search.unwrap_or_default().trim().to_lowercase();
-    let items = build_applications(&samples, &normalized_search);
+    let items = report.finish(&normalized_search);
 
     Ok(ApplicationsData {
         range: range_payload(&range),
@@ -1743,6 +1925,13 @@ mod tests {
     use crate::storage::initialize_database;
     use rusqlite::Connection;
     use tempfile::tempdir;
+
+    fn labels(app: &str, title: &str) -> Rc<DisplayLabels> {
+        Rc::new(DisplayLabels {
+            app_class: app.into(),
+            window_title: title.into(),
+        })
+    }
 
     fn build_insight_sessions(samples: &[ActivitySample]) -> Vec<InsightSession<'_>> {
         samples_by_time(samples)
@@ -1782,8 +1971,7 @@ mod tests {
             [("a", 0, 15), ("b", 15, 16), ("a", 16, 31)].map(|(app, from, until)| ActivitySample {
                 sampled_at: start + Duration::minutes(from),
                 ended_at: Some(start + Duration::minutes(until)),
-                app_class: app.into(),
-                window_title: app.into(),
+                labels: labels(app, app),
             });
         let mut charts = InsightCharts::default();
         let quality = summarize_sessions(&samples, 15.0, |session| charts.observe(session, 15.0));
@@ -1813,8 +2001,7 @@ mod tests {
         .map(|(app, start, end)| ActivitySample {
             sampled_at: parse_time(&format!("2026-06-14T{start}+05:30")).unwrap(),
             ended_at: Some(parse_time(&format!("2026-06-14T{end}+05:30")).unwrap()),
-            app_class: app.into(),
-            window_title: app.into(),
+            labels: labels(app, app),
         });
         let sessions = build_insight_sessions(&samples);
         let quality = calculate_focus_quality(sessions.iter().copied(), 0.0);
@@ -1883,8 +2070,7 @@ mod tests {
         .map(|(app, extra_ms)| ActivitySample {
             sampled_at: start,
             ended_at: Some(start + Duration::milliseconds(60_000 + extra_ms)),
-            app_class: app.into(),
-            window_title: "Same".into(),
+            labels: labels(app, "Same"),
         });
         let (ranked, total) = rank_applications(group_application_minutes(&samples));
         assert_eq!(total, 6.0);
@@ -2012,8 +2198,7 @@ mod tests {
         let interval = |name: &str, from, until| ActivitySample {
             sampled_at: start + Duration::minutes(from),
             ended_at: Some(start + Duration::minutes(until)),
-            app_class: name.into(),
-            window_title: name.into(),
+            labels: labels(name, name),
         };
         let mut samples = [
             interval("long", 1380, 1500),
@@ -2042,8 +2227,7 @@ mod tests {
         let samples = vec![ActivitySample {
             sampled_at: parse_time("2026-06-10T09:00:00+05:30").unwrap(),
             ended_at: Some(parse_time("2026-06-10T10:00:00+05:30").unwrap()),
-            app_class: "code".into(),
-            window_title: "VS Code".into(),
+            labels: labels("code", "VS Code"),
         }];
 
         let timeline = build_timeline(&samples, &range);
@@ -2068,20 +2252,17 @@ mod tests {
             ActivitySample {
                 sampled_at: parse_time("2026-06-10T09:00:00+05:30").unwrap(),
                 ended_at: Some(parse_time("2026-06-10T10:00:00+05:30").unwrap()),
-                app_class: "code".into(),
-                window_title: "VS Code".into(),
+                labels: labels("code", "VS Code"),
             },
             ActivitySample {
                 sampled_at: parse_time("2026-06-10T10:00:00+05:30").unwrap(),
                 ended_at: Some(parse_time("2026-06-10T10:45:00+05:30").unwrap()),
-                app_class: "zen".into(),
-                window_title: "GitHub".into(),
+                labels: labels("zen", "GitHub"),
             },
             ActivitySample {
                 sampled_at: parse_time("2026-06-10T11:00:00+05:30").unwrap(),
                 ended_at: Some(parse_time("2026-06-10T11:10:00+05:30").unwrap()),
-                app_class: "terminal".into(),
-                window_title: "Terminal".into(),
+                labels: labels("terminal", "Terminal"),
             },
         ];
 
@@ -2106,8 +2287,7 @@ mod tests {
         let samples = [ActivitySample {
             sampled_at: parse_time("2026-06-10T23:50:00+05:30").unwrap(),
             ended_at: Some(parse_time("2026-06-11T00:20:00+05:30").unwrap()),
-            app_class: "code".into(),
-            window_title: "VS Code".into(),
+            labels: labels("code", "VS Code"),
         }];
         let trend = build_focus_trend(
             &samples,
@@ -2149,8 +2329,7 @@ mod tests {
         let samples = [ActivitySample {
             sampled_at: start,
             ended_at: Some(start + Duration::minutes(105)),
-            app_class: "code".into(),
-            window_title: "Editor".into(),
+            labels: labels("code", "Editor"),
         }];
         let sessions = build_insight_sessions(&samples);
         let cells = build_rhythm(&samples, &charts(&sessions, 25.0).focused, &range);
@@ -2171,8 +2350,7 @@ mod tests {
         let samples = vec![ActivitySample {
             sampled_at: parse_time("2026-06-14T09:00:00+05:30").unwrap(),
             ended_at: Some(parse_time("2026-06-14T09:30:00+05:30").unwrap()),
-            app_class: "code".into(),
-            window_title: "VS Code".into(),
+            labels: labels("code", "VS Code"),
         }];
         let sessions = build_insight_sessions(&samples);
 
@@ -2193,8 +2371,7 @@ mod tests {
         .map(|(start, end)| ActivitySample {
             sampled_at: parse_time(&format!("2026-06-14T{start}+05:30")).unwrap(),
             ended_at: Some(parse_time(&format!("2026-06-14T{end}+05:30")).unwrap()),
-            app_class: "editor".into(),
-            window_title: "Document".into(),
+            labels: labels("editor", "Document"),
         });
 
         let sessions: Vec<_> = samples_by_time(&samples)
@@ -2241,8 +2418,7 @@ mod tests {
             [("editor", 0), ("editor", 2), ("chat", 1)].map(|(app, minute)| ActivitySample {
                 sampled_at: start + Duration::minutes(minute),
                 ended_at: Some(start + Duration::minutes(minute + 1)),
-                app_class: app.into(),
-                window_title: app.into(),
+                labels: labels(app, app),
             });
         let visible = build_applications(&samples, "editor");
         assert_eq!(visible.len(), 1);
@@ -2645,7 +2821,7 @@ mod tests {
         let (rows, classes, hour, _) =
             read_activity_history(&conn, &range, &[], Some("chat"), "café").unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].window_title.as_ref(), "Café");
+        assert_eq!(rows[0].labels.window_title, "Café");
         assert_eq!(classes, ["VS Code", "chat"]);
         // Ten minutes before midnight plus fifteen from today's visible range.
         assert_eq!(hour.tracked_minutes, 25.0);
