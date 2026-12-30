@@ -40,20 +40,46 @@ export function WrappedEntry() {
 
 function WrappedDialog({ close }: {close: () => void}) {
   const ref = useRef<HTMLDialogElement>(null)
-  const [data,setData] = useState<YearData>()
-  const [failed,setFailed] = useState(false)
+  const [attempt, retry] = useState(0)
+  const [data, setData] = useState<YearData>()
+  const [failed, setFailed] = useState(false)
   useEffect(() => {
     const node = ref.current!
     node.showModal()
+    return () => node.close()
+  }, [])
+  useEffect(() => {
     let active = true
     invoke<YearData>("get_wrapped").then(report => { if (active) setData(report) })
       .catch(() => { if (active) setFailed(true) })
-    return () => { active = false; node.close() }
-  },[])
+    return () => { active = false }
+  }, [attempt])
   return <dialog className="wrap-dialog" ref={ref} aria-label="HyprTrack Wrapped" onCancel={close} onKeyDown={e => e.stopPropagation()}>
-    {data && Object.keys(data.days).length ? <Story data={data} close={close}/> :
-      <div className="wrap-wait"><p>{failed ? "Couldn’t load your history. Close and try again." : data ? "No screen time recorded this year." : "Adding up your year…"}</p><button onClick={close}>Close</button></div>}
+    <Story data={data} failed={failed} close={close} retry={() => {
+      setFailed(false)
+      retry(n => n + 1)
+    }}/>
   </dialog>
+}
+
+// Keep the cover mounted while the query resolves. Only the record label
+// and captions change, so loading never resets the spin or delays playback.
+function Cover({year, span, status}: {year: number; span?: string; status?: string}) {
+  return <>
+    <div className="wp-vinyl" aria-hidden="true">
+      <b>{span || status ? <span className="wp-year">{String(year).slice(-2)}</span> :
+        <span className="wp-pulse">
+          {[32, 57, 83, 42, 96, 64, 37].map((height, i) =>
+            <i key={i} style={{height: height + "%", animationDelay: (i - 7) * 120 + "ms"}}/>)}
+        </span>}
+      </b>
+    </div>
+    <div className="wp-copy">
+      <em>{span ?? "Year in review"}</em>
+      <strong>HyprTrack<br/>Wrapped</strong>
+      <p role="status" key={span ?? status ?? "pending"}>{span ? `Your desktop in ${year}.` : status ?? "Adding up your year…"}</p>
+    </div>
+  </>
 }
 
 // A fixed-width reel keeps the final value in the accessibility tree and
@@ -71,18 +97,13 @@ const paper: Record<string,string> = {
   run:"#103029", clock:"#ffa6a4", traffic:"#071f34", ticket:"#4625bf", share:"#d5c5ff",
 }
 
-export function Story({data,close}:{data:YearData;close:()=>void}) {
-  const {days,apps,total,bestHour,longest,typical,streak} = useMemo(() => yearStats(data), [data])
-  const [index,setIndex] = useState(0)
-  const [paused,setPaused] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+function storySlides(data: YearData) {
+  const {days,apps,total,bestHour,longest,typical,streak} = yearStats(data)
   const [top,seconds] = apps[0]
   const span = dayLabel(days[0][0]) + " – " + dayLabel(days[days.length-1][0])
   const hour = (h:number) => (h%12 || 12) + (h%24 < 12 ? " am" : " pm")
-  const slides = [
-    {id:"cover",body:<>
-      <div className="wp-vinyl" aria-hidden="true"><b>{String(data.year).slice(-2)}</b></div>
-      <div className="wp-copy"><em>{span}</em><strong>HyprTrack<br/>Wrapped</strong><p>Your desktop in {data.year}.</p></div>
-    </>},
+  return [
+    {id:"cover", body:<Cover year={data.year} span={span}/>},
     {id:"time",body:<>
       <svg viewBox="-200 -200 400 400" className="wp-dial" aria-hidden="true">
         {Array.from({length:60},(_,i)=><path key={i} transform={`rotate(${i*6})`} d={i%5?"M0 -164V-187":"M0 -130V-190"} stroke="currentColor" strokeWidth={i%5?3:9}/>)}
@@ -126,31 +147,46 @@ export function Story({data,close}:{data:YearData;close:()=>void}) {
     </>},
     {id:"share",body:null},
   ]
-  const slide = slides[index]
-  const last = index === slides.length - 1
+}
+
+export function Story({data, close, failed, retry}: {
+  data?: YearData
+  close: () => void
+  failed?: boolean
+  retry?: () => void
+}) {
+  const [index, setIndex] = useState(0)
+  const [paused, setPaused] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+  const slides = useMemo(() => data && Object.keys(data.days).length && Object.keys(data.apps).length
+    ? storySlides(data) : null, [data])
+  const year = data?.year ?? new Date(Date.now() + 330 * 60_000).getUTCFullYear()
+  const status = failed ? "Couldn’t load your history." : data ? "No screen time recorded this year." : undefined
+  const slide = slides?.[index] ?? {id:"cover", body:<Cover year={year} status={status}/>}
+  const last = slides && index === slides.length - 1
   const [still, setStill] = useState(false)
   function go(position: number) {
-    if (position === index) return
+    if (!slides || position === index) return
     setStill(paused)
     setIndex(position)
   }
   const next = () => go(last ? 0 : index+1)
   const toggle = () => {
-    if (last) return
+    if (last || !slides) return
     if (paused) setStill(false)
     setPaused(!paused)
   }
   const stage = useRef<HTMLDivElement>(null)
-  useEffect(() => { stage.current?.focus() },[index])
-  return <div className={`wrap-stage wp-${slide.id} ${still?"is-still":""} ${paused ? "is-paused" : ""}`} ref={stage} tabIndex={-1}
+  useEffect(() => { stage.current?.focus() },[index, slides, failed])
+  return <div className={`wrap-stage wp-${slide.id} ${slides ? "" : "wp-opening"} ${still?"is-still":""} ${paused ? "is-paused" : ""}`} ref={stage} tabIndex={-1}
     onKeyDown={e => {
       if (e.key==="ArrowRight") next()
       if (e.key==="ArrowLeft") go(Math.max(0,index-1))
       if (e.key===" " && e.target===stage.current) {e.preventDefault();toggle()}
     }}>
-    {last ? <WrappedSnapshot data={data} back={()=>go(index-1)} replay={next} close={close}/> : <>
-    <header><b>✳ HyprTrack</b><span>{data.year} &nbsp; / &nbsp; {index+1} of {slides.length}</span><button aria-label="Close Wrapped" onClick={close}>×</button></header>
+    {last && data ? <WrappedSnapshot data={data} back={()=>go(index-1)} replay={next} close={close}/> : <>
+    <header><b>✳ HyprTrack</b><span>{year}{slides && <> &nbsp; / &nbsp; {index+1} of {slides.length}</>}</span><button aria-label="Close Wrapped" onClick={close}>×</button></header>
     <div className="wrap-scene" key={slide.id} aria-live="polite">{slide.body}</div>
+    {slides ? <>
     <div key={"wipe"+index} aria-hidden="true" className="wp-wipe" style={{background:paper[slides[index+1].id]}}/>
     <footer><button disabled={!index} onClick={()=>go(index-1)} aria-label="Previous story">←</button>
       <button onClick={toggle}>{paused ? "Play" : "Pause"}</button>
@@ -161,6 +197,9 @@ export function Story({data,close}:{data:YearData;close:()=>void}) {
         {i===index && <span onAnimationEnd={next}/>}
       </i>)}
     </div>
+    </> : status && <footer>
+      <button onClick={failed ? retry : close}>{failed ? "Try again" : "Close"}</button>
+    </footer>}
     </>}
   </div>
 }

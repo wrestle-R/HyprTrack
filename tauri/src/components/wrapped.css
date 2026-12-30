@@ -1,7 +1,6 @@
 .wrap-launch { background:#d6ff51; color:#171821; padding:.8rem; font-weight:750; border:0; border-radius:12px; cursor:pointer; }
 .wrap-dialog { position:fixed; inset:0; margin:auto; padding:0; color:#fff; background:#101013; border:none; width:100vw; height:100vh; max-width:100vw; max-height:100vh; overflow:hidden; }
 .wrap-dialog::backdrop { background:#06050af0 }
-.wrap-wait {display:grid;place-content:center;text-align:center;height:100%}
 .wrap-dialog button { background:transparent; color:inherit; font:inherit; border:none; padding:.5em; cursor:pointer }
 .wrap-dialog button:disabled {opacity:.35;cursor:default}
 .wrap-dialog button:focus-visible {outline:2px solid currentColor}
@@ -24,7 +23,7 @@
 .wrap-scene p {font:450 clamp(14px,3cqmin,38px)/1.28 Outfit,sans-serif;max-width:34ch;margin:2.5cqmin 0 0;color:inherit;text-wrap:balance}
 .wp-copy>b {font-size:5cqmin;font-weight:550;letter-spacing:-.04em}
 .wp-cover .wp-copy {order:-1}
-.wp-cover strong {color:var(--ink);font-size:min(9.2cqw,18cqh)}
+.wp-cover strong {color:var(--ink);letter-spacing:-.055em;font-size:min(8.7cqw,18cqh)}
 .wp-vinyl {width:min(49cqw,69cqh);aspect-ratio:1;flex:none;display:grid;place-items:center;position:relative;transform:rotate(-13deg)}
 .wp-vinyl::before {content:"";position:absolute;inset:0;border-radius:50%;background:repeating-conic-gradient(#deff4c 0 6deg,#19161e 6deg 10deg,#a990ff 10deg 16deg,#19161e 16deg 20deg);animation:wp-turn 30s linear infinite}
 .wp-vinyl b {position:absolute;inset:17%;display:grid;place-items:center;color:#141217;background:#f9f2d9;border-radius:50%;font:700 min(19cqw,27cqh)/1 "Bricolage Grotesque";letter-spacing:-.1em;padding-right:.09em}
@@ -121,7 +120,7 @@
   .wp-transfer b {white-space:nowrap;font-size:4.4cqw}
   .wp-transfer p {font-size:2.25cqw}
   .wp-vinyl {width:40cqw}
-  .wp-cover strong {font-size:8.1cqw}
+  .wp-cover strong {font-size:7.8cqw}
 }
 @media (max-width:900px) {
   .wrap-launch {flex:none;width:2.4rem;height:2.4rem;padding:0;font-size:1.35rem;align-self:center}
@@ -140,8 +139,20 @@
 .wp-copy em {animation:wp-in .45s .12s both}
 .wp-copy strong {animation:wp-title .74s .35s both}
 .wp-copy p,.wp-copy>b,.wp-transfer p {animation:wp-in .55s 1.35s both}
-.wp-vinyl {animation:wp-disc var(--length) both}
-.wp-vinyl b {animation:wp-title .78s .28s both}
+.wp-vinyl {animation:wp-disc 1.35s both,wp-lift 1.2s 5.3s both}
+.wp-opening .wp-vinyl {animation:wp-disc 1.35s both}
+.wp-year {animation:wp-title .78s both}
+.wp-pulse {display:flex;align-items:center;justify-content:center;width:74%;height:50%;gap:4%;transform:rotate(13deg);margin-left:7%}
+.wp-pulse i {width:9%;background:#201635;border-radius:2rem;animation:wp-beat 1.2s ease-in-out infinite}
+.wp-pulse i:nth-child(3n) {background:#8154f6}
+.wp-pulse i:nth-child(5) {background:#ff5934}
+.wp-opening .wp-copy p {animation:wp-in .45s both;color:#d5c5ff}
+.wp-opening footer {justify-content:center}
+.wp-opening footer button:only-child {font-size:1em;padding:.72em 1.2em}
+.wp-cover header button {display:grid;place-items:center;border-radius:50%;background:#fff9eb16;width:1.5em;height:1.5em;padding:0;line-height:1}
+@media (hover:hover) and (pointer:fine) {.wp-cover header button:hover {background:#fff9eb30}}
+@keyframes wp-beat {0%,100%{transform:scaleY(.35)}50%{transform:scaleY(1)}}
+@keyframes wp-lift {from{scale:1;rotate:0deg}to{scale:1.56;rotate:67deg}}
 .wp-hand {transform-origin:center;animation:wp-sweep 2.1s cubic-bezier(.23,.74,.14,1) both}
 .wp-reel {height:1.1em;line-height:1.1!important;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums}
 .wp-reel>span {display:block;transform:translateY(-93.333333%);animation:wp-roll 1.65s .45s steps(14,end) both}
@@ -177,7 +188,7 @@
 @keyframes wp-roll {from{transform:translateY(0)}to{transform:translateY(-93.333333%)}}
 @keyframes wp-sweep {from{transform:rotate(-460deg)}to{transform:rotate(0)}}
 @keyframes wp-face {from{transform:rotate(-80deg) scale(1.5);opacity:0}to{transform:rotate(0) scale(1)}}
-@keyframes wp-disc {0%{transform:scale(.1) rotate(-160deg)}16%{transform:scale(1.04) rotate(-8deg)}28%,86%{transform:scale(1) rotate(-13deg)}100%{transform:scale(1.56) rotate(54deg)}}
+@keyframes wp-disc {0%{transform:scale(.35) rotate(-160deg)}70%{transform:scale(1.04) rotate(-8deg)}100%{transform:scale(1) rotate(-13deg)}}
 @keyframes wp-circle {from{clip-path:circle(0 at 50% 50%)}to{clip-path:circle(75% at 50% 50%)}}
 @keyframes wp-title {from{opacity:0;transform:translateY(.4em) scale(.8)}70%{opacity:1;transform:scale(1.04)}}
 .wrap-stage.is-paused *,.wrap-stage.is-paused *::before,.wrap-stage.is-paused *::after {animation-play-state:paused!important}
