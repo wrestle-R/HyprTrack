@@ -23,19 +23,21 @@ use tauri::{
 const COLLECTOR_SCRIPT_BYTES: &[u8] = include_bytes!("../../../collector/hyprtrack-monitor.py");
 const COLLECTOR_SCRIPT_NAME: &str = "hyprtrack-monitor.py";
 const COLLECTOR_DATABASE_NAME: &str = "hyprtrack.db";
+macro_rules! companion {
+    ($name:literal) => {
+        ($name, include_bytes!(concat!("../../../collector/", $name)))
+    };
+}
 const COLLECTOR_COMPANIONS: &[(&str, &[u8])] = &[
-    (
-        "hyprtrack_network.py",
-        include_bytes!("../../../collector/hyprtrack_network.py"),
-    ),
-    (
-        "network-schema.sql",
-        include_bytes!("../../../collector/network-schema.sql"),
-    ),
-    (
-        "setup-network.sh",
-        include_bytes!("../../../collector/setup-network.sh"),
-    ),
+    companion!("hyprtrack_network.py"),
+    companion!("network-schema.sql"),
+    companion!("setup-network.sh"),
+    companion!("linux_focus.py"),
+    companion!("wayland_focus.py"),
+    companion!("bridges/gnome/extension.js"),
+    companion!("bridges/gnome/metadata.json"),
+    companion!("bridges/plasma/metadata.json"),
+    companion!("bridges/plasma/contents/code/main.js"),
 ];
 
 struct AppState {
@@ -192,6 +194,40 @@ fn hide_main_window_impl(app: &AppHandle) {
     }
 }
 
+struct TrayAvailable;
+
+// libappindicator panics if it cannot load its shared library. Only try
+// building a tray when the desktop can actually display one.
+fn supports_tray() -> bool {
+    use gtk::{gio, glib::variant::ToVariant};
+    let has_host = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+        || gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+            .and_then(|bus| {
+                bus.call_sync(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    "org.freedesktop.DBus",
+                    "NameHasOwner",
+                    Some(&("org.kde.StatusNotifierWatcher",).to_variant()),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    500,
+                    gio::Cancellable::NONE,
+                )
+            })
+            .ok()
+            .and_then(|v| v.get::<(bool,)>())
+            == Some((true,));
+    has_host
+        && ["libayatana-appindicator3.so.1", "libappindicator3.so.1"]
+            .iter()
+            .any(|name| {
+                // SAFETY: load only the same system libraries as the tray backend.
+                // No symbols or references escape this availability check.
+                unsafe { libloading::Library::new(name) }.is_ok()
+            })
+}
+
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show window", true, None::<&str>)?;
     let hide = MenuItem::with_id(app, "hide", "Hide window", true, None::<&str>)?;
@@ -259,6 +295,9 @@ fn install_collector_script() -> Result<PathBuf, String> {
 
     for (name, contents) in COLLECTOR_COMPANIONS {
         let path = parent.join(name);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+        }
         if fs::read(&path)
             .map(|existing| existing != *contents)
             .unwrap_or(true)
@@ -328,11 +367,13 @@ pub fn run() {
             }
 
             app.manage(AppState { database_path });
-            build_tray(app.handle())?;
+            if supports_tray() && build_tray(app.handle()).is_ok() {
+                app.manage(TrayAvailable);
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main" {
+            if window.label() == "main" && window.try_state::<TrayAvailable>().is_some() {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     let _ = window.hide();

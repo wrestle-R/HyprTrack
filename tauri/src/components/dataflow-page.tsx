@@ -74,8 +74,8 @@ export const DataflowPage = memo(function DataflowPage({ range, refreshVersion }
 
     {data.health.state !== "recording" ? <details className="panel dataflow-setup" open={data.health.state === "setup_required"}>
       <summary>Get Dataflow recording <span>One setup, then your usual collector command.</span></summary>
-      <p>{data.health.detail}</p><p>Launch the updated HyprTrack app once to export the collector files. Then install and prepare the native capture tool:</p>
-      <pre><code>{'sudo pacman -S --needed nethogs\nsudo bash ~/.local/bin/hyprtrack/collector/setup-network.sh "$(id -un)"'}</code></pre>
+      <p>{data.health.detail}</p><p>Launch the updated HyprTrack app once to export the collector files. Install NetHogs with TCP and UDP support, ACL tools and setcap from your distribution. The setup script grants a private NetHogs copy capture permissions for your user.</p>
+      <pre><code>{'sudo bash ~/.local/bin/hyprtrack/collector/setup-network.sh "$(id -un)"'}</code></pre>
       <p>Restart your existing HyprTrack collector once after updating. It starts both screen-time and internet tracking. The dashboard runs as your ordinary user.</p>
     </details> : null}
 

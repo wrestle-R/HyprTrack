@@ -156,8 +156,8 @@ describe("App", () => {
       "Overview",
       "Insights",
       "Applications",
-      "Activity",
       "Dataflow",
+      "Activity",
       "Mappings",
       "Settings",
     ])
@@ -285,6 +285,11 @@ describe("App", () => {
       visibility.mockReturnValue("visible")
       await act(async () => { window.dispatchEvent(new Event("focus")) })
       expect(overviewRequests()).toBe(initial + 1)
+      await act(async () => { window.dispatchEvent(new Event("focus")) })
+      expect(overviewRequests()).toBe(initial + 1)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1001) })
+      await act(async () => { window.dispatchEvent(new Event("focus")) })
+      expect(overviewRequests()).toBe(initial + 2)
     } finally {
       visibility.mockRestore()
       vi.useRealTimers()
@@ -296,6 +301,7 @@ describe("App", () => {
 
     render(<App />)
     await user.click(await screen.findByRole("button", { name: "Settings" }))
+    await user.click(screen.getByRole("button", { name: "Focus" }))
     await user.click(screen.getByRole("button", { name: "45m" }))
     await user.click(screen.getByRole("button", { name: "Insights" }))
 
@@ -312,6 +318,7 @@ describe("App", () => {
 
     render(<App />)
     await user.click(await screen.findByRole("button", { name: "Settings" }))
+    await user.click(screen.getByRole("button", { name: "Updates" }))
 
     expect(await screen.findByRole("region", { name: "Version and updates" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Check for updates" })).toBeInTheDocument()
@@ -335,6 +342,7 @@ describe("App", () => {
 
     render(<App />)
     await user.click(await screen.findByRole("button", { name: "Settings" }))
+    await user.click(screen.getByRole("button", { name: "Focus" }))
 
     expect(screen.getByRole("status")).toHaveTextContent("Loading applications")
     invokeMock.mockImplementation(defaultImplementation)

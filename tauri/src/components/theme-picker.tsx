@@ -12,7 +12,9 @@ export function ThemeOptions({ value, onChange }: {
           className={`theme-option theme-preview-${theme.id}`}
           aria-pressed={value === theme.id}
           onClick={() => onChange(theme.id)}>
-          <span className="theme-preview" aria-hidden="true"><i /><i /><i /></span>
+          <span className="theme-preview" aria-hidden="true"><i /><i /><i>
+            {[32, 60, 43, 78, 95, 52, 68].map((height) => <b key={height} style={{height: height + "%"}} />)}
+          </i></span>
           <span className="theme-option-name">{theme.name}<span aria-hidden="true">{value === theme.id ? "✓" : ""}</span></span>
           <small>{theme.description}</small>
         </button>
@@ -45,7 +47,16 @@ export function ThemePicker({ value, onChange }: {
   return (
     <div className="theme-picker" ref={root}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && open) { event.stopPropagation(); close() }
+        if (!open) return
+        if (event.key === "Escape") { event.stopPropagation(); close(); return }
+        const moves: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 }
+        const step = moves[event.key]
+        if (!step) return
+        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(".theme-option"))
+        const index = items.indexOf(document.activeElement as HTMLButtonElement)
+        if (index < 0) return
+        event.preventDefault()
+        items[(index + step + items.length) % items.length].focus()
       }}
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}>
       <button ref={trigger} className="button secondary theme-picker-trigger" type="button"
@@ -57,7 +68,7 @@ export function ThemePicker({ value, onChange }: {
       </button>
       {open && (
         <section id={id} className="theme-popover" role="dialog" aria-label="Choose a theme">
-          <div className="popover-heading"><strong>Make it yours.</strong><span>Six palettes. Light or dark.</span></div>
+          <div className="popover-heading"><strong>Color theme</strong></div>
           <ThemeOptions value={value} onChange={(next) => { onChange(next); close() }} />
         </section>
       )}

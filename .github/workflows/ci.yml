@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "linux-*-tests"]
   pull_request:
 
 permissions:
@@ -43,7 +43,7 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
-            patchelf
+            patchelf xvfb xauth xdotool dbus-x11
 
       - uses: actions/setup-node@v4
         with:
@@ -62,3 +62,7 @@ jobs:
       - run: npm run build
       - run: python3 -m unittest discover -s ../collector/tests
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - run: npm run test:release
+      - run: npm run test:updater
+      - run: cargo build --locked --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml
+      - run: bash scripts/smoke-linux.sh src-tauri/target/debug/hyprtrack-desktop

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Run explicitly with sudo after installing Arch's nethogs package.
+# Run explicitly with sudo after installing your distribution’s nethogs package.
 set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 if [[ ${EUID} -ne 0 || $# -ne 1 ]]; then
   echo 'Usage: sudo bash setup-network.sh YOUR_USERNAME' >&2
@@ -13,15 +14,18 @@ if [[ $account_uid -eq 0 ]]; then
   exit 1
 fi
 if ! command -v setfacl >/dev/null; then
-  echo 'Install the Arch acl package first: sudo pacman -S --needed acl' >&2
+  echo 'Install the acl package first.' >&2
   exit 1
 fi
-capture_source=/usr/bin/nethogs
-if [[ ! -x $capture_source || $(stat -c %u "$capture_source") -ne 0 ]]; then
-  echo 'Install the root-owned Arch package first: sudo pacman -S --needed nethogs' >&2
+capture_source=$(command -v nethogs || true)
+if [[ ! -f $capture_source || ! -x $capture_source || $(stat -Lc %u "$capture_source") -ne 0 ]] ||
+   (( 8#$(stat -Lc %a "$capture_source") & 0022 )); then
+  # Reject a package executable writable by other users.
+  echo 'Install the root-owned nethogs package first.' >&2
   exit 1
 fi
-if ! "$capture_source" -h 2>&1 | grep -q -- '-C'; then
+help=$("$capture_source" -h 2>&1 || true)
+if [[ $help != *-C* ]]; then
   echo 'This NetHogs version does not support TCP + UDP capture (-C). Update nethogs.' >&2
   exit 1
 fi

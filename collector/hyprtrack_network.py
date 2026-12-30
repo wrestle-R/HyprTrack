@@ -153,6 +153,43 @@ def _activity_totals(rows):
                 yield date, app, seconds
 
 
+def _merge_activity(connection, rows):
+    # Start each sum with its stored value, then add in cursor order. Adding
+    # a precomputed subtotal to the stored value would round differently.
+    # Bound the cache even when an imported interval spans many years.
+    pending = {}
+
+    def flush():
+        connection.executemany(
+            "INSERT INTO activity_daily_summaries VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(day, app_class) DO UPDATE SET "
+            "seconds=CASE WHEN excluded.interval_count=1 THEN seconds+excluded.seconds "
+            "ELSE excluded.seconds END, interval_count=interval_count+excluded.interval_count",
+            ((day, app, seconds, count) for (day, app), (seconds, count) in pending.items()),
+        )
+        pending.clear()
+
+    for day, app, duration in _activity_totals(rows):
+        key = (day, app)
+        total = pending.get(key)
+        if total is None:
+            if len(pending) == 512:
+                flush()
+            pending[key] = [duration, 1]
+        else:
+            # Singletons use SQLite's usual addition without an extra read.
+            if total[1] == 1:
+                prior = connection.execute(
+                    "SELECT seconds FROM activity_daily_summaries WHERE day=? AND app_class=?", key
+                ).fetchone()
+                if prior:
+                    total[0] = prior[0] + total[0]
+            total[0] += duration
+            total[1] += 1
+    if pending:
+        flush()
+
+
 def history_cutoff(now):
     year, month = divmod(now.year * 12 + now.month - 4, 12)
     day = min(now.day, calendar.monthrange(year, month + 1)[1])
@@ -161,7 +198,7 @@ def history_cutoff(now):
 
 
 def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
-    """Summarize then delete in ONE transaction. Smart storage keeps three months of activity and 30 days of network detail.
+    """Compact eligible rows in one transaction. Smart storage keeps three months of activity and 30 days of network detail.
 
     Existing activity detail crossing the cutoff stays until its whole closed
     interval is eligible. Malformed/open activity rows are never deleted.
@@ -174,8 +211,9 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
         policy = connection.execute("SELECT mode FROM history_policy WHERE id=1").fetchone()
         if policy not in (("summarize",), ("delete",)):
             return 0
+        summarize = policy == ("summarize",)
         network_cutoff = cutoff
-        if policy == ("summarize",):
+        if summarize:
             network_cutoff = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=30)
         cutoff_ts = int(network_cutoff.timestamp())
         # Bound work per pass so normal collection and dashboard reads can proceed.
@@ -191,6 +229,8 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
         next_midnight = None
         for rowid, ts, app_id, name, scope, rx, tx in rows:
             network_ids.append(rowid)
+            if not summarize:
+                continue
             # Samples arrive in time order. IST has a fixed offset, so one
             # formatted date covers every integer timestamp until midnight.
             if next_midnight is None or ts >= next_midnight or not isinstance(ts, int):
@@ -225,13 +265,15 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
         # ended_at >= started_at, so use the primary key to skip retained days.
         coverage = connection.execute(
             "SELECT started_at, ended_at FROM network_coverage "
-            "WHERE started_at<=?1 AND ended_at<=?1 LIMIT ?2",
-            (cutoff_ts, batch_size),
+            "WHERE started_at<=? AND ended_at<=? LIMIT ?",
+            (cutoff_ts, cutoff_ts, batch_size),
         )
         covered_seconds = defaultdict(int)
         midnight = None
         for start, end in coverage:
             coverage_ids.append(start)
+            if not summarize:
+                continue
             # Recorded coverage is integral and normally stays within an
             # IST day. Reuse its date for the rest of that day, retaining
             # day_parts for imported fractional or cross-day intervals.
@@ -270,18 +312,26 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
                 "ORDER BY sampled_at, id", (upper_day, cutoff.replace(tzinfo=None).isoformat())
             )
             # Malformed and open rows cannot consume the deletion batch.
+            previous_end_text = previous_end = None
             with contextlib.closing(candidates):
                 for rowid, start_text, end_text, app in candidates:
                     if 0 <= batch_size <= len(activity_ids):
                         break
                     try:
-                        start = datetime.fromisoformat(start_text)
-                        if start.tzinfo is None:
-                            start = start.replace(tzinfo=IST)
+                        if previous_end_text is not None and start_text == previous_end_text:
+                            start = previous_end
+                        else:
+                            start = datetime.fromisoformat(start_text)
+                            if start.tzinfo is None:
+                                start = start.replace(tzinfo=IST)
                         end = datetime.fromisoformat(end_text) if end_text is not None else start + timedelta(minutes=1)
                         if end.tzinfo is None:
                             end = end.replace(tzinfo=IST)
+                        previous_end_text, previous_end = end_text, end
                         if start >= cutoff or end > cutoff or end < start:
+                            continue
+                        if not summarize:
+                            activity_ids.append(rowid)
                             continue
                         # Ordinary records already use IST. Within these years
                         # a float epoch round-trip preserves every microsecond.
@@ -299,14 +349,8 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
                     except (ValueError, TypeError, OverflowError):
                         continue
 
-            # Stream the original additions in order so fractional seconds
-            # round exactly as before, including across compaction batches.
-            connection.executemany(
-                "INSERT INTO activity_daily_summaries VALUES (?, ?, ?, 1) "
-                "ON CONFLICT(day, app_class) DO UPDATE SET "
-                "seconds=seconds+excluded.seconds, interval_count=interval_count+1",
-                _activity_totals(activity_rows),
-            )
+            if activity_rows:
+                _merge_activity(connection, activity_rows)
             _delete_rows(connection, "DELETE FROM activity_samples WHERE id IN ({})", activity_ids)
         connection.execute(
             "INSERT OR REPLACE INTO history_maintenance VALUES (1, ?, ?)",
@@ -317,7 +361,7 @@ def compact_history(db_path, now=None, batch_size=COMPACTION_BATCH_SIZE):
             (network_cutoff.isoformat(), int(now.timestamp())),
         )
         removed = 0
-        if policy == ("delete",):
+        if not summarize:
             # This includes summaries created under a previous policy. Keep
             # each transaction bounded even after years of archived history.
             for table in ("activity_daily_summaries", "network_daily_summaries", "network_daily_coverage"):

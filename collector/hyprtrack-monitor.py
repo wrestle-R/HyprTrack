@@ -123,6 +123,11 @@ def initialize_database(db_path: Path) -> None:
             connection.execute(
                 "ALTER TABLE activity_samples ADD COLUMN window_address TEXT"
             )
+        # Compaction also runs on collector-only installs, before the desktop
+        # has created its start-time index.
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS activity_samples_by_start ON activity_samples(sampled_at)"
+        )
         # The sidebar needs intervals overlapping its week, including long
         # sessions that started earlier. Checkpoints only change last_seen_at.
         connection.execute(
@@ -307,9 +312,9 @@ def normalize_window_title(app_class: str, window_title: str) -> str:
     return title_without_browser or "Zen"
 
 
-def record_sample(db_path: Path) -> bool:
+def record_sample(db_path: Path, capture=None) -> bool:
     initialize_database(db_path)
-    active_window = get_active_window()
+    active_window = (capture or get_active_window)()
     if active_window is None:
         return False
 
@@ -355,29 +360,117 @@ class ActivityTracker:
         self.db_path = db_path
         self._cache_writes = cache_writes
         self._writer: sqlite3.Connection | None = None
+        self._batch_active = False
+        self._batch_connection: sqlite3.Connection | None = None
+        self._batch_keep = False
+        self._batch_snapshot: tuple[int | None, tuple[str, str, str] | None] | None = None
         self.current_id: int | None = None
         self.current_window: tuple[str, str, str] | None = None
         initialize_database(db_path)
 
-    @contextlib.contextmanager
-    def _transaction(self, *, keep: bool = False):
-        # Cache prepared statements during a burst of window changes, never
-        # an open transaction. Checkpoints, pauses and errors close the handle.
+    def _open_writer(self, *, cache: bool) -> sqlite3.Connection:
         connection = self._writer
         self._writer = None
-        fresh = connection is None
-        if fresh:
+        if connection is None:
             connection = sqlite3.connect(self.db_path)
+            if cache and self._cache_writes:
+                try:
+                    connection.execute("PRAGMA cache_size=-128")
+                except BaseException:
+                    connection.close()
+                    raise
+        return connection
+
+    def _rollback_and_close(self, connection: sqlite3.Connection) -> None:
         try:
-            if fresh and keep and self._cache_writes:
-                connection.execute("PRAGMA cache_size=-128")
+            if connection.in_transaction:
+                with contextlib.suppress(sqlite3.Error):
+                    connection.rollback()
+        finally:
+            connection.close()
+
+    def _finish_batch(self, *, commit: bool, keep: bool) -> None:
+        connection = self._batch_connection
+        snapshot = self._batch_snapshot
+        should_keep = keep and self._batch_keep and self._cache_writes
+        self._batch_connection = None
+        self._batch_keep = False
+        self._batch_snapshot = None
+        if connection is None:
+            return
+        if not commit:
+            self._rollback_and_close(connection)
+            if snapshot is not None:
+                self.current_id, self.current_window = snapshot
+            return
+        try:
+            connection.commit()
+        except BaseException:
+            self._rollback_and_close(connection)
+            if snapshot is not None:
+                self.current_id, self.current_window = snapshot
+            raise
+        if should_keep:
+            self._writer = connection
+        else:
+            connection.close()
+
+    def flush_batch(self) -> None:
+        """Commit any pending batched writes and release the DB handle."""
+        if not self._batch_active:
+            return
+        try:
+            self._finish_batch(commit=True, keep=False)
+        finally:
+            # Re-anchor rollback state for any later writes in the same batch().
+            self._batch_snapshot = (self.current_id, self.current_window)
+
+    @contextlib.contextmanager
+    def batch(self):
+        """Commit contiguous activity updates from one read as a single transaction."""
+        if self._batch_active:
+            raise RuntimeError("ActivityTracker batch is already active.")
+        self._batch_active = True
+        self._batch_connection = None
+        self._batch_keep = False
+        self._batch_snapshot = (self.current_id, self.current_window)
+        try:
+            yield self
+            self._finish_batch(commit=True, keep=True)
+        except BaseException:
+            self._finish_batch(commit=False, keep=False)
+            raise
+        finally:
+            self._batch_active = False
+            self._batch_connection = None
+            self._batch_keep = False
+            self._batch_snapshot = None
+
+    @contextlib.contextmanager
+    def _transaction(self, *, keep: bool = False):
+        if self._batch_active:
+            if self._batch_connection is None:
+                connection = self._open_writer(cache=True)
+                try:
+                    connection.execute("BEGIN IMMEDIATE")
+                except BaseException:
+                    self._rollback_and_close(connection)
+                    raise
+                self._batch_connection = connection
+            self._batch_keep = keep
+            yield self._batch_connection
+            return
+        # Cache prepared statements during a burst of window changes, never
+        # an open transaction. Checkpoints, pauses and errors close the handle.
+        connection = self._open_writer(cache=keep)
+        try:
             with connection:
                 yield connection
             if keep and self._cache_writes:
                 self._writer = connection
         finally:
             if self._writer is None:
-                connection.close()
+                self._rollback_and_close(connection)
 
     @property
     def current_app_class(self) -> str | None:
@@ -439,6 +532,8 @@ class ActivityTracker:
         return action
 
     def checkpoint(self, observed_at: str) -> bool:
+        if self._batch_active:
+            raise RuntimeError("Cannot checkpoint during an active batch.")
         if self.current_id is None:
             return False
         with self._transaction() as connection:
@@ -472,6 +567,8 @@ class ActivityTracker:
         return self.pause(observed_at)
 
     def interrupt(self) -> bool:
+        if self._batch_active:
+            raise RuntimeError("Cannot interrupt during an active batch.")
         if self.current_id is None:
             return False
         with self._transaction() as connection:
@@ -721,10 +818,15 @@ def listen_for_events(
                         return
                     deadline = time.monotonic() + checkpoint_interval
             return
+        def recover_active(address: str) -> WindowInfo | None:
+            # Never hold a SQLite write lock across blocking compositor IPC.
+            tracker.flush_batch()
+            return recover_active_window(address)
+
         processor = EventProcessor(
             tracker,
             query_clients(),
-            recover_active=recover_active_window,
+            recover_active=recover_active,
         )
         processor.bootstrap(query_active_window(), clock.now())
         buffer = b""
@@ -770,13 +872,15 @@ def listen_for_events(
                 buffer = lines.pop()
                 if len(buffer) > MAX_EVENT_LINE_BYTES:
                     raise OSError("Hyprland sent an oversized event.")
-                for line in lines:
-                    if len(line) > MAX_EVENT_LINE_BYTES:
-                        raise OSError("Hyprland sent an oversized event.")
-                    # Ignore workspace, layout and legacy duplicate events before
-                    # decoding titles or advancing the activity clock.
-                    if line.startswith(TRACKED_EVENTS):
-                        processor.handle(line.decode("utf-8", errors="replace"), clock.now())
+                with tracker.batch():
+                    for line in lines:
+                        if len(line) > MAX_EVENT_LINE_BYTES:
+                            tracker.flush_batch()
+                            raise OSError("Hyprland sent an oversized event.")
+                        # Ignore workspace, layout and legacy duplicate events before
+                        # decoding titles or advancing the activity clock.
+                        if line.startswith(TRACKED_EVENTS):
+                            processor.handle(line.decode("utf-8", errors="replace"), clock.now())
 
             now = time.monotonic()
             if now >= next_checkpoint:
@@ -795,6 +899,7 @@ def listen_for_events(
 def _run(
     db_path: Path,
     checkpoint_interval: int = CHECKPOINT_INTERVAL,
+    backend: str = "hyprland",
 ) -> None:
     recover_interrupted_activity(db_path)
     tracker = ActivityTracker(db_path, cache_writes=True)
@@ -836,12 +941,11 @@ def _run(
                 if checkpoint_interrupted:
                     tracker.interrupt()
                     checkpoint_interrupted = False
-                listen_for_events(
-                    tracker,
-                    stop_event,
-                    checkpoint_interval,
-                    clock,
-                )
+                if backend == "hyprland":
+                    listen_for_events(tracker, stop_event, checkpoint_interval, clock)
+                else:
+                    from linux_focus import listen
+                    listen(backend, tracker, stop_event, checkpoint_interval, clock)
                 reconnect_delay = 0.25
             except (OSError, sqlite3.OperationalError) as error:
                 if isinstance(error, sqlite3.OperationalError):
@@ -850,7 +954,7 @@ def _run(
                     checkpoint_interrupted = True
                     message = f"database is busy: {error}"
                 else:
-                    message = f"event socket unavailable: {error}"
+                    message = f"{backend} capture unavailable: {error}"
                 if stop_event.is_set():
                     break
                 print(f"HyprTrack: {message}", file=sys.stderr)
@@ -877,16 +981,18 @@ def _run(
 def run(
     db_path: Path,
     checkpoint_interval: int = CHECKPOINT_INTERVAL,
+    backend: str = "hyprland",
 ) -> None:
     with instance_lock(db_path):
-        _run(db_path, checkpoint_interval)
+        _run(db_path, checkpoint_interval, backend)
 
 
 def parse_args():
     import argparse
+    from linux_focus import BACKENDS
 
     parser = argparse.ArgumentParser(
-        description="Record active Hyprland windows in the HyprTrack SQLite database."
+        description="Record active Linux windows in the HyprTrack SQLite database."
     )
     parser.add_argument(
         "--db",
@@ -899,6 +1005,8 @@ def parse_args():
         action="store_true",
         help="Record one sample and exit.",
     )
+    parser.add_argument("--backend", choices=("auto", *BACKENDS), default="auto")
+    parser.add_argument("--diagnose", action="store_true", help="Print backend and test focus without writing history or printing titles.")
     return parser.parse_args()
 
 
@@ -906,13 +1014,42 @@ def main() -> int:
     # The long-running desktop collector starts without command-line options.
     args = parse_args() if len(sys.argv) > 1 else None
     try:
+        if not args and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            run(DEFAULT_DATABASE)
+            return 0
+        from linux_focus import detect, sample
+        backend = args.backend if args else "auto"
+        if backend == "auto":
+            backend = detect(os.environ)
+            if backend == "network" and args and args.once and not args.diagnose:
+                # Preserve standalone scripts that supply a hyprctl wrapper.
+                import shutil
+                if shutil.which("hyprctl"):
+                    backend = "hyprland"
+        if (args and (args.diagnose or args.once) and backend == "hyprland"
+                and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+                and os.environ.get("XDG_RUNTIME_DIR") and session_locked()):
+            print("Backend: hyprland. Session locked.", file=sys.stderr)
+            return 1
+        if args and args.diagnose:
+            print(f"Backend: {backend}")
+            if backend == "network":
+                print("No graphical session detected. Only network monitoring is available.")
+                return 1
+            value = query_active_window().window if backend == "hyprland" else sample(backend)
+            print("Focus available." if value else "No focus. Check lock state and desktop integration.")
+            return 0 if value else 1
         if args and args.once:
-            return 0 if record_sample(args.db) else 1
-
-        run(args.db if args else DEFAULT_DATABASE)
+            if backend == "hyprland":
+                return 0 if record_sample(args.db) else 1
+            if backend == "network":
+                return 1
+            value = sample(backend)
+            return 0 if value and record_sample(args.db, lambda: value[1:]) else 1
+        run(args.db if args else DEFAULT_DATABASE, backend=backend)
         return 0
     except (OSError, sqlite3.Error) as error:
-        print(f"HyprTrack: database error: {error}", file=sys.stderr)
+        print(f"HyprTrack: {error}", file=sys.stderr)
         return 1
 
 

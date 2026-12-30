@@ -20,6 +20,7 @@ import { listen } from "@tauri-apps/api/event"
 import "./App.css"
 import "./themes.css"
 import "./redesign.css"
+import "./settings.css"
 import { PomodoroTimer } from "./components/pomodoro-timer"
 import { ThemeOptions, ThemePicker } from "./components/theme-picker"
 import { changeAppearance } from "./lib/theme-transition"
@@ -85,8 +86,8 @@ const PAGES: Array<{
   { id: "overview", label: "Overview", icon: Home01Icon },
   { id: "insights", label: "Insights", icon: Idea01Icon },
   { id: "applications", label: "Applications", icon: GridViewIcon },
-  { id: "activity", label: "Activity", icon: Activity01Icon },
   { id: "dataflow", label: "Dataflow", icon: InternetIcon },
+  { id: "activity", label: "Activity", icon: Activity01Icon },
   { id: "mappings", label: "Mappings", icon: MapsEditingIcon },
   { id: "settings", label: "Settings", icon: Settings01Icon },
 ]
@@ -633,22 +634,17 @@ const ProductiveRow = React.memo(function ProductiveRow({
 })
 
 const ProductiveList = React.memo(function ProductiveList({
-  items, source, refreshing, productiveTitles, updatePreferences,
+  items, refreshing, productiveTitles, updatePreferences,
 }: {
   items: ApplicationsData["items"] | undefined
-  source: ApplicationSource
   refreshing: boolean
   productiveTitles: string[]
   updatePreferences: UpdatePreferences
 }) {
-  const visible = React.useMemo(
-    () => items?.filter((app) => getApplicationSource(app.appClass) === source) ?? [],
-    [items, source]
-  )
   const selected = new Set(productiveTitles)
   return (
     <div className="toggle-list productive-app-list" aria-busy={refreshing}>
-      {visible.map((application) => (
+      {items?.map((application) => (
         <ProductiveRow
           key={`${application.appClass}-${application.windowTitle}`}
           application={application}
@@ -660,13 +656,8 @@ const ProductiveList = React.memo(function ProductiveList({
   )
 })
 
-function SettingsPage({
-  preferences,
-  updatePreferences,
-  update,
-}: {
+function ProductiveSettings({preferences, updatePreferences}: {
   preferences: DesktopPreferences
-  update: AppUpdateState
   updatePreferences: UpdatePreferences
 }) {
   const [applicationSource, setApplicationSource] =
@@ -678,186 +669,97 @@ function SettingsPage({
     applicationsScopeKey
   )
 
-  return (
-    <div className="page-stack">
-      <HistorySettings />
-      <section className="settings-grid">
-        <div className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>Appearance</h2>
-              <p>A palette for every mood. All six work in light and dark.</p>
-            </div>
-          </div>
-          <ThemeOptions value={preferences.colorTheme} onChange={(colorTheme) => updatePreferences({ colorTheme })} />
-          <div className="appearance-mode-label">Display mode</div>
-          <div className="toggle-grid">
-            {(["system", "light", "dark"] as const).map((theme) => (
-              <button
-                key={theme}
-                className={`button ${
-                  preferences.theme === theme ? "primary" : "secondary"
-                }`}
-                type="button"
-                aria-pressed={preferences.theme === theme}
-                onClick={() => updatePreferences({ theme })}
-              >
-                {theme.charAt(0).toUpperCase() + theme.slice(1)}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>Default date range</h2>
-              <p>Applied when the desktop app opens.</p>
-            </div>
-          </div>
-          <div className="toggle-grid">
-            {(["today", "7d", "30d"] as const).map((range) => (
-              <button
-                key={range}
-                className={`button ${
-                  preferences.defaultRange === range ? "primary" : "secondary"
-                }`}
-                type="button"
-                onClick={() => updatePreferences({ defaultRange: range })}
-              >
-                {range === "today" ? "Today" : range}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>Font size</h2>
-              <p>Scale text and interface spacing across the app.</p>
-            </div>
-          </div>
-          <div className="toggle-grid">
-            {(["small", "default", "large"] as const).map((fontSize) => (
-              <button
-                key={fontSize}
-                className={`button ${
-                  preferences.fontSize === fontSize ? "primary" : "secondary"
-                }`}
-                type="button"
-                onClick={() => updatePreferences({ fontSize })}
-              >
-                {fontSize}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>Focus threshold</h2>
-              <p>Minimum uninterrupted session counted as focused time.</p>
-            </div>
-          </div>
-          <div className="toggle-grid focus-threshold-grid">
-            {FOCUS_THRESHOLD_OPTIONS.map((minutes) => (
-              <button
-                key={minutes}
-                className={`button ${
-                  preferences.focusThresholdMinutes === minutes
-                    ? "primary"
-                    : "secondary"
-                }`}
-                type="button"
-                onClick={() =>
-                  updatePreferences({ focusThresholdMinutes: minutes })
-                }
-              >
-                {minutes}m
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>Sidebar width</h2>
-              <p>Choose how much horizontal room the app shell uses.</p>
-            </div>
-          </div>
-          <div className="toggle-grid">
-            {(["narrow", "default", "wide"] as const).map((width) => (
-              <button
-                key={width}
-                className={`button ${
-                  preferences.sidebarWidth === width ? "primary" : "secondary"
-                }`}
-                type="button"
-                onClick={() => updatePreferences({ sidebarWidth: width })}
-              >
-                {width}
-              </button>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section className="panel" aria-label="Version and updates">
-        <UpdateControl update={update} />
-      </section>
-
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h2>Productive applications</h2>
-            <p>Choose which apps and browser windows count toward productive time.</p>
-          </div>
-        </div>
-        <div className="toggle-grid source-grid">
-          <button
-            className={`button ${
-              applicationSource === "app" ? "primary" : "secondary"
-            }`}
-            type="button"
-            onClick={() => setApplicationSource("app")}
-          >
-            Apps
-          </button>
-          <button
-            className={`button ${
-              applicationSource === "browser" ? "primary" : "secondary"
-            }`}
-            type="button"
-            onClick={() => setApplicationSource("browser")}
-          >
-            Browser
-          </button>
-        </div>
-        {applications.loading && !applications.data ? (
-          <InlineListSkeleton />
-        ) : applications.error && !applications.data ? (
-          <ErrorState message={applications.error} />
-        ) : (
-          <>
-            <RefreshStatus
-              refreshing={applications.refreshing}
-              error={applications.error}
-            />
-            <ProductiveList
-              items={applications.data?.items}
-              source={applicationSource}
-              refreshing={applications.refreshing}
-              productiveTitles={preferences.productiveTitles}
-              updatePreferences={updatePreferences}
-            />
-          </>
-        )}
-      </section>
+  const [search, setSearch] = React.useState("")
+  const items = React.useMemo(() => {
+    const needle = search.trim().toLowerCase()
+    return applications.data?.items.filter(item =>
+      getApplicationSource(item.appClass) === applicationSource &&
+      (!needle || item.windowTitle.toLowerCase().includes(needle) || item.appClass.toLowerCase().includes(needle))
+    )
+  }, [search, applications.data, applicationSource])
+  return <section className="settings-section">
+    <h2>Productive applications</h2>
+    <p>Choose which labels count toward productive time. This list covers the last 30 days.</p>
+    <div className="choice-row">
+      <div className="setting-options" role="group" aria-label="Application source">
+        {(["app", "browser"] as const).map(source => <button key={source} aria-pressed={applicationSource === source}
+          onClick={() => {setApplicationSource(source); setSearch("")}}>{source === "app" ? "Apps" : "Browser"}</button>)}
+      </div>
+      <input className="input" type="search" data-page-search aria-label="Search productive applications"
+        placeholder="Search by name" value={search} onChange={e => setSearch(e.target.value)}/>
     </div>
-  )
+    {applications.loading && !applications.data ? <InlineListSkeleton /> :
+      applications.error && !applications.data ? <ErrorState message={applications.error}/> :
+      <>
+        <RefreshStatus refreshing={applications.refreshing} error={applications.error}/>
+        {items?.length ? <ProductiveList items={items} refreshing={applications.refreshing}
+          productiveTitles={preferences.productiveTitles} updatePreferences={updatePreferences}/> :
+          <p>{search ? "No matches. Try a different name." : "No activity in this category yet."}</p>}
+      </>}
+  </section>
+}
+
+function Choice<T extends string | number>({label, detail, options, value, onChange}: {
+  label: string
+  detail?: string
+  options: readonly (readonly [T,string])[]
+  value: T
+  onChange: (next: T) => void
+}) {
+  return <div className="choice-row">
+    <div><strong>{label}</strong>{detail && <p>{detail}</p>}</div>
+    <div className="setting-options" role="group" aria-label={label}>
+      {options.map(([key, name]) => <button type="button" key={key} aria-pressed={key === value}
+        onClick={() => onChange(key)}>{name}</button>)}
+    </div>
+  </div>
+}
+
+function SettingsPage({preferences, updatePreferences, update}: {
+  preferences: DesktopPreferences
+  update: AppUpdateState
+  updatePreferences: UpdatePreferences
+}) {
+  const sections = ["General", "Focus", "History", "Updates"] as const
+  const [section, setSection] = React.useState<typeof sections[number]>("General")
+  const [historyVisited, setHistoryVisited] = React.useState(false)
+  return <div className="settings-page">
+    <nav aria-label="Settings sections" className="settings-nav">
+      {sections.map(name => <button key={name} aria-current={name === section ? "page" : undefined}
+        onClick={() => {setSection(name); if(name === "History") setHistoryVisited(true)}}>{name}</button>)}
+    </nav>
+    {section === "General" && <>
+      <section className="settings-section">
+        <h2>Appearance</h2>
+        <Choice label="Display mode" options={[["system","System"],["light","Light"],["dark","Dark"]]}
+          value={preferences.theme} onChange={theme => updatePreferences({theme})}/>
+        <ThemeOptions value={preferences.colorTheme} onChange={colorTheme => updatePreferences({colorTheme})}/>
+        <Choice label="Text size" options={[["small","Small"],["default","Default"],["large","Large"]]}
+          value={preferences.fontSize} onChange={fontSize => updatePreferences({fontSize})}/>
+        <Choice label="Sidebar width" options={[["narrow","Narrow"],["default","Default"],["wide","Wide"]]}
+          value={preferences.sidebarWidth} onChange={sidebarWidth => updatePreferences({sidebarWidth})}/>
+      </section>
+      <section className="settings-section">
+        <h2>Dashboard</h2>
+        <Choice label="Default date range" detail="Used when you open HyprTrack."
+          options={[["today","Today"],["7d","7 days"],["30d","30 days"]]} value={preferences.defaultRange}
+          onChange={defaultRange => updatePreferences({defaultRange})}/>
+      </section>
+    </>}
+    {section === "Focus" && <>
+      <section className="settings-section">
+        <h2>Focused time</h2>
+        <Choice label="Minimum session length" detail="Shorter sessions still count toward screen time."
+          options={FOCUS_THRESHOLD_OPTIONS.map(m => [m, m+"m"] as const)} value={preferences.focusThresholdMinutes}
+          onChange={focusThresholdMinutes => updatePreferences({focusThresholdMinutes})}/>
+      </section>
+      <ProductiveSettings preferences={preferences} updatePreferences={updatePreferences}/>
+    </>}
+    {historyVisited && <div hidden={section !== "History"}><HistorySettings/></div>}
+    {section === "Updates" && <section className="settings-section" aria-label="Version and updates">
+      <UpdateControl update={update}/>
+    </section>}
+  </div>
 }
 
 function App() {
@@ -901,7 +803,15 @@ function App() {
   }, [])
 
   React.useEffect(() => {
-    const refreshVisible = () => { if (document.visibilityState !== "hidden") requestRefresh() }
+    // Returning to the app can emit a burst of focus events. Explicit refreshes
+    // and the regular interval bypass this short coalescing window.
+    let lastFocus = -Infinity
+    const refreshVisible = () => {
+      const now = performance.now()
+      if (document.visibilityState === "hidden" || now - lastFocus < 1000) return
+      lastFocus = now
+      requestRefresh()
+    }
     window.addEventListener("focus", refreshVisible)
     return () => window.removeEventListener("focus", refreshVisible)
   }, [requestRefresh])

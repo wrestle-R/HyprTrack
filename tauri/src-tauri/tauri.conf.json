@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "HyprTrack Desktop",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "identifier": "com.hyprtrack.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -32,8 +32,8 @@
       "rpm"
     ],
     "category": "Utility",
-    "shortDescription": "Local Hyprland activity intelligence",
-    "longDescription": "Track active Hyprland windows locally and explore activity analytics from a private SQLite database.",
+    "shortDescription": "Local screen time and network usage for Linux",
+    "longDescription": "Track active Linux windows locally and explore activity analytics from a private SQLite database.",
     "copyright": "Copyright (c) 2026 Russell Daniel Paul",
     "licenseFile": "../../LICENSE",
     "icon": [

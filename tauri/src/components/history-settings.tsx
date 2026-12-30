@@ -1,42 +1,65 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useEffect, useState } from "react"
 
+const policies = [
+  ["summarize", "Smart storage", "Keep three calendar months of screen time and 30 days of network detail. Keep daily totals and network coverage forever."],
+  ["forever", "Keep everything", "Keep every available session, title and network sample. Storage grows as you record more activity."],
+  ["delete", "Privacy mode", "Delete activity and network history older than three calendar months, including daily summaries. This shortens your Wrapped history."],
+] as const
+type Policy = typeof policies[number][0]
+
 export function HistorySettings() {
-  const [mode, setMode] = useState("")
-  const [pending, setPending] = useState("")
+  const [saved, setSaved] = useState<Policy>()
+  const [choice, setChoice] = useState<Policy>()
   const [status, setStatus] = useState("")
   const [busy, setBusy] = useState(false)
+  const [attempt, retry] = useState(0)
   useEffect(() => {
     let active = true
-    invoke<string>("history_policy").then(value => {
-      if (active) { setMode(value); setPending(value) }
-    }).catch(() => { if (active) setStatus("Could not read the history setting. Reopen Settings to retry.") })
+    setStatus("")
+    invoke<Policy>("history_policy").then(value => {
+      if (!policies.some(([mode]) => mode === value)) throw Error()
+      if (active) { setSaved(value); setChoice(value) }
+    }).catch(() => { if (active) setStatus("Could not read your storage setting.") })
     return () => { active = false }
-  }, [])
+  }, [attempt])
+
   async function save() {
     setBusy(true)
     try {
-      const value = await invoke<string>("history_policy", { mode: pending })
-      setMode(value)
-      setStatus("Saved. The collector applies this at its next cleanup.")
+      const mode = await invoke<Policy>("history_policy", { mode: choice })
+      setSaved(mode)
+      setChoice(mode)
+      setStatus("Saved. The new policy applies at the next cleanup.")
     } catch {
       setStatus("Could not save. Try again.")
     } finally { setBusy(false) }
   }
-  return <section className="panel page-stack">
+  const deleting = choice === "delete" && saved !== choice
+  return <section className="settings-section">
     <h2>History storage</h2>
-    <p>Cleanup runs on India time. Existing summaries cannot be expanded back into sessions.</p>
-    <select className="select" aria-label="History storage" disabled={!mode || busy} value={pending} onChange={event => { setPending(event.target.value); setStatus("") }}>
-      {!mode && <option value="">Loading…</option>}
-      <option value="summarize">Smart storage (recommended)</option>
-      <option value="forever">Keep everything</option>
-      <option value="delete">Privacy mode</option>
-    </select>
-    {pending === "delete" && <strong role="alert">Permanently delete sessions, network samples and daily summaries older than three calendar months, including existing archives. Wrapped will lose those days.</strong>}
-    {pending === "summarize" && <p>Keep screen-time detail for three calendar months and network detail for 30 days. Daily app totals and network coverage stay forever for trends and Wrapped.</p>}
-    {pending === "forever" && <p>Keep all available and future details and summaries indefinitely. Your database will keep growing.</p>}
-    <p>After upgrading, restart your collector or sign out and back in to load the new policy.</p>
-    <div><button className="button primary" disabled={!mode || mode === pending || busy} onClick={save}>{pending === "delete" ? "Confirm permanent deletion" : "Save history setting"}</button></div>
-    {status && <p role="status">{status}</p>}
+    <p>Choose how long to keep records on this device. Older summaries cannot be turned back into sessions.</p>
+    {saved ? <>
+      <fieldset className="policy-list" disabled={busy} aria-label="History storage">
+        {policies.map(([mode, title, detail]) => (
+          <label key={mode} className={choice === mode ? "chosen" : ""}>
+            <input type="radio" name="history" checked={choice === mode}
+              onChange={() => {setChoice(mode); setStatus("")}} />
+            <span><strong>{title}</strong>{mode === saved && <small>Current</small>}
+              <span>{detail}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {deleting && <p className="storage-warning" role="alert">This permanently deletes older history at cleanup. You cannot undo it.</p>}
+      {saved !== choice && <div className="storage-actions">
+        <button type="button" className="button secondary" disabled={busy}
+          onClick={() => {setChoice(saved); setStatus("")}}>Cancel</button>
+        <button type="button" className={deleting ? "button confirm-delete" : "button primary"}
+          disabled={busy} onClick={save}>{busy ? "Saving…" : deleting ? "Confirm permanent deletion" : "Save changes"}</button>
+      </div>}
+      <p>Cleanup follows India time. After upgrading, restart the collector or sign out and back in once.</p>
+    </> : status ? <button className="button secondary" onClick={() => retry(attempt+1)}>Retry</button> : <p>Loading history settings…</p>}
+    <p role="status">{status}</p>
   </section>
 }

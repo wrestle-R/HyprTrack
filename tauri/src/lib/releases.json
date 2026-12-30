@@ -1,5 +1,15 @@
 [
   {
+    "version": "2.4.0",
+    "date": "2026-12-30",
+    "title": "HyprTrack on more Linux desktops",
+    "highlights": [
+      "Keep your Hyprland setup or use X11, Sway, niri and compatible wlroots desktops. GNOME and Plasma Wayland need an optional bridge. Restart the collector after upgrading.",
+      "Open Settings to adjust appearance, search productive apps and compare history policies. Privacy mode requires confirmation.",
+      "Dataflow now sits above Activity. The collector does less work when windows change quickly."
+    ]
+  },
+  {
     "version": "2.3.0",
     "date": "2026-12-28",
     "title": "HyprTrack Wrapped and history controls",

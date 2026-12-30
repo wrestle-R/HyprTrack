@@ -33,7 +33,10 @@ export function formatTimestamp(value: string, includeDate = false) {
   const cached = timestampLabels.get(value)
   if (cached !== undefined) return cached
   const label = dateTime.format(new Date(value))
-  if (timestampLabels.size >= 1024) timestampLabels.clear()
+  if (timestampLabels.size >= 1024) {
+    const oldest = timestampLabels.keys().next()
+    if (!oldest.done) timestampLabels.delete(oldest.value)
+  }
   timestampLabels.set(value, label)
   return label
 }

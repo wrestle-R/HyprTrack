@@ -30,7 +30,7 @@ class HyprTrackTests(unittest.TestCase):
 
     def test_no_arguments_starts_the_desktop_collector(self):
         hyprtrack = load_hyprtrack()
-        with mock.patch.object(sys, "argv", ["hyprtrack-monitor.py"]), mock.patch.object(hyprtrack, "run") as run:
+        with mock.patch.dict(os.environ, {"HYPRLAND_INSTANCE_SIGNATURE":"fixture"}), mock.patch.object(sys, "argv", ["hyprtrack-monitor.py"]), mock.patch.object(hyprtrack, "run") as run:
             self.assertEqual(hyprtrack.main(), 0)
             run.assert_called_once_with(hyprtrack.DEFAULT_DATABASE)
 
@@ -123,6 +123,11 @@ class HyprTrackTests(unittest.TestCase):
                     "SELECT window_full FROM activity_samples INDEXED BY activity_samples_by_end "
                     "WHERE ended_at >= ?", ("2026-10-02",)
                 ).fetchall()
+                starts = db.execute(
+                    "SELECT window_full FROM activity_samples INDEXED BY activity_samples_by_start "
+                    "WHERE sampled_at < ? ORDER BY sampled_at, id", ("2026-10-02",)
+                ).fetchall()
+            self.assertEqual(starts, [("one",)])
             self.assertEqual(rows, [("one",)])
 
     def test_recover_interrupted_activity_uses_last_checkpoint(self):
@@ -1255,6 +1260,461 @@ class HyprTrackTests(unittest.TestCase):
                 ).fetchone()
 
         self.assertEqual(row, ("foot", "foot"))
+
+    def test_socket_burst_commits_once_in_order_and_preserves_rollback_mode(self):
+        hyprtrack = load_hyprtrack()
+        connect = sqlite3.connect
+        commits = 0
+
+        class CountingConnection(sqlite3.Connection):
+            def commit(self):
+                nonlocal commits
+                commits += 1
+                return super().commit()
+
+        windows = {
+            f"w{i}": hyprtrack.WindowInfo(f"w{i}", "zen" if i % 2 == 0 else "code", f"Title {i}")
+            for i in range(12)
+        }
+        payload = "".join(f"activewindowv2>>w{i}\n" for i in range(12)).encode()
+        timestamps = [f"2026-06-14T10:00:00.{i:03d}+05:30" for i in range(13)]
+        event_socket = mock.Mock()
+        event_socket.recv.side_effect = [payload, b""]
+        clock = mock.Mock()
+        clock.now.side_effect = timestamps
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "burst.db"
+            tracker = hyprtrack.ActivityTracker(db_path, cache_writes=True)
+            with contextlib.closing(connect(db_path)) as peer:
+                self.assertEqual(peer.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+                self.assertEqual(peer.execute("PRAGMA synchronous").fetchone()[0], 2)
+                tracker.observe(("kitty", "Initial"), timestamps[0], address="init")
+                tracker.checkpoint(timestamps[0])
+                commits = 0
+                with (
+                    mock.patch.object(
+                        sqlite3,
+                        "connect",
+                        side_effect=lambda path: connect(path, factory=CountingConnection),
+                    ),
+                    mock.patch.object(hyprtrack.socket, "socket", return_value=event_socket),
+                    mock.patch.object(hyprtrack, "session_locked", return_value=False),
+                    mock.patch.object(hyprtrack, "hyprland_event_socket_path", return_value=Path("/fixture")),
+                    mock.patch.object(hyprtrack, "query_clients", return_value=windows),
+                    mock.patch.object(
+                        hyprtrack,
+                        "query_active_window",
+                        return_value=hyprtrack.ActiveWindowResult("none"),
+                    ),
+                    self.assertRaises(ConnectionError),
+                ):
+                    hyprtrack.listen_for_events(tracker, hyprtrack.CollectorStop(), 15, clock)
+                self.assertEqual(commits, 1)
+                rows = peer.execute(
+                    "SELECT window_address, window_full, sampled_at, ended_at, last_seen_at "
+                    "FROM activity_samples ORDER BY id"
+                ).fetchall()
+            self.assertEqual(len(rows), 13)
+            self.assertEqual(rows[0], ("init", "Initial", timestamps[0], timestamps[0], timestamps[0]))
+            for i in range(12):
+                expected_end = timestamps[i + 2] if i < 11 else timestamps[12]
+                self.assertEqual(
+                    rows[i + 1],
+                    (f"w{i}", f"Title {i}", timestamps[i + 1], expected_end, expected_end),
+                )
+
+    def test_batch_rollback_restores_in_memory_state_and_closes_writer(self):
+        hyprtrack = load_hyprtrack()
+        t0 = "2026-06-14T10:00:00.000+05:30"
+        t1 = "2026-06-14T10:00:01.000+05:30"
+        t2 = "2026-06-14T10:00:02.000+05:30"
+        t3 = "2026-06-14T10:00:03.000+05:30"
+        t4 = "2026-06-14T10:00:04.000+05:30"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "rollback.db"
+            tracker = hyprtrack.ActivityTracker(db_path, cache_writes=True)
+            tracker.observe(("kitty", "base"), t0, address="a0")
+            base_id = tracker.current_id
+            base_window = tracker.current_window
+            with contextlib.closing(sqlite3.connect(db_path, timeout=0)) as peer:
+                peer.execute(
+                    "CREATE TRIGGER reject_bad BEFORE INSERT ON activity_samples "
+                    "WHEN NEW.window_full = 'bad' BEGIN SELECT RAISE(ABORT, 'boom'); END"
+                )
+                with self.assertRaises(sqlite3.IntegrityError):
+                    with tracker.batch():
+                        tracker.observe(("code", "one"), t1, address="a1")
+                        tracker.pause(t2)
+                        tracker.observe(("zen", "bad"), t3, address="a2")
+                self.assertEqual(tracker.current_id, base_id)
+                self.assertEqual(tracker.current_window, base_window)
+                self.assertIsNone(tracker._writer)
+                # Only peer may hold the database open after rollback.
+                self.assertEqual(
+                    sum(1 for fd in Path("/proc/self/fd").iterdir() if fd.resolve() == db_path),
+                    1,
+                )
+                self.assertEqual(
+                    peer.execute("SELECT id, window_full, ended_at FROM activity_samples ORDER BY id").fetchall(),
+                    [(base_id, "base", None)],
+                )
+                # Verify subsequent writes and interrupt still chain from the restored row.
+                tracker.observe(("code", "recovered"), t4, address="a3")
+                tracker.interrupt()
+                self.assertEqual(
+                    peer.execute("SELECT window_full, sampled_at, ended_at FROM activity_samples ORDER BY id").fetchall(),
+                    [("base", t0, t4), ("recovered", t4, t4)],
+                )
+
+    def test_batch_failed_commit_rolls_back_on_reader_lock_and_recovers(self):
+        hyprtrack = load_hyprtrack()
+        connect = sqlite3.connect
+        t0 = "2026-06-14T10:00:00.000+05:30"
+        t1 = "2026-06-14T10:00:01.000+05:30"
+        t2 = "2026-06-14T10:00:02.000+05:30"
+        t3 = "2026-06-14T10:00:03.000+05:30"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "commit_lock.db"
+            tracker = hyprtrack.ActivityTracker(db_path, cache_writes=True)
+            tracker.observe(("kitty", "base"), t0, address="a0")
+            tracker.checkpoint(t0)
+            base_id = tracker.current_id
+            base_window = tracker.current_window
+            with (
+                contextlib.closing(connect(db_path, timeout=0)) as reader,
+                mock.patch.object(sqlite3, "connect", side_effect=lambda path: connect(path, timeout=0)),
+            ):
+                # Hold a SHARED lock so BEGIN IMMEDIATE + DML succeed, but COMMIT fails with SQLITE_BUSY.
+                reader.execute("BEGIN")
+                reader.execute("SELECT COUNT(*) FROM activity_samples").fetchone()
+                with self.assertRaises(sqlite3.OperationalError) as caught:
+                    with tracker.batch():
+                        tracker.observe(("code", "first"), t1, address="a1")
+                        tracker.observe(("zen", "second"), t2, address="a2")
+                self.assertTrue(hyprtrack.database_busy(caught.exception))
+                self.assertEqual(tracker.current_id, base_id)
+                self.assertEqual(tracker.current_window, base_window)
+                self.assertIsNone(tracker._writer)
+                reader.rollback()
+                self.assertEqual(
+                    reader.execute("SELECT id, window_full, ended_at FROM activity_samples ORDER BY id").fetchall(),
+                    [(base_id, "base", None)],
+                )
+                with reader:
+                    reader.execute("CREATE TABLE peer_can_write(id INTEGER)")
+                tracker.observe(("code", "after"), t3, address="a3")
+                tracker.interrupt()
+                self.assertEqual(
+                    reader.execute("SELECT window_full, sampled_at, ended_at FROM activity_samples ORDER BY id").fetchall(),
+                    [("base", t0, t3), ("after", t3, t3)],
+                )
+
+    def test_batch_begin_immediate_fails_fast_when_writer_locked(self):
+        hyprtrack = load_hyprtrack()
+        connect = sqlite3.connect
+        t0 = "2026-06-14T10:00:00.000+05:30"
+        t1 = "2026-06-14T10:00:01.000+05:30"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "begin_lock.db"
+            tracker = hyprtrack.ActivityTracker(db_path, cache_writes=True)
+            tracker.observe(("kitty", "base"), t0, address="a0")
+            tracker.checkpoint(t0)
+            base_id = tracker.current_id
+            base_window = tracker.current_window
+            with (
+                contextlib.closing(connect(db_path, timeout=0)) as writer,
+                mock.patch.object(sqlite3, "connect", side_effect=lambda path: connect(path, timeout=0)),
+            ):
+                writer.execute("BEGIN EXCLUSIVE")
+                with self.assertRaises(sqlite3.OperationalError) as caught:
+                    with tracker.batch():
+                        tracker.observe(("code", "blocked"), t1, address="a1")
+                self.assertTrue(hyprtrack.database_busy(caught.exception))
+                self.assertEqual(tracker.current_id, base_id)
+                self.assertEqual(tracker.current_window, base_window)
+                self.assertIsNone(tracker._writer)
+                writer.rollback()
+                self.assertEqual(
+                    writer.execute("SELECT id, window_full, ended_at FROM activity_samples").fetchall(),
+                    [(base_id, "base", None)],
+                )
+
+    def test_burst_flushes_before_unknown_window_ipc_and_anchors_later_rollback(self):
+        hyprtrack = load_hyprtrack()
+        t0 = "2026-06-14T10:00:00.000+05:30"
+        t1 = "2026-06-14T10:00:01.000+05:30"
+        t2 = "2026-06-14T10:00:02.000+05:30"
+        t3 = "2026-06-14T10:00:03.000+05:30"
+        t4 = "2026-06-14T10:00:04.000+05:30"
+        payload = (
+            b"activewindowv2>>a1\n"
+            b"activewindowv2>>unknown\n"
+            b"activewindowv2>>bad\n"
+        )
+        event_socket = mock.Mock()
+        event_socket.recv.side_effect = [payload, b""]
+        clock = mock.Mock()
+        clock.now.side_effect = [t0, t1, t2, t3, t4]
+        ipc_saw = {}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "ipc_flush.db"
+            tracker = hyprtrack.ActivityTracker(db_path, cache_writes=True)
+            with contextlib.closing(sqlite3.connect(db_path, timeout=0)) as peer:
+                peer.execute(
+                    "CREATE TRIGGER reject_bad BEFORE INSERT ON activity_samples "
+                    "WHEN NEW.window_full = 'Bad' BEGIN SELECT RAISE(ABORT, 'boom'); END"
+                )
+
+                def fake_recover(address):
+                    ipc_saw["address"] = address
+                    ipc_saw["rows"] = peer.execute(
+                        "SELECT window_address, ended_at FROM activity_samples ORDER BY id"
+                    ).fetchall()
+                    ipc_saw["fd_count"] = sum(
+                        1 for fd in Path("/proc/self/fd").iterdir() if fd.resolve() == db_path
+                    )
+                    with peer:
+                        peer.execute("CREATE TABLE ipc_writer_ok(id INTEGER)")
+                    return hyprtrack.WindowInfo(address, "code", "Recovered")
+
+                windows = {
+                    "a0": hyprtrack.WindowInfo("a0", "kitty", "Start"),
+                    "a1": hyprtrack.WindowInfo("a1", "zen", "Before IPC"),
+                    "bad": hyprtrack.WindowInfo("bad", "code", "Bad"),
+                }
+                with (
+                    mock.patch.object(hyprtrack.socket, "socket", return_value=event_socket),
+                    mock.patch.object(hyprtrack, "session_locked", return_value=False),
+                    mock.patch.object(hyprtrack, "hyprland_event_socket_path", return_value=Path("/fixture")),
+                    mock.patch.object(hyprtrack, "query_clients", return_value=windows),
+                    mock.patch.object(
+                        hyprtrack,
+                        "query_active_window",
+                        return_value=hyprtrack.ActiveWindowResult("active", windows["a0"]),
+                    ),
+                    mock.patch.object(hyprtrack, "recover_active_window", side_effect=fake_recover),
+                    self.assertRaises(sqlite3.IntegrityError),
+                ):
+                    hyprtrack.listen_for_events(tracker, hyprtrack.CollectorStop(), 15, clock)
+                self.assertEqual(ipc_saw["address"], "unknown")
+                self.assertEqual(ipc_saw["rows"], [("a0", t1), ("a1", None)])
+                # Only peer may hold the database open during IPC.
+                self.assertEqual(ipc_saw["fd_count"], 1)
+                # Flushed batch stays committed; post-IPC batch rolled back cleanly.
+                self.assertEqual(
+                    peer.execute("SELECT window_address, sampled_at, ended_at FROM activity_samples ORDER BY id").fetchall(),
+                    [("a0", t0, t1), ("a1", t1, None)],
+                )
+                self.assertEqual(tracker.current_window, ("a1", "zen", "Before IPC"))
+                self.assertIsNone(tracker._writer)
+
+    def test_burst_checkpoint_runs_after_commit_and_releases_handle(self):
+        hyprtrack = load_hyprtrack()
+        t0 = "2026-06-14T10:00:00.000+05:30"
+        t1 = "2026-06-14T10:00:15.000+05:30"
+        t2 = "2026-06-14T10:00:15.001+05:30"
+        t_cp = "2026-06-14T10:00:15.050+05:30"
+        payload = b"activewindowv2>>a1\nactivewindowv2>>a2\n"
+        event_socket = mock.Mock()
+        event_socket.recv.side_effect = [payload, b""]
+        clock = mock.Mock()
+        clock.now.side_effect = [t0, t1, t2, t_cp]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "burst_cp.db"
+            tracker = hyprtrack.ActivityTracker(db_path, cache_writes=True)
+            windows = {
+                "a0": hyprtrack.WindowInfo("a0", "kitty", "Zero"),
+                "a1": hyprtrack.WindowInfo("a1", "code", "One"),
+                "a2": hyprtrack.WindowInfo("a2", "zen", "Two"),
+            }
+            with (
+                mock.patch.object(hyprtrack.socket, "socket", return_value=event_socket),
+                mock.patch.object(hyprtrack, "session_locked", return_value=False),
+                mock.patch.object(hyprtrack, "hyprland_event_socket_path", return_value=Path("/fixture")),
+                mock.patch.object(hyprtrack, "query_clients", return_value=windows),
+                mock.patch.object(
+                    hyprtrack,
+                    "query_active_window",
+                    return_value=hyprtrack.ActiveWindowResult("active", windows["a0"]),
+                ),
+                mock.patch.object(hyprtrack, "time") as clock_source,
+                self.assertRaises(ConnectionError),
+            ):
+                clock_source.monotonic.side_effect = [0.0, 0.0, 0.0, 15.0, 15.0, 15.0, 15.0]
+                clock_source.time.side_effect = [100.0, 115.0, 115.0]
+                clock_source.clock_gettime.side_effect = [100.0, 115.0, 115.0]
+                hyprtrack.listen_for_events(tracker, hyprtrack.CollectorStop(), 15, clock)
+            self.assertIsNone(tracker._writer)
+            self.assertFalse(any(fd.resolve() == db_path for fd in Path("/proc/self/fd").iterdir()))
+            with contextlib.closing(sqlite3.connect(db_path)) as db:
+                self.assertEqual(
+                    db.execute("SELECT window_address, sampled_at, ended_at, last_seen_at FROM activity_samples ORDER BY id").fetchall(),
+                    [
+                        ("a0", t0, t1, t1),
+                        ("a1", t1, t2, t2),
+                        ("a2", t2, t_cp, t_cp),
+                    ],
+                )
+
+    def test_batch_guards_disallowed_operations_and_closes_on_pause(self):
+        hyprtrack = load_hyprtrack()
+        t0 = "2026-06-14T10:00:00.000+05:30"
+        t1 = "2026-06-14T10:00:01.000+05:30"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "guards.db"
+            tracker = hyprtrack.ActivityTracker(db_path, cache_writes=True)
+            with tracker.batch():
+                with self.assertRaises(RuntimeError):
+                    with tracker.batch():
+                        pass
+                with self.assertRaises(RuntimeError):
+                    tracker.checkpoint(t0)
+                with self.assertRaises(RuntimeError):
+                    tracker.interrupt()
+                tracker.observe(("kitty", "one"), t0, address="a0")
+                tracker.pause(t1)
+            self.assertIsNone(tracker._writer)
+            self.assertFalse(any(fd.resolve() == db_path for fd in Path("/proc/self/fd").iterdir()))
+            # Empty/noop batch must not open SQLite at all.
+            with mock.patch.object(sqlite3, "connect", side_effect=AssertionError("unexpected connect")):
+                with tracker.batch():
+                    tracker.pause(t1)
+
+    def test_oversized_line_flushes_prior_events_before_interrupt(self):
+        hyprtrack = load_hyprtrack()
+        t0 = "2026-06-14T10:00:00.000+05:30"
+        t1 = "2026-06-14T10:00:01.000+05:30"
+        payload = b"activewindowv2>>a1\n" + (b"x" * (hyprtrack.MAX_EVENT_LINE_BYTES + 1)) + b"\n"
+        event_socket = mock.Mock()
+        event_socket.recv.return_value = payload
+        clock = mock.Mock()
+        clock.now.side_effect = [t0, t1]
+        windows = {
+            "a0": hyprtrack.WindowInfo("a0", "kitty", "Zero"),
+            "a1": hyprtrack.WindowInfo("a1", "code", "One"),
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "oversized.db"
+            tracker = hyprtrack.ActivityTracker(db_path, cache_writes=True)
+            with (
+                mock.patch.object(hyprtrack.socket, "socket", return_value=event_socket),
+                mock.patch.object(hyprtrack, "session_locked", return_value=False),
+                mock.patch.object(hyprtrack, "hyprland_event_socket_path", return_value=Path("/fixture")),
+                mock.patch.object(hyprtrack, "query_clients", return_value=windows),
+                mock.patch.object(
+                    hyprtrack,
+                    "query_active_window",
+                    return_value=hyprtrack.ActiveWindowResult("active", windows["a0"]),
+                ),
+                self.assertRaises(OSError),
+            ):
+                hyprtrack.listen_for_events(tracker, hyprtrack.CollectorStop(), 15, clock)
+            with contextlib.closing(sqlite3.connect(db_path)) as db:
+                self.assertEqual(
+                    db.execute("SELECT window_address, sampled_at, ended_at FROM activity_samples ORDER BY id").fetchall(),
+                    [("a0", t0, t1), ("a1", t1, t1)],
+                )
+
+    def test_shutdown_during_burst_commits_events_and_closes_final_row(self):
+        hyprtrack = load_hyprtrack()
+        t0 = "2026-06-14T10:00:00.000+05:30"
+        t1 = "2026-06-14T10:00:01.000+05:30"
+        t2 = "2026-06-14T10:00:02.000+05:30"
+        t_stop = "2026-06-14T10:00:03.000+05:30"
+        payload = b"activewindowv2>>a1\nactivewindowv2>>a2\n"
+        event_socket = mock.Mock()
+        event_socket.recv.return_value = payload
+        windows = {
+            "a0": hyprtrack.WindowInfo("a0", "kitty", "Zero"),
+            "a1": hyprtrack.WindowInfo("a1", "code", "One"),
+            "a2": hyprtrack.WindowInfo("a2", "zen", "Two"),
+        }
+        stop_holder = {}
+        orig_stop = hyprtrack.CollectorStop
+        clock_values = iter([t0, t1, t2, t_stop])
+
+        def make_stop():
+            stop = orig_stop()
+            stop_holder["stop"] = stop
+            return stop
+
+        orig_observe = hyprtrack.ActivityTracker.observe
+
+        def observe_and_stop(self, window, observed_at, *, address=""):
+            result = orig_observe(self, window, observed_at, address=address)
+            if address == "a1":
+                stop_holder["stop"].set()
+            return result
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "shutdown_burst.db"
+            with (
+                mock.patch.dict(sys.modules, {"hyprtrack_network": None}),
+                mock.patch.object(hyprtrack, "CollectorStop", side_effect=make_stop),
+                mock.patch.object(hyprtrack.ActivityTracker, "observe", observe_and_stop),
+                mock.patch.object(hyprtrack.socket, "socket", return_value=event_socket),
+                mock.patch.object(hyprtrack, "session_locked", return_value=False),
+                mock.patch.object(hyprtrack, "hyprland_event_socket_path", return_value=Path("/fixture")),
+                mock.patch.object(hyprtrack, "query_clients", return_value=windows),
+                mock.patch.object(
+                    hyprtrack,
+                    "query_active_window",
+                    return_value=hyprtrack.ActiveWindowResult("active", windows["a0"]),
+                ),
+                mock.patch.object(hyprtrack, "datetime") as wall_clock,
+            ):
+                wall_clock.now.side_effect = [datetime.fromisoformat(v) for v in clock_values]
+                hyprtrack.run(db_path)
+            with contextlib.closing(sqlite3.connect(db_path)) as db:
+                self.assertEqual(
+                    db.execute("SELECT window_address, sampled_at, ended_at FROM activity_samples ORDER BY id").fetchall(),
+                    [("a0", t0, t1), ("a1", t1, t2), ("a2", t2, t_stop)],
+                )
+
+    def test_collector_recovers_after_failed_batch_commit(self):
+        hyprtrack = load_hyprtrack()
+        t0 = "2026-06-14T10:00:00.000+05:30"
+        t1 = "2026-06-14T10:00:01.000+05:30"
+        t2 = "2026-06-14T10:00:02.000+05:30"
+        t3 = "2026-06-14T10:00:10.000+05:30"
+        t_stop = "2026-06-14T10:00:11.000+05:30"
+        connect = sqlite3.connect
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "batch_recover.db"
+            with contextlib.closing(connect(db_path, timeout=0)) as reader:
+                def locked_batch(tracker, _stop, _interval, _clock):
+                    tracker.observe(("kitty", "Before lock"), t0, address="a0")
+                    tracker.checkpoint(t0)
+                    reader.execute("BEGIN")
+                    reader.execute("SELECT COUNT(*) FROM activity_samples").fetchone()
+                    with tracker.batch():
+                        tracker.observe(("code", "Dropped 1"), t1, address="a1")
+                        tracker.observe(("zen", "Dropped 2"), t2, address="a2")
+
+                def resumed(tracker, stop, _interval, _clock):
+                    tracker.observe(("code", "After lock"), t3, address="a3")
+                    stop.set()
+
+                readers = iter([locked_batch, resumed])
+                stop = mock.Mock(wraps=hyprtrack.CollectorStop())
+                stop.wait.side_effect = lambda _delay: reader.rollback()
+                with (
+                    mock.patch.dict(sys.modules, {"hyprtrack_network": None}),
+                    mock.patch.object(hyprtrack, "CollectorStop", return_value=stop),
+                    mock.patch.object(
+                        hyprtrack,
+                        "listen_for_events",
+                        side_effect=lambda *args: next(readers)(*args),
+                    ),
+                    mock.patch.object(sqlite3, "connect", side_effect=lambda path: connect(path, timeout=0)),
+                    mock.patch.object(hyprtrack, "datetime") as wall_clock,
+                ):
+                    wall_clock.now.return_value = datetime.fromisoformat(t_stop)
+                    hyprtrack.run(db_path)
+                rows = reader.execute(
+                    "SELECT window_full, sampled_at, ended_at FROM activity_samples ORDER BY id"
+                ).fetchall()
+        self.assertEqual(rows, [("Before lock", t0, t0), ("After lock", t3, t_stop)])
 
 
 if __name__ == "__main__":

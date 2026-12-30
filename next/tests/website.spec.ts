@@ -127,7 +127,7 @@ test("mobile menu closes with Escape and navigation",async({page},testInfo) => {
 test("install commands copy exactly and remain selectable",async({page,context}) => {
   await context.grantPermissions(["clipboard-read","clipboard-write"]);
   await page.goto("/");
-  await page.getByRole("button",{name:"Copy Quick start / Arch Linux x86_64 commands"}).click();
+  await page.getByRole("button",{name:"Copy Quick start / Linux x86_64 commands"}).click();
   await expect(page.getByText("Copied",{exact:true})).toBeVisible();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain(DOWNLOAD);

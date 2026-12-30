@@ -584,6 +584,19 @@ class NetworkTests(unittest.TestCase):
                 self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT observed_seconds FROM network_daily_coverage").fetchone()[0], 60)
 
+    def test_delete_policy_skips_transient_summaries_and_drains_small_batches(self):
+        now = datetime(2026, 12, 26, 12, tzinfo=network.IST)
+        with database_connection(self.path) as db:
+            db.execute("UPDATE history_policy SET mode='delete'")
+            for table in ("network_daily_summaries", "network_daily_coverage", "activity_daily_summaries"):
+                db.execute(f"CREATE TRIGGER no_insert_{table} BEFORE INSERT ON {table} "
+                           "BEGIN SELECT RAISE(ABORT, 'unneeded summary'); END")
+            db.executemany("INSERT INTO network_samples VALUES (?, 'x', 'X', 'app', 1, 2)", [(100,), (110,), (120,)])
+            db.execute("INSERT INTO network_coverage VALUES (100, 120)")
+        self.assertEqual(network.compact_history(self.path, now, batch_size=2), 3)
+        self.assertEqual(network.compact_history(self.path, now, batch_size=2), 1)
+        self.assertEqual(network.compact_history(self.path, now, batch_size=2), 0)
+
     def test_compaction_preserves_totals_both_histories_and_is_idempotent(self):
         now = datetime(2026, 12, 26, 12, tzinfo=network.IST)
         old = int(datetime(2026, 9, 1, 12, tzinfo=network.IST).timestamp())
@@ -643,6 +656,32 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT id FROM activity_samples ORDER BY id").fetchall(), [(2,), (3,)])
             self.assertEqual(db.execute("SELECT seconds FROM activity_daily_summaries").fetchone(), (60,))
             self.assertEqual(db.execute("SELECT observed_seconds FROM network_daily_coverage").fetchone(), (10,))
+
+    def test_fractional_compaction_preserves_addition_order_across_batches(self):
+        now = datetime(2027, 1, 27, tzinfo=network.IST)
+        base = 70000.1
+        with database_connection(self.path) as db:
+            db.execute("INSERT INTO activity_daily_summaries VALUES ('2026-10-01','zen',?,7)", (base,))
+            db.executemany("INSERT INTO activity_samples VALUES (?, ?, ?, NULL, 'zen')", [
+                (i, f"2026-10-01T09:00:{i:02}", f"2026-10-01T09:00:{i:02}.100") for i in range(17)
+            ])
+            db.execute("INSERT INTO activity_samples VALUES "
+                       "(18,'2026-10-01T23:59:59.750','2026-10-02T00:00:00.500',NULL,'zen')")
+        for size in (8, 8, 2, 0):
+            self.assertEqual(network.compact_history(self.path, now, batch_size=8), size)
+        for _ in range(17):
+            base += 0.1
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute(
+                "SELECT seconds, interval_count FROM activity_daily_summaries ORDER BY day"
+            ).fetchall(), [(base + 0.25, 25), (0.5, 1)])
+
+    def test_summary_cache_flush_keeps_prior_totals(self):
+        with database_connection(self.path) as db:
+            network._merge_activity(db, [("2026-01-01", str(i % 600), 0.125) for i in range(1200)])
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM activity_daily_summaries WHERE seconds=0.25 AND interval_count=2"
+            ).fetchone(), (600,))
 
     def test_activity_batch_rolls_back_and_retries_across_midnight(self):
         now = datetime(2027, 1, 27, tzinfo=network.IST)

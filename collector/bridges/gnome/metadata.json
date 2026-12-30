@@ -1,0 +1,6 @@
+{
+  "uuid": "focus@hyprtrack.local",
+  "name": "HyprTrack Focus",
+  "description": "Send the focused app and window title to your local HyprTrack collector.",
+  "shell-version": ["45","46","47","48","49","50","51"]
+}

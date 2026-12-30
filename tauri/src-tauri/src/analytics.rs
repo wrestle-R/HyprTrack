@@ -174,10 +174,16 @@ impl<'a> LabelCache<'a> {
                 matches,
             )
         };
-        // Stop copying keys if a full cache worth of titles yielded no reuse.
-        if self.consecutive_misses == self.slots.len()
-            || class.len() + title.len() + full.map_or(0, str::len) > 2048
-        {
+        // Sparse titles should not disable reuse for the rest of the report.
+        // Skip two cache lengths, then sample another window of eligible rows.
+        if self.consecutive_misses >= self.slots.len() {
+            self.consecutive_misses += 1;
+            if self.consecutive_misses == 3 * self.slots.len() {
+                self.consecutive_misses = 0;
+            }
+            return normalize();
+        }
+        if class.len() + title.len() + full.map_or(0, str::len) > 2048 {
             return normalize();
         }
 
@@ -202,6 +208,17 @@ impl<'a> LabelCache<'a> {
         });
         labels
     }
+}
+
+#[test]
+fn cache_recovers_after_unique_titles() {
+    let mut cache = LabelCache::new(&[], None);
+    for i in 0..384 {
+        cache.resolve("app", &format!("Title {i}"), None);
+    }
+    let (first, _) = cache.resolve("app", "Repeated", None);
+    let (second, _) = cache.resolve("app", "Repeated", None);
+    assert!(Rc::ptr_eq(&first, &second));
 }
 
 fn normalize_display_labels_with_mappings(

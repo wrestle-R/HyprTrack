@@ -15,12 +15,14 @@ export function useAppUpdate() {
   const generation = useRef(0)
   const pending = useRef<Promise<void> | null>(null)
   const installing = useRef(false)
+  const lastCheck = useRef(-Infinity)
   const subscription = useRef<Promise<() => void> | null>(null)
 
   const check = useCallback((): Promise<void> => {
     if (installing.current) return Promise.resolve()
     if (pending.current) return pending.current
     const epoch = generation.current
+    lastCheck.current = performance.now()
     setChecking(true)
     const request = Promise.resolve().then(async () => {
       try {
@@ -86,19 +88,22 @@ export function useAppUpdate() {
     subscription.current = promise
     void promise.then((dispose) => { if (mounted.current && subscription.current === promise) unsubscribe = dispose; else dispose() }).catch(() => undefined)
     const checkVisible = () => { if (document.visibilityState !== "hidden") void check() }
+    const checkOnReturn = () => {
+      if (performance.now() - lastCheck.current >= 60_000) checkVisible()
+    }
     void check()
     const timer = window.setInterval(checkVisible, 10 * 60_000)
-    window.addEventListener("focus", checkVisible)
+    window.addEventListener("focus", checkOnReturn)
     window.addEventListener("online", checkVisible)
-    document.addEventListener("visibilitychange", checkVisible)
+    document.addEventListener("visibilitychange", checkOnReturn)
     return () => {
       mounted.current = false
       generation.current++
       pending.current = null
       window.clearInterval(timer)
-      window.removeEventListener("focus", checkVisible)
+      window.removeEventListener("focus", checkOnReturn)
       window.removeEventListener("online", checkVisible)
-      document.removeEventListener("visibilitychange", checkVisible)
+      document.removeEventListener("visibilitychange", checkOnReturn)
       unsubscribe?.()
     }
   }, [check])

@@ -1,7 +1,7 @@
 [package]
 name = "hyprtrack-desktop"
-version = "2.3.0"
-description = "Local Hyprland activity intelligence"
+version = "2.4.0"
+description = "Local screen time and network usage for Linux"
 authors = ["Russell Daniel Paul"]
 license = "MIT"
 edition = "2021"
@@ -21,6 +21,7 @@ tauri-build = { version = "2.6.2", features = [] }
 [dependencies]
 base64 = "0.22"
 gtk = "0.18"
+libloading = "0.7"
 tauri = { version = "2.11.2", default-features = false, features = ["wry", "x11", "dbus", "tray-icon"] }
 tauri-plugin-opener = "2.5.4"
 tauri-plugin-single-instance = "2.3.4"

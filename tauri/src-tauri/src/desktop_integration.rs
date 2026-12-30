@@ -23,7 +23,7 @@ fn desktop_entry(appimage_path: &Path) -> String {
          Version=1.0\n\
          Type=Application\n\
          Name=HyprTrack Desktop\n\
-         Comment=Local Hyprland activity intelligence\n\
+         Comment=Local screen time and network usage for Linux\n\
          Exec={}\n\
          Icon=hyprtrack-desktop\n\
          Terminal=false\n\
