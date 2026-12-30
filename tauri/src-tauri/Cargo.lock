@@ -1611,6 +1611,7 @@ dependencies = [
  "chrono",
  "gtk",
  "libloading",
+ "minisign-verify",
  "rusqlite",
  "serde",
  "serde_json",

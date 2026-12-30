@@ -114,8 +114,19 @@ class Bridge:
             self.shield_signal = self.bus.signal_subscribe(
                 "org.freedesktop.ScreenSaver", "org.freedesktop.ScreenSaver", "ActiveChanged",
                 None, None, Gio.DBusSignalFlags.NONE, self.screen_changed)
+            self.owner_signal = self.bus.signal_subscribe(
+                "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                "/org/freedesktop/DBus", "org.freedesktop.ScreenSaver",
+                Gio.DBusSignalFlags.NONE, self.shield_changed)
         except GLib.Error as exc:
             raise OSError("Cannot start the HyprTrack session bus bridge") from exc
+
+    def shield_changed(self, bus, sender, path, interface, signal, params):
+        # A replacement service might never emit the old owner's unlock.
+        # Discard cached focus. KWin requires a fresh GetActive(false) before
+        # sending a new title and GNOME checks its own lock state.
+        self.focus = self.updated = None
+        self.shielded = False
 
     def screen_changed(self, bus, sender, path, interface, signal, params):
         self.shielded, = params.unpack()
@@ -144,6 +155,7 @@ class Bridge:
 
     def close(self):
         from gi.repository import Gio
+        self.bus.signal_unsubscribe(self.owner_signal)
         self.bus.signal_unsubscribe(self.shield_signal)
         self.bus.unregister_object(self.registration)
         with contextlib.suppress(self.glib.Error):

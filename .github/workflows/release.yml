@@ -81,7 +81,7 @@ jobs:
       - name: Launch the signed AppImage and verify its exported collector
         run: |
           image="src-tauri/target/release/bundle/appimage/HyprTrack.Desktop_${GITHUB_REF_NAME#v}_amd64.AppImage"
-          test -s "$image.sig"
+          cargo run --locked --release --manifest-path src-tauri/Cargo.toml --example verify_update -- "$image"
           bash scripts/smoke-linux.sh "$image"
 
       - name: Save signed release artifacts

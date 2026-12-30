@@ -32,5 +32,6 @@ chrono = { version = "0.4", features = ["serde"] }
 tauri-plugin-updater = "2"
 
 [dev-dependencies]
+minisign-verify = "0.2.5"
 tauri = { version = "2.11.2", default-features = false, features = ["test"] }
 tempfile = "3"

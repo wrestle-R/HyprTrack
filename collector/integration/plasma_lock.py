@@ -80,7 +80,7 @@ class MockScreenSaver:
             self._cond.notify_all()
         call.return_value(GLib.Variant("(b)", (state,)))
 
-    def set_locked(self, value: bool) -> None:
+    def set_locked(self, value: bool, *, notify=True) -> None:
         state = bool(value)
         with self._cond:
             self.locked = state
@@ -97,7 +97,8 @@ class MockScreenSaver:
                 )
             return GLib.SOURCE_REMOVE
 
-        GLib.idle_add(emit)
+        if notify:
+            GLib.idle_add(emit)
 
     def arm_hold_next(self) -> int:
         with self._cond:
@@ -285,7 +286,9 @@ def main() -> int:
         # GetActive(true) clear focus, then release the stale false reply.
         mock.arm_hold_next()
         stale_call_id = mock.wait_held(timeout=10.0)
-        mock.set_locked(True)
+        # No signal here. The stale reply must be rejected by the script
+        # itself, without relying on the collector's second lock guard.
+        mock.set_locked(True, notify=False)
         lock_call = mock.wait_call(
             lambda c: c[0] > stale_call_id and c[2] is True,
             timeout=10.0,
@@ -342,6 +345,18 @@ def main() -> int:
             timeout=6.0,
         )
         print(f"Phase 3 ok: unlock call {unlock_call[0]}, rows={rows_unlocked!r}")
+
+        # A replacement lock service may start unlocked without emitting
+        # ActiveChanged(false). A fresh, verified title should still arrive.
+        mock.set_locked(True)
+        wait_db(db_path, lambda rs: bool(rs) and all(r[3] for r in rs), "lock signal")
+        mock.close()
+        mock = MockScreenSaver()
+        last_id = max(r[0] for r in rows_unlocked)
+        wait_db(db_path, lambda rs: any(
+            r[0] > last_id and r[3] is None and is_fixture_row(r) for r in rs
+        ), "focus after service restart")
+        print("Phase 4 ok: resumed after ScreenSaver restart")
 
         log_text = collector_log.read_text(encoding="utf-8", errors="replace")
         assert "network module unavailable" in log_text, (
