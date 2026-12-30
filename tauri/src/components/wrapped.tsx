@@ -1,10 +1,11 @@
 import { HyprTrackMark } from "./hyprtrack-mark"
-import { activityPrint, contours, dayLabel, duration, screenTime } from "../lib/activity-print"
+import { activityPrint, dayLabel, duration, screenTime } from "../lib/activity-print"
 import { WrappedSnapshot } from "./wrapped-snapshot"
 import { useEffect, useRef, useState, useMemo } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { formatBytes } from "../lib/network"
 import { wrappedLive, yearStats, type YearData } from "../lib/wrapped"
+import { glints, grooves, smile, sunburst } from "../lib/wrapped-art"
 import "./wrapped.css"
 
 const number = (n: number) => Math.round(n).toLocaleString("en-US")
@@ -60,39 +61,27 @@ function WrappedDialog({ close }: {close: () => void}) {
   </dialog>
 }
 
-// The same surface stays mounted from the first frame. The pulse gives way
-// to the measured profile when the report arrives, without a loading delay.
-const pulse = contours([.16,.2,.17,.29,.23,.24,.52,.18,.3,1,.19,.61,.33,.32,.26,.39,.2,.24,.16])
-function Cover({year, status, data}: {
-  year: number
-  status?: string
-  data?: YearData
-}) {
-  const trace = useMemo(() => {
-    if (!data) return null
-    const {profile, busiest} = activityPrint(data)
-    return {...contours(profile), date: dayLabel(busiest)}
-  }, [data])
+// Mount the record once. It keeps turning while the local report resolves.
+function Cover({year, status, data}: {year: number; status?: string; data?: YearData}) {
+  const busiest = useMemo(() => data && dayLabel(activityPrint(data).busiest), [data])
   return <>
-    <div className="wp-trace" aria-hidden="true">
-      <svg viewBox="0 0 1200 300" preserveAspectRatio="none" fill="none">
-        {[pulse, trace].map((plot, set) => plot && (
-          <g key={set} className={set ? "wp-profile" : "wp-pulse"}>
-            {plot.paths.map((d,i) => <path d={d} key={i}
-              stroke={i ? "#58e3cd" : "#ff8958"}
-              opacity={i ? .14 + .83 * (1 - i / plot.paths.length) : 1}
-              strokeWidth={i ? 1.65 : 4}/>)}
-          </g>
-        ))}
-      </svg>
-      {trace && <i style={{left: trace.peakX / 12 + "%"}}/>}
-    </div>
     <div className="wp-copy">
-      <strong>Wrapped <span className="wp-year">’{String(year).slice(-2)}</span></strong>
-      <p role="status" key={trace?.date ?? status ?? "pending"}>
-        {trace ? `Your busiest day was ${trace.date}.` : status ?? "Adding up your year…"}
+      <strong>Wrapped<span className="wp-year">’{String(year).slice(-2)}</span></strong>
+      <p role="status" key={busiest ?? status ?? "pending"}>
+        {busiest ? `Your busiest day was ${busiest}.` : status ?? "Adding up your year…"}
       </p>
     </div>
+    <svg className="wp-record" viewBox="-270 -270 540 540" aria-hidden="true">
+      <circle r={250} fill="#14121b"/>
+      {grooves.map(({r, color}) => <circle key={r} r={r} fill="none" stroke={color} strokeWidth={2}/>)}
+      <path className="wp-spin" d={sunburst} fill="#ffe363"/>
+      <g className="wp-smile" fill="#14121b">
+        <rect x={-45} y={-56} width={21} height={60} rx={11}/>
+        <rect className="wp-eye" x={22} y={-56} width={21} height={60} rx={11}/>
+        <path d={smile} fill="none" stroke="#14121b" strokeWidth={10} strokeLinecap="round"/>
+      </g>
+      {glints.map(d => <path className="wp-glint" key={d} d={d} fill="#fff9ea"/>)}
+    </svg>
   </>
 }
 
@@ -107,8 +96,8 @@ function Reel({value}: {value: number}) {
 }
 
 const paper: Record<string,string> = {
-  cover:"#071b22", time:"#a1efda", star:"#291745", ranks:"#ff6948",
-  run:"#103029", clock:"#ffa6a4", traffic:"#071f34", ticket:"#135d57", share:"#101920",
+  cover:"#ff784c", time:"#a1efda", star:"#291745", ranks:"#ff6948",
+  run:"#103029", clock:"#ffa6a4", traffic:"#071f34", ticket:"#135d57", share:"#191821",
 }
 
 function storySlides(data: YearData) {

@@ -12,12 +12,13 @@ afterEach(() => {
 
 it("copies and saves the selected canvas independently of the window size", async () => {
   const labels: string[] = []
-  const positions = new Map<string, number>()
-  const peaks: number[] = []
   vi.stubGlobal("Path2D", class {})
   const context = {
     beginPath() {},
-    arc(x: number) { peaks.push(x) },
+    arc() {},
+    clip() {},
+    rotate() {},
+    roundRect() {},
     stroke() {},
     save() {},
     restore() {},
@@ -26,8 +27,7 @@ it("copies and saves the selected canvas independently of the window size", asyn
     fillRect() {},
     fill() {},
     measureText: (s: string) => ({ width: s.length * 14 }),
-    fillText(s: string, x: number) {
-      positions.set(s, x)
+    fillText(s: string) {
       labels.push(s)
     },
   }
@@ -55,13 +55,13 @@ it("copies and saves the selected canvas independently of the window size", asyn
     }
     const {rerender} = render(<WrappedSnapshot data={data} back={vi.fn()} replay={vi.fn()} close={vi.fn()} />)
     const button = (name: string) => screen.getByRole("button", { name })
-    expect(labels).toContain("No hourly detail")
+    expect(labels).toContain("Busiest day")
     expect(labels).toContain("VS Code")
     expect(labels).toContain("2m")
     expect(labels).toContain("10 Sept")
-    expect(labels).toContain("1 active day")
-    expect(labels).toContain("No recorded traffic")
-    expect(screen.getByRole("img")).toHaveAccessibleName(/Sep 2m.*Busiest day, 10 Sept, 2m on screen.*No hourly detail.*No recorded traffic/)
+    expect(labels).toContain("active day")
+    expect(labels).toContain("Median day")
+    expect(screen.getByRole("img")).toHaveAccessibleName(/1 active day.*Busiest day, 10 Sept, 2m on screen.*Median day, 2m/)
     expect(button("Landscape")).toHaveAttribute("aria-pressed", "true")
     vi.mocked(invoke).mockResolvedValueOnce("/Downloads/test.png")
     fireEvent.click(button("Save PNG"))
@@ -84,16 +84,10 @@ it("copies and saves the selected canvas independently of the window size", asyn
       apps: { code: 7380 },
     }
     rerender(<WrappedSnapshot data={sparse} back={vi.fn()} replay={vi.fn()} close={vi.fn()} />)
-    expect(screen.getByRole("img")).toHaveAccessibleName(/Jan 1m. Feb 2h. Mar no activity recorded.*Dec 2m.*Busiest day, 1 Feb, 2h on screen/)
-    expect(screen.getByRole("row", {name: "1 Feb – 10 Feb 2h"})).toBeInTheDocument()
-    expect(screen.getByRole("row", {name: "11 Feb – 19 Feb No activity recorded"})).toBeInTheDocument()
-    for (const orientation of ["Portrait", "Landscape"]) {
-      fireEvent.click(button(orientation))
-      const feb = positions.get("Feb")!
-      const jan = positions.get("Jan")!
-      // February 1 belongs to the first third of February in a full-year graph.
-      expect(peaks[peaks.length - 1]).toBeCloseTo(feb - (feb - jan) / 3)
-    }
+    expect(screen.getByRole("img")).toHaveAccessibleName(/Busiest day, 1 Feb, 2h on screen.*Jan 1m. Feb 2h. Mar No activity recorded.*Dec 2m/)
+    expect(screen.getByRole("row", {name: "1 Feb 2h"})).toBeInTheDocument()
+    expect(labels).not.toContain("No recorded traffic")
+    expect(labels).not.toContain("No hourly detail")
 
     const january = (a: number, b: number) => ({
       ...data, apps: {code: 10800 + a + b},

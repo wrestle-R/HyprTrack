@@ -1,8 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
+import { glints, grooves, smile, stamp, sunburst } from "../lib/wrapped-art"
 import { formatBytes } from "../lib/network"
 import { yearStats, type YearData } from "../lib/wrapped"
-import { activityPrint, axis, contours, dayLabel, duration, printColors, screenTime } from "../lib/activity-print"
+import { activityPrint, dayLabel, duration, screenTime } from "../lib/activity-print"
 
 // Match the collector's microsecond precision without reading out rounding noise.
 function intervalDuration(seconds: number) {
@@ -15,150 +16,229 @@ function intervalDuration(seconds: number) {
 }
 
 function posterData(data: YearData) {
-  const {days, apps, bestHour, total, longest, streak} = yearStats(data)
-  const {first, last, busiest, peak, months: totals, intervals, profile} = activityPrint(data)
+  const {days, apps, bestHour, total, longest, streak, typical} = yearStats(data)
+  const {first, last, busiest, peak, months, intervals} = activityPrint(data)
   const [top, topSeconds] = apps[0]
   const {amount, unit} = screenTime(total)
-  const active = days.length + (days.length === 1 ? " active day" : " active days")
   const span = first === last ? dayLabel(first) : dayLabel(first) + " – " + dayLabel(last)
-  const months = totals.map(({name, seconds}) => ({
-    name,
-    value: !seconds ? "—" : totals.length > 6 && seconds >= 3600
-      ? Math.round(seconds / 3600) + "h" : duration(seconds),
-  }))
-  const caption = months.length === 1 ? "Daily screen time · Monthly total below"
-    : "Highest daily screen time per interval · Monthly totals below"
+  const active = days.length === 1 ? "active day" : "active days"
+  const time = amount.toLocaleString("en-US")
+  const topTime = duration(topSeconds) + "  ·  " + Math.round(100 * topSeconds / total) + "% of screen time"
+  const run = longest + (longest === 1 ? " day" : " days")
+  const start = dayLabel(streak[0][0])
+  const dates = longest === 1 ? start : start + " – " + dayLabel(streak[longest - 1][0])
   const hour = (bestHour % 12 || 12) + (bestHour >= 12 ? " PM" : " AM")
-  const streakStart = dayLabel(streak[0][0])
-  const streakEnd = dayLabel(streak[streak.length - 1][0])
-  const metrics = [
-    ["Most used app", top, duration(topSeconds) + " · " + Math.round(topSeconds / total * 100) + "% of time"],
-    ["Longest streak", longest + (longest === 1 ? " day" : " days"), longest === 1 ? streakStart : streakStart + " – " + streakEnd],
-    ["Busiest day", dayLabel(busiest), duration(peak) + " on screen"],
-    ["Peak hour · IST", data.detailDays ? hour : "—", data.detailDays
-      ? "From " + data.detailDays + (data.detailDays === 1 ? " day" : " days") : "No hourly detail"],
-    ["Dataflow", data.rx + data.tx ? formatBytes(data.rx + data.tx) : "—", data.rx + data.tx ? formatBytes(data.rx) + " down" : "No recorded traffic"],
-  ]
+  const clock = data.detailDays
+    ? ["Peak hour", hour, "IST  ·  " + data.detailDays + (data.detailDays === 1 ? " day" : " days") + " of detail"]
+    : ["Busiest day", dayLabel(busiest), duration(peak) + " on screen"]
+  const traffic = data.rx + data.tx
+    ? ["Dataflow", formatBytes(data.rx + data.tx), "↓ " + formatBytes(data.rx) + "   ↑ " + formatBytes(data.tx)]
+    : ["Median day", duration(typical), "of screen time"]
+  const chart = first === last && apps.length > 1
+    ? {title: "Top apps by screen time", bars: apps.map(([name, seconds]) => ({name, seconds}))}
+    : months.length > 1
+    ? {title: "Monthly screen time", bars: months}
+    : {title: "Daily screen time · " + months[0].name, bars: intervals.map(({from, seconds}) =>
+      ({name: String(new Date(from).getUTCDate()), seconds}))}
   const summary = [
-    `HyprTrack Wrapped ${data.year}. ${amount} ${unit} on screen. ${active}, ${span}.`,
-    caption + ".",
-    ...months.map(({name, value}) => name + " " + (value === "—" ? "no activity recorded" : value) + "."),
-    ...metrics.map(([title, value, detail]) => [title, value, detail].filter(v => v !== "—").join(", ") + "."),
+    `HyprTrack Wrapped ${data.year}. ${time} ${unit} on screen. ${span}.`,
+    `Most used app, ${top}, ${topTime}. ${days.length} ${active}. Longest streak, ${run}, ${dates}.`,
+    clock.join(", ") + ".", traffic.join(", ") + ".", chart.title + ".",
+    ...chart.bars.map(({name, seconds}) => name + " " + intervalDuration(seconds) + "."),
   ].join(" ")
-  return {year: data.year, amount, unit, active, span, months, intervals, caption, metrics, summary, ...contours(profile)}
+  return {data, time, unit, span, top, topTime, active, run, dates, clock, traffic, chart,
+    first, last, days, bestHour, peak, summary}
 }
 
-// Draw in output pixels so a small preview never limits the exported image.
+type Rect = [number, number, number, number]
+
+// Each format has its own composition. All coordinates are export pixels.
 function drawSnapshot(
   canvas: HTMLCanvasElement,
   poster: ReturnType<typeof posterData>,
   portrait: boolean,
   light: boolean,
 ) {
-  const {year, amount, unit, active, span, months, caption, paths, peakX, metrics} = poster
+  const {data, time, unit, span, top, topTime, active, run, dates, clock, traffic, chart,
+    first, last, days, bestHour, peak} = poster
   const width = (canvas.width = portrait ? 1080 : 1920)
   const height = (canvas.height = portrait ? 1600 : 1080)
   const c = canvas.getContext("2d")!
-  const {paper, ink, quiet, rule, crest, contour, marker} = light ? printColors.light : printColors.dark
-  const edge = portrait ? 64 : 86
-  const right = width - edge
-  const inner = right - edge
+  const ink = "#14121b", white = "#fff9ea", mango = "#ff784c", lemon = "#ffe363"
+  const lilac = "#c1adff", mint = "#89e3bb", pink = "#ffa3c8"
+  const paper = light ? "#fff9ea" : "#101017"
+  const text = light ? ink : white
+  const panel = light ? "#ede8df" : "#24222e"
+  const accent = light ? "#6040c6" : lilac
+  c.lineJoin = c.lineCap = "round"
 
-  function write(
-    value: string, x: number, y: number, size: number, color: string, max: number,
-    bold = false, align: CanvasTextAlign = "left",
-  ) {
+  function write(value: string, x: number, y: number, size: number, max: number, color = ink, bold = false, center = false) {
     c.fillStyle = color
-    c.textAlign = align
+    c.textAlign = center ? "center" : "left"
     c.textBaseline = "middle"
-    const font = (n: number) =>
-      bold ? '700 ' + n + 'px "Bricolage Grotesque",sans-serif' : '500 ' + n + 'px Outfit,sans-serif'
+    const font = (n: number) => bold ? '700 ' + n + 'px "Bricolage Grotesque",sans-serif' : '500 ' + n + 'px Outfit,sans-serif'
     c.font = font(size)
     const actual = c.measureText(value).width
-    if (actual > max) c.font = font(Math.max(size * .64, size * max / actual))
+    if (actual > max) c.font = font(Math.max(size * .48, size * (max - 2) / actual))
     let shown = value
-    if (c.measureText(shown).width > max) {
+    if (c.measureText(shown).width > max * 1.15) {
       const letters = Array.from(value).slice(0, 80)
       while (letters.length && c.measureText(letters.join("") + "…").width > max) letters.pop()
       shown = letters.join("") + "…"
     }
-    c.fillText(shown, x, y)
+    c.fillText(shown, x, y, max)
   }
-  function line(d: string, color: string, weight: number) {
-    c.strokeStyle = color
-    c.lineWidth = weight
-    c.stroke(new Path2D(d))
-  }
-  function dot(x: number, y: number, radius: number, color: string) {
+  function box(x: number, y: number, w: number, h: number, r: number, color: string) {
     c.fillStyle = color
     c.beginPath()
-    c.arc(x, y, radius, 0, 2 * Math.PI)
+    c.roundRect(x, y, w, h, r)
     c.fill()
+  }
+  function tile([x, y, w, h]: Rect, color: string, draw: (w: number, h: number) => void) {
+    c.save()
+    c.translate(x, y)
+    box(0, 0, w, h, 36, color)
+    c.clip()
+    draw(w, h)
+    c.restore()
+  }
+  function shape(path: string, color: string, stroke = 0) {
+    if (stroke) {
+      c.strokeStyle = color
+      c.lineWidth = stroke
+      c.stroke(new Path2D(path))
+    } else {
+      c.fillStyle = color
+      c.fill(new Path2D(path))
+    }
+  }
+  function disc(r: number, color: string, stroke = 0) {
+    c.beginPath()
+    c.arc(0, 0, r, 0, Math.PI * 2)
+    if (stroke) {
+      c.strokeStyle = color
+      c.lineWidth = stroke
+      c.stroke()
+    } else {
+      c.fillStyle = color
+      c.fill()
+    }
   }
   c.fillStyle = paper
   c.fillRect(0, 0, width, height)
-  c.lineCap = "round"
-  c.lineJoin = "round"
-
-  // Print the HyprTrack pulse in the masthead, outside the app chrome.
-  c.save()
-  c.translate(edge - 5, 45)
-  line("M14 8v48M50 8v48", ink, 6)
-  line("M7 34h17l6-14 8 27 6-13h13", crest, 5.5)
-  c.restore()
-  write("HyprTrack Wrapped", edge + 74, 78, 49, ink, 550, true)
-  write(String(year), right, 78, 65, crest, 220, true, "right")
-  line(`M${edge} 142H${right}`, rule, 2)
-
-  write(amount.toLocaleString("en-US"), edge - 7, portrait ? 286 : 275, portrait ? 208 : 210, ink, portrait ? inner : 940, true)
-  write(unit + " on screen", edge, portrait ? 420 : 407, portrait ? 48 : 44, quiet, 575)
-  if (portrait) {
-    write(active, edge, 516, 44, contour, 505, true)
-    write(span, right, 516, 40, quiet, 425, false, "right")
-  } else {
-    write(active, right, 269, 84, contour, 720, true, "right")
-    write(span, right, 367, 42, quiet, 650, false, "right")
-  }
-
-  const y = portrait ? 563 : 448
-  const h = portrait ? 361 : 220
-  // The graph extends off the paper, but its data bins must line up with the month columns.
-  const scaleX = inner / axis.width
-  const origin = edge - axis.start * scaleX
-  c.save()
-  c.translate(origin, y)
-  c.scale(scaleX, h / 300)
-  for (let i = paths.length - 1; i >= 0; i--) {
-    c.globalAlpha = i === 0 ? 1 : .14 + .83 * (1 - i / paths.length)
-    line(paths[i], i === 0 ? crest : contour, i === 0 ? 4 : 1.65)
-  }
-  c.restore()
-  const summit = origin + peakX * scaleX
-  const markerY = y + h * 24 / 300
-  dot(summit, markerY, 19, paper)
-  dot(summit, markerY, 12, marker)
-
-  const monthY = portrait ? 1009 : 746
-  write(caption, width / 2, monthY - 49, 28, quiet, inner, false, "center")
-  const column = inner / months.length
-  for (const [i, month] of months.entries()) {
-    const x = edge + column * (i + .5)
-    write(month.name, x, monthY, 28, quiet, column - 7, false, "center")
-    write(month.value, x, monthY + 39, 32, ink, column - 6, true, "center")
-  }
-
-  const divider = portrait ? 1102 : 840
-  line(`M${edge} ${divider}H${right}`, rule, 2)
-  // The longer application name gets more space in both formats.
-  const starts = portrait ? [0, .64, 0, .34, .69] : [0, .295, .49, .665, .845]
-  metrics.forEach(([title, value, detail], i) => {
-    const x = edge + starts[i] * inner
-    const top = divider + (portrait && i >= 2 ? 286 : 60)
-    const end = portrait && i === 1 ? 1 : starts[i + 1] ?? 1
-    const limit = (end - starts[i]) * inner - (end === 1 ? 0 : 26)
-    write(title, x, top, portrait ? 35 : 34, quiet, limit)
-    write(value, x, top + 71, portrait ? 63 : 62, i === 2 ? marker : ink, limit, true)
-    write(detail, x, top + 135, 29, quiet, limit)
+  tile(portrait ? [24,24,1032,392] : [24,24,1150,426], mango, (w,h) => {
+    const s = h / 426
+    c.scale(s,s)
+    const edge = w / s
+    c.save()
+    c.translate(36,33)
+    shape("M14 8v48M50 8v48", ink, 6)
+    shape("M7 34h17l6-14 8 27 6-13h13", ink, 5.5)
+    c.restore()
+    write("HyprTrack Wrapped " + data.year, 111, 65, 46, 556, ink, true)
+    write(time, 31, 221, 212, edge - 480, ink, true)
+    write(unit + " on screen", 44, 355, 47, 405, ink, true)
+    write(span, 476, 357, 34, edge - 917)
+    // A record label with a smiling sun, tilted into the grooves.
+    c.translate(edge - 175, 221)
+    c.rotate(-.24)
+    disc(250, ink)
+    for (const {r, color} of grooves) disc(r, color, 2)
+    shape(sunburst, lemon)
+    box(-45,-56,21,60,11,ink)
+    box(22,-56,21,60,11,ink)
+    shape(smile, ink, 10)
+    glints.forEach(path => shape(path, white))
+  })
+  tile(portrait ? [24,434,1032,248] : [1192,24,704,426], lilac, (w,h) => {
+    write("Most used app", 40, portrait ? 47 : 68, 42, w-220, ink, true)
+    write(top, 35, portrait ? 126 : 222, portrait ? 94 : 127, w-(portrait ? 270 : 72), ink, true)
+    write(topTime, 40, h-48, 38, w-(portrait ? 245 : 80))
+    c.translate(w - (portrait ? 122 : 96), portrait ? 124 : 88)
+    c.rotate(.18)
+    shape(stamp(14, portrait ? 80 : 52, portrait ? 100 : 66), ink)
+    write("#1",0,0,portrait ? 71 : 51,115,lemon,true,true)
+  })
+  tile(portrait ? [24,700,534,242] : [24,468,766,272], mint, (w,h) => {
+    write(String(days.length), 31, portrait ? 68 : 110, portrait ? 106 : 124, 222, ink, true)
+    write(active, portrait ? 259 : 36, portrait ? 74 : 203, 39, 240, ink, true)
+    const shade = (seconds: number) => seconds ?
+      ["#50bd91","#218464","#0c614e","#10372f"][Math.min(3, Math.floor(seconds/peak*4))] : "#76d3ac"
+    const day = 86400000
+    const monday = first - (new Date(first).getUTCDay()+6)%7 * day
+    const cols = Math.floor((last-monday)/day/7)+1
+    const area = portrait ? w-72 : w-313
+    // A full-year calendar is compact. For a few weeks, use a larger
+    // day-by-day strip so a single week isn't a thin vertical column.
+    if (cols <= 7) {
+      const count = (last-first)/day+1
+      const rows = count > 24 ? 2 : 1
+      const n = Math.ceil(count/rows)
+      const step = Math.min(56, area/n)
+      const x = w - 36 - (area+n*step)/2
+      const y = (portrait ? 167 : h/2) - rows*step/2
+      for (let i = 0; i < count; i++) {
+        const seconds = data.days[new Date(first+i*day).toISOString().slice(0,10)]
+        box(x+i%n*step, y+Math.floor(i/n)*step, step*.8, step*.8, step*.22, shade(seconds))
+      }
+      return
+    }
+    const step = Math.min((portrait ? 89 : 189) / 7, area / cols)
+    const left = w - 36 - (area + cols * step) / 2
+    const y = (portrait ? 167 : h/2) - 3.5 * step
+    for (let d = monday; d <= last; d += day) {
+      const n = (d-monday)/day
+      const seconds = data.days[new Date(d).toISOString().slice(0,10)] || 0
+      box(left + Math.floor(n/7)*step,y+n%7*step,step*.8,step*.8,step*.22,shade(seconds))
+    }
+  })
+  tile(portrait ? [576,700,480,242] : [808,468,466,272], lemon, (w,h) => {
+    write("Longest streak",34,49,37,w-114,ink,true)
+    write(run,29,h*.52,96,w-60,ink,true)
+    write(dates,35,h-43,33,w-66)
+    c.translate(w-92,20)
+    shape("M38 0Q3 32 18 35L33 34L16 69L63 25L42 25L60 0Z",ink)
+  })
+  tile(portrait ? [24,960,534,246] : [1292,468,604,272], pink, (w,h) => {
+    write(clock[0],34,50,37,w-70,ink,true)
+    write(clock[1],30,h*.52,101,w-(data.detailDays ? 247 : 74),ink,true)
+    write(clock[2],35,h-43,31,w-76)
+    if (data.detailDays) {
+      const step = (w * .37) / 24
+      const high = Math.max(...data.hours) || 1
+      data.hours.forEach((v,i) => {
+        const bh = Math.max(4, (h-117)*v/high)
+        box(w-31-(24-i)*step,h-83-bh,step*.7,bh,4,i===bestHour?"#9d1351":ink)
+      })
+    }
+  })
+  tile(portrait ? [576,960,480,246] : [1310,758,586,298], light ? "#9ccaff" : "#3675f6", (w,h) => {
+    const fg = light ? ink : white
+    write(traffic[0],34,52,38,w-115,fg,true)
+    write(traffic[1],29,h*.52,111,w-61,fg,true)
+    write(traffic[2],34,h-46,33,w-68,fg)
+    c.translate(w-96,27)
+    shape(data.rx + data.tx ? "M13 3v43M0 33l13 13 13-13M50 46V3M37 16L50 3l13 13" :
+      "M2 28h13l8-23 15 44 10-21h15", fg, 6)
+  })
+  tile(portrait ? [24,1224,1032,352] : [24,758,1268,298], panel, (w,h) => {
+    write(chart.title,34,48,37,w-74,text,true)
+    const bars = chart.bars
+    const step = Math.min((w-60)/bars.length, 153)
+    const high = Math.max(...bars.map(b => b.seconds))
+    const left = (w-step*bars.length)/2
+    bars.forEach(({name,seconds},i) => {
+      const x = left + step*(i+.5)
+      const bh = Math.max(4,(h-163)*seconds/high)
+      const bar = Math.min(85,step*.78)
+      const y = h-52-bh
+      box(x-bar/2,y,bar,bh,12,!seconds ? (light ? "#ccc7bf" : "#514d60") : seconds===high ? mango : accent)
+      write(name,x,h-26,28,step-5,text,false,true)
+      if (seconds && step >= 68) {
+        const amount = seconds >= 3600 ? Math.round(seconds/3600)+"h" : duration(seconds)
+        write(amount,x,y-21,27,step-5,text,true,true)
+      }
+    })
   })
 }
 
@@ -223,23 +303,30 @@ export function WrappedSnapshot({
           ref={ref}
           role="img"
           aria-label={poster.summary}
-          aria-details="wrapped-intervals"
+          aria-details={data.detailDays ? "wrapped-days wrapped-hours" : "wrapped-days"}
         />
         <div className="sr-only">
-          <table id="wrapped-intervals">
-            <caption>Screen time by interval</caption>
-            <thead><tr><th>Dates</th><th>Highest daily screen time</th></tr></thead>
+          <table id="wrapped-days">
+            <caption>Daily screen time</caption>
+            <thead><tr><th>Date</th><th>Screen time</th></tr></thead>
             <tbody>
-              {poster.intervals.map(({from, to, seconds}) => <tr key={from}>
-                <th scope="row">{from === to ? dayLabel(from) : dayLabel(from) + " – " + dayLabel(to)}</th>
-                <td>{intervalDuration(seconds)}</td>
+              {poster.days.map(([day, seconds]) => <tr key={day}>
+                <th scope="row">{dayLabel(day)}</th><td>{intervalDuration(seconds)}</td>
               </tr>)}
             </tbody>
           </table>
+          {data.detailDays > 0 && <table id="wrapped-hours">
+            <caption>Screen time by hour, IST</caption>
+            <thead><tr><th>Hour</th><th>Screen time</th></tr></thead>
+            <tbody>
+              {data.hours.map((seconds, hour) => <tr key={hour}>
+                <th scope="row">{hour}:00</th><td>{intervalDuration(seconds)}</td>
+              </tr>)}
+            </tbody>
+          </table>}
         </div>
       </div>
       <section className="wp-controls" aria-label="Snapshot settings">
-        <h2>Save your<br/> Wrapped</h2>
         <div className="wp-choices" role="group" aria-label="Image orientation">
           <button disabled={busy} aria-pressed={!portrait} onClick={() => setPortrait(false)}>
             <span className="wp-horizontal" aria-hidden="true"/>Landscape
@@ -266,8 +353,8 @@ export function WrappedSnapshot({
             Copy image
           </button>
         </div>
-        <span role="status">{status}</span>
       </section>
+      <span role="status" tabIndex={status ? 0 : undefined}>{status}</span>
     </div>
   )
 }

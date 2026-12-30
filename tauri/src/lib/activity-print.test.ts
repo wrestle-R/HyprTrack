@@ -1,24 +1,10 @@
 import { expect, it } from "vitest"
-import { activityPrint, contours, screenTime } from "./activity-print"
+import { activityPrint, screenTime } from "./activity-print"
 import type { YearData } from "./wrapped"
 
 const makeYear = (year: number, days: Record<string, number>): YearData => ({
   year, days, apps: {}, hours: [], detailDays: 0, rx: 0, tx: 0,
 })
-
-const expectValidContours = (result: ReturnType<typeof contours>, profileLength: number) => {
-  expect(result.paths).toHaveLength(29)
-  expect(Number.isFinite(result.peakX)).toBe(true)
-  expect(result.peakX).toBeGreaterThanOrEqual(50)
-  expect(result.peakX).toBeLessThanOrEqual(1150)
-  const expectedNums = 2 + 6 * (profileLength + 1)
-  for (const path of result.paths) {
-    expect(path).toMatch(/^M-?\d+(?:\.\d+)? -?\d+(?:\.\d+)?(C(?:-?\d+(?:\.\d+)? ){5}-?\d+(?:\.\d+)?)+$/)
-    const values = (path.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number)
-    expect(values).toHaveLength(expectedNums)
-    expect(values.every(Number.isFinite)).toBe(true)
-  }
-}
 
 it("orders entries chronologically, preserves unrecorded months, and keeps leap-day in February", () => {
   const result = activityPrint(makeYear(2024, {
@@ -36,15 +22,9 @@ it("orders entries chronologically, preserves unrecorded months, and keeps leap-
     { name: "Mar", seconds: 0 },
     { name: "Apr", seconds: 50 },
   ])
-  expect(result.profile).toHaveLength(36)
-  expect(result.profile[0]).toBe(0.25)
-  expect(result.profile[17]).toBe(1)
-  expect(result.profile.slice(18, 27).every(v => v === 0)).toBe(true)
-  expect(result.profile[31]).toBe(0.5)
-  expectValidContours(contours(result.profile), result.profile.length)
 })
 
-it("handles a partial year with peak pooling and stable tied maxima", () => {
+it("handles a partial year with stable tied maxima", () => {
   const result = activityPrint(makeYear(2026, {
     "2026-10-05": 80,
     "2026-09-02": 80,
@@ -58,31 +38,23 @@ it("handles a partial year with peak pooling and stable tied maxima", () => {
     { name: "Sep", seconds: 100 },
     { name: "Oct", seconds: 80 },
   ])
-  expect(result.profile[0]).toBe(1)
-  expect(result.profile[20]).toBe(1)
-  const shape = contours(result.profile)
-  expect(shape.peakX).toBeCloseTo(50 + (1100 / result.profile.length) * 0.5)
-  expectValidContours(shape, result.profile.length)
 })
 
 it("keeps empty days within a single-month partial span", () => {
   const result = activityPrint(makeYear(2026, { "2026-05-03": 20, "2026-05-01": 10 }))
   expect(result.months).toEqual([{ name: "May", seconds: 30 }])
-  expect(result.profile).toEqual([0.5, 0, 1])
-  expectValidContours(contours(result.profile), 3)
+  expect(result.intervals.map(item => item.seconds)).toEqual([10, 0, 20])
+  expect(result.intervals[1].from).toBe(Date.parse("2026-05-02"))
 })
 
-it("handles a single day with valid finite contour paths", () => {
+it("handles a single active day", () => {
   const result = activityPrint(makeYear(2026, { "2026-06-15": 120 }))
   expect(result.first).toBe(Date.parse("2026-06-15"))
   expect(result.last).toBe(Date.parse("2026-06-15"))
   expect(result.busiest).toBe(Date.parse("2026-06-15"))
   expect(result.peak).toBe(120)
   expect(result.months).toEqual([{ name: "Jun", seconds: 120 }])
-  expect(result.profile).toEqual([1])
-  const shape = contours(result.profile)
-  expect(shape.peakX).toBe(600)
-  expectValidContours(shape, 1)
+  expect(result.intervals).toEqual([{from: result.first, seconds: 120}])
 })
 
 it("keeps short sessions visible and switches units at a minute", () => {
