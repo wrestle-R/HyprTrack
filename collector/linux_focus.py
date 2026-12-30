@@ -91,7 +91,9 @@ class Bridge:
     <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
     </method></interface></node>"""
 
-    def __init__(self):
+    def __init__(self, backend="gnome"):
+        self.plasma = backend == "plasma"
+        self.check_owner = self.plasma
         try:
             from gi.repository import Gio, GLib
         except ImportError as exc:
@@ -122,11 +124,9 @@ class Bridge:
             raise OSError("Cannot start the HyprTrack session bus bridge") from exc
 
     def shield_changed(self, bus, sender, path, interface, signal, params):
-        # A replacement service might never emit the old owner's unlock.
-        # Discard cached focus. KWin requires a fresh GetActive(false) before
-        # sending a new title and GNOME checks its own lock state.
+        # A request to the previous service may still be in flight.
         self.focus = self.updated = None
-        self.shielded = False
+        self.shielded = self.check_owner = self.plasma
 
     def screen_changed(self, bus, sender, path, interface, signal, params):
         self.shielded, = params.unpack()
@@ -135,10 +135,23 @@ class Bridge:
         self.updated = None
 
     def receive(self, bus, sender, path, interface, method, params, call):
+        address, app, title = params.unpack()
+        if app and self.check_owner:
+            # Only on startup or replacement. Ask the current service directly
+            # before trusting a possibly delayed response forwarded by KWin.
+            from gi.repository import Gio
+            try:
+                locked, = self.bus.call_sync(
+                    "org.freedesktop.ScreenSaver", "/ScreenSaver",
+                    "org.freedesktop.ScreenSaver", "GetActive", None,
+                    self.glib.VariantType.new("(b)"), Gio.DBusCallFlags.NO_AUTO_START,
+                    500, None).unpack()
+                self.shielded = self.check_owner = locked
+            except self.glib.Error:
+                self.shielded = True
         if self.shielded:
             call.return_value(None)
             return
-        address, app, title = params.unpack()
         self.focus = (address[:256], app[:512], title[:16384]) if app.strip() else None
         self.updated = time.monotonic()
         call.return_value(None)
@@ -220,7 +233,7 @@ def reader(backend):
         with contextlib.closing(X11()) as source:
             yield source.read
     elif backend in ("gnome", "plasma"):
-        with contextlib.closing(Bridge()) as source:
+        with contextlib.closing(Bridge(backend)) as source:
             yield source.read
     else:
         from wayland_focus import read_focus

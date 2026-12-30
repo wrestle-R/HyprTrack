@@ -27,14 +27,18 @@ SCREENSAVER_XML = """<node>
 
 
 class MockScreenSaver:
-    def __init__(self):
+    def __init__(self, locked=False):
         self._cond = threading.Condition()
-        self.locked = False
+        self.locked = locked
         self.hold_next = False
         self.held = []
         self.calls = []
         self._next_id = 0
-        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.bus = Gio.DBusConnection.new_for_address_sync(
+            os.environ["DBUS_SESSION_BUS_ADDRESS"],
+            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+            None, None,
+        )
         reply = self.bus.call_sync(
             "org.freedesktop.DBus",
             "/org/freedesktop/DBus",
@@ -155,6 +159,10 @@ class MockScreenSaver:
         self._thread.join(timeout=2)
         with contextlib.suppress(GLib.Error):
             self.bus.unregister_object(self._registration)
+        self.release_name()
+        self.bus.close_sync(None)
+
+    def release_name(self):
         with contextlib.suppress(GLib.Error):
             self.bus.call_sync(
                 "org.freedesktop.DBus",
@@ -357,6 +365,24 @@ def main() -> int:
             r[0] > last_id and r[3] is None and is_fixture_row(r) for r in rs
         ), "focus after service restart")
         print("Phase 4 ok: resumed after ScreenSaver restart")
+
+        # Deliver the old owner's unlocked reply while its replacement is
+        # locked. No ActiveChanged signal is emitted across this transition.
+        mock.arm_hold_next()
+        mock.wait_held()
+        previous = mock
+        previous.release_name()
+        mock = MockScreenSaver(locked=True)
+        try:
+            closed = wait_db(db_path, lambda rs: bool(rs) and all(r[3] for r in rs), "service loss")
+            assert previous.release_held(False) == 1
+            time.sleep(1)
+            assert read_rows(db_path) == closed, "A stale reply reopened a locked session"
+            mock.set_locked(False)
+            wait_db(db_path, lambda rs: len(rs) > len(closed) and rs[-1][3] is None, "unlock")
+        finally:
+            previous.close()
+        print("Phase 5 ok: ignored the previous owner's unlocked reply")
 
         log_text = collector_log.read_text(encoding="utf-8", errors="replace")
         assert "network module unavailable" in log_text, (
