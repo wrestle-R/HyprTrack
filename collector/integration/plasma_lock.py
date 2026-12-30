@@ -27,7 +27,8 @@ SCREENSAVER_XML = """<node>
 
 
 class MockScreenSaver:
-    def __init__(self, locked=False):
+    def __init__(self, locked=False, delay_ms=0):
+        self.delay_ms = delay_ms
         self._cond = threading.Condition()
         self.locked = locked
         self.hold_next = False
@@ -82,7 +83,13 @@ class MockScreenSaver:
                 self._cond.notify_all()
                 return
             self._cond.notify_all()
-        call.return_value(GLib.Variant("(b)", (state,)))
+        def reply():
+            call.return_value(GLib.Variant("(b)", (state,)))
+            return GLib.SOURCE_REMOVE
+        if self.delay_ms:
+            GLib.timeout_add(self.delay_ms, reply)
+        else:
+            reply()
 
     def set_locked(self, value: bool, *, notify=True) -> None:
         state = bool(value)
@@ -359,12 +366,13 @@ def main() -> int:
         mock.set_locked(True)
         wait_db(db_path, lambda rs: bool(rs) and all(r[3] for r in rs), "lock signal")
         mock.close()
-        mock = MockScreenSaver()
+        mock = MockScreenSaver(delay_ms=750)
         last_id = max(r[0] for r in rows_unlocked)
         wait_db(db_path, lambda rs: any(
             r[0] > last_id and r[3] is None and is_fixture_row(r) for r in rs
         ), "focus after service restart")
-        print("Phase 4 ok: resumed after ScreenSaver restart")
+        mock.delay_ms = 0
+        print("Phase 4 ok: resumed after slow ScreenSaver restart")
 
         # Deliver the old owner's unlocked reply while its replacement is
         # locked. No ActiveChanged signal is emitted across this transition.

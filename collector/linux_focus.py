@@ -145,7 +145,7 @@ class Bridge:
                     "org.freedesktop.ScreenSaver", "/ScreenSaver",
                     "org.freedesktop.ScreenSaver", "GetActive", None,
                     self.glib.VariantType.new("(b)"), Gio.DBusCallFlags.NO_AUTO_START,
-                    500, None).unpack()
+                    2000, None).unpack()  # Match the KWin heartbeat interval.
                 self.shielded = self.check_owner = locked
             except self.glib.Error:
                 self.shielded = True
