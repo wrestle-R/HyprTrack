@@ -6,6 +6,7 @@
     "highlights": [
       "Keep your Hyprland setup or use X11, Sway, niri and compatible wlroots desktops. GNOME and Plasma Wayland need an optional bridge. Restart the collector after upgrading.",
       "Open Settings to adjust appearance, search productive apps and compare history policies. Privacy mode requires confirmation.",
+      "Wrapped draws your daily peaks from your screen time. Save a light or dark poster in portrait or landscape.",
       "Dataflow now sits above Activity. The collector does less work when windows change quickly."
     ]
   },

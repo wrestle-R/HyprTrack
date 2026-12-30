@@ -1,3 +1,5 @@
+import { HyprTrackMark } from "./hyprtrack-mark"
+import { activityPrint, contours, dayLabel, duration, screenTime } from "../lib/activity-print"
 import { WrappedSnapshot } from "./wrapped-snapshot"
 import { useEffect, useRef, useState, useMemo } from "react"
 import { invoke } from "@tauri-apps/api/core"
@@ -6,11 +8,7 @@ import { wrappedLive, yearStats, type YearData } from "../lib/wrapped"
 import "./wrapped.css"
 
 const number = (n: number) => Math.round(n).toLocaleString("en-US")
-const duration = (s: number) => {
-  const minutes = Math.round(s / 60)
-  return Math.floor(minutes / 60) + "h " + minutes % 60 + "m"
-}
-const dayLabel = (day: string) => new Date(day).toLocaleDateString("en-GB", {day:"numeric",month:"short",timeZone:"UTC"})
+
 export function WrappedEntry() {
   const [live,setLive] = useState(() => wrappedLive(new Date()))
   const [open,setOpen] = useState(false)
@@ -33,7 +31,7 @@ export function WrappedEntry() {
   },[])
   if (!live) return null
   return <>
-    <button className="wrap-launch" title="HyprTrack Wrapped" aria-label="HyprTrack Wrapped" onClick={() => setOpen(true)}>✳ <span>HyprTrack Wrapped</span></button>
+    <button className="wrap-launch" title="HyprTrack Wrapped" aria-label="HyprTrack Wrapped" onClick={() => setOpen(true)}><HyprTrackMark/><span>HyprTrack Wrapped</span></button>
     {open && <WrappedDialog close={() => setOpen(false)}/>}
   </>
 }
@@ -62,22 +60,38 @@ function WrappedDialog({ close }: {close: () => void}) {
   </dialog>
 }
 
-// Keep the cover mounted while the query resolves. Only the record label
-// and captions change, so loading never resets the spin or delays playback.
-function Cover({year, span, status}: {year: number; span?: string; status?: string}) {
+// The same surface stays mounted from the first frame. The pulse gives way
+// to the measured profile when the report arrives, without a loading delay.
+const pulse = contours([.16,.2,.17,.29,.23,.24,.52,.18,.3,1,.19,.61,.33,.32,.26,.39,.2,.24,.16])
+function Cover({year, status, data}: {
+  year: number
+  status?: string
+  data?: YearData
+}) {
+  const trace = useMemo(() => {
+    if (!data) return null
+    const {profile, busiest} = activityPrint(data)
+    return {...contours(profile), date: dayLabel(busiest)}
+  }, [data])
   return <>
-    <div className="wp-vinyl" aria-hidden="true">
-      <b>{span || status ? <span className="wp-year">{String(year).slice(-2)}</span> :
-        <span className="wp-pulse">
-          {[32, 57, 83, 42, 96, 64, 37].map((height, i) =>
-            <i key={i} style={{height: height + "%", animationDelay: (i - 7) * 120 + "ms"}}/>)}
-        </span>}
-      </b>
+    <div className="wp-trace" aria-hidden="true">
+      <svg viewBox="0 0 1200 300" preserveAspectRatio="none" fill="none">
+        {[pulse, trace].map((plot, set) => plot && (
+          <g key={set} className={set ? "wp-profile" : "wp-pulse"}>
+            {plot.paths.map((d,i) => <path d={d} key={i}
+              stroke={i ? "#58e3cd" : "#ff8958"}
+              opacity={i ? .14 + .83 * (1 - i / plot.paths.length) : 1}
+              strokeWidth={i ? 1.65 : 4}/>)}
+          </g>
+        ))}
+      </svg>
+      {trace && <i style={{left: trace.peakX / 12 + "%"}}/>}
     </div>
     <div className="wp-copy">
-      <em>{span ?? "Year in review"}</em>
-      <strong>HyprTrack<br/>Wrapped</strong>
-      <p role="status" key={span ?? status ?? "pending"}>{span ? `Your desktop in ${year}.` : status ?? "Adding up your year…"}</p>
+      <strong>Wrapped <span className="wp-year">’{String(year).slice(-2)}</span></strong>
+      <p role="status" key={trace?.date ?? status ?? "pending"}>
+        {trace ? `Your busiest day was ${trace.date}.` : status ?? "Adding up your year…"}
+      </p>
     </div>
   </>
 }
@@ -93,24 +107,28 @@ function Reel({value}: {value: number}) {
 }
 
 const paper: Record<string,string> = {
-  cover:"#141217", time:"#c1afff", star:"#291745", ranks:"#ff6948",
-  run:"#103029", clock:"#ffa6a4", traffic:"#071f34", ticket:"#4625bf", share:"#d5c5ff",
+  cover:"#071b22", time:"#a1efda", star:"#291745", ranks:"#ff6948",
+  run:"#103029", clock:"#ffa6a4", traffic:"#071f34", ticket:"#135d57", share:"#101920",
 }
 
 function storySlides(data: YearData) {
   const {days,apps,total,bestHour,longest,typical,streak} = yearStats(data)
   const [top,seconds] = apps[0]
-  const span = dayLabel(days[0][0]) + " – " + dayLabel(days[days.length-1][0])
+  const span = (entries: typeof days) => entries.length === 1 ? dayLabel(entries[0][0])
+    : dayLabel(entries[0][0]) + " – " + dayLabel(entries[entries.length-1][0])
+  const {amount, unit} = screenTime(total)
   const hour = (h:number) => (h%12 || 12) + (h%24 < 12 ? " am" : " pm")
   return [
-    {id:"cover", body:<Cover year={data.year} span={span}/>},
+    {id:"cover", body:<Cover year={data.year} data={data}/>},
     {id:"time",body:<>
       <svg viewBox="-200 -200 400 400" className="wp-dial" aria-hidden="true">
         {Array.from({length:60},(_,i)=><path key={i} transform={`rotate(${i*6})`} d={i%5?"M0 -164V-187":"M0 -130V-190"} stroke="currentColor" strokeWidth={i%5?3:9}/>)}
         <path className="wp-hand" d="M-80 -80L0 0 65 -130" fill="none" stroke="#f9441c" strokeWidth="18" strokeLinecap="round"/>
         <circle r="17"/>
       </svg>
-      <div className="wp-copy"><em>Screen time</em><Reel value={total/60}/><b>minutes</b><p>Across {days.length} recorded days, you spent the equivalent of {(total/86400).toFixed(1)} days at your desktop.</p></div>
+      <div className="wp-copy"><em>Screen time</em><Reel value={amount}/><b>{unit}</b>
+        <p>{days.length === 1 ? `Screen time recorded on ${span(days)}.` :
+          `You used your desktop on ${days.length} days. Your median day was ${duration(typical)}.`}</p></div>
     </>},
     {id:"star",body:<>
       <div className="wp-award" aria-hidden="true"><span>★</span><b>01</b><span>★</span></div>
@@ -123,13 +141,13 @@ function storySlides(data: YearData) {
       </li>)}</ol>
     </>},
     {id:"run",body:<>
-      <div className="wp-copy"><em>Longest streak</em><Reel value={longest}/><b>{longest===1?"day":"days"} in a row</b><p>{dayLabel(streak[0][0])} – {dayLabel(streak[streak.length-1][0])}</p></div>
+      <div className="wp-copy"><em>Longest streak</em><Reel value={longest}/><b>{longest===1?"day":"days"} in a row</b><p>{span(streak)}</p></div>
       <div className="wp-grid" style={{gridTemplateColumns:`repeat(${Math.ceil(Math.sqrt(longest))},1fr)`}} aria-hidden="true">
         {streak.map(([date,t],i)=><i key={date} style={{opacity:Math.min(1,.28+t/48000),animationDelay:.18+i*2.1/longest+"s"}}/>)}
       </div>
     </>},
     ...(data.detailDays ? [{id:"clock",body:<>
-      <div className="wp-copy"><em>Peak hour · IST</em><strong>{hour(bestHour)}</strong><p>{duration(data.hours[bestHour])} between {hour(bestHour)} and {hour(bestHour+1)}, across {data.detailDays} days with hourly detail.</p></div>
+      <div className="wp-copy"><em>Peak hour · IST</em><strong>{hour(bestHour)}</strong><p>{duration(data.hours[bestHour])} between {hour(bestHour)} and {hour(bestHour+1)}, across {data.detailDays} {data.detailDays === 1 ? "day" : "days"} with hourly detail.</p></div>
       <div className="wp-chart"><div>{data.hours.map((t,i)=><i key={i} className={i===bestHour?"peak":""} style={{height:Math.max(1,t/data.hours[bestHour]*100)+"%",animationDelay:220+i*53+"ms"}}/>)}</div>
       <small><span>Midnight</span><span>Noon</span><span>11 pm</span></small></div>
     </>}] : []),
@@ -141,7 +159,7 @@ function storySlides(data: YearData) {
       <div className="wp-transfer"><b>↓ {formatBytes(data.rx)}</b><b>↑ {formatBytes(data.tx)}</b><p>Downloads and uploads include background services while tracking was on.</p></div>
     </>}] : []),
     {id:"ticket",body:<>
-      <div className="wp-stub"><div><em>{data.year} · HyprTrack</em><strong>{duration(total)}</strong><p>{span}</p></div>
+      <div className="wp-stub"><div><em>{data.year} · HyprTrack</em><strong>{duration(total)}</strong><p>{span(days)}</p></div>
       <dl>{[["Top app",top],["Active days",days.length],["Median day",duration(typical)],["Longest streak",longest+"d"]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
       <div className="wp-bars" aria-hidden="true"/></dl></div>
     </>},
@@ -177,14 +195,14 @@ export function Story({data, close, failed, retry}: {
   }
   const stage = useRef<HTMLDivElement>(null)
   useEffect(() => { stage.current?.focus() },[index])
-  return <div className={`wrap-stage wp-${slide.id} ${slides ? "" : "wp-opening"} ${still?"is-still":""} ${paused ? "is-paused" : ""}`} ref={stage} tabIndex={-1}
+  return <div className={`wrap-stage wp-${slide.id} ${slides ? "" : status ? "wp-opening wp-idle" : "wp-opening"} ${still?"is-still":""} ${paused ? "is-paused" : ""}`} ref={stage} tabIndex={-1}
     onKeyDown={e => {
       if (e.key==="ArrowRight") next()
       if (e.key==="ArrowLeft") go(Math.max(0,index-1))
       if (e.key===" " && e.target===stage.current) {e.preventDefault();toggle()}
     }}>
     {last && data ? <WrappedSnapshot data={data} back={()=>go(index-1)} replay={next} close={close}/> : <>
-    <header><b>✳ HyprTrack</b><span>{year}{slides && <> &nbsp; / &nbsp; {index+1} of {slides.length}</>}</span><button aria-label="Close Wrapped" onClick={close}>×</button></header>
+    <header><b><HyprTrackMark/>HyprTrack</b><span>{year}{slides && <> &nbsp; / &nbsp; {index+1} of {slides.length}</>}</span><button aria-label="Close Wrapped" onClick={close}>×</button></header>
     <div className="wrap-scene" key={slide.id} aria-live="polite">{slide.body}</div>
     {slides ? <>
     <div key={"wipe"+index} aria-hidden="true" className="wp-wipe" style={{background:paper[slides[index+1].id]}}/>

@@ -70,18 +70,18 @@ function openWrapped() {
   return view
 }
 
-it("keeps the same vinyl node across pending loading and advances only after fetch resolves", async () => {
+it("keeps the same trace node across pending loading and advances only after fetch resolves", async () => {
   const request = deferred<YearData>()
   vi.mocked(invoke).mockReturnValueOnce(request.promise)
 
   const { container } = openWrapped()
   const dialog = screen.getByRole("dialog", { name: "HyprTrack Wrapped" })
   const stage = container.querySelector(".wrap-stage")!
-  const vinyl = container.querySelector(".wp-vinyl")
+  const trace = container.querySelector(".wp-trace")
 
   expect(showModal).toHaveBeenCalledTimes(1)
-  expect(vinyl).not.toBeNull()
-  expect(vinyl?.querySelector(".wp-pulse")).not.toBeNull()
+  expect(trace).not.toBeNull()
+  expect(trace?.querySelector(".wp-pulse")).not.toBeNull()
   expect(screen.getByRole("button", { name: "Close Wrapped" })).toBeVisible()
   expect(screen.getByRole("status")).toHaveTextContent("Adding up your year…")
   expect(stage).toHaveClass("wp-opening")
@@ -101,11 +101,12 @@ it("keeps the same vinyl node across pending loading and advances only after fet
     await request.promise
   })
 
-  expect(container.querySelector(".wp-vinyl")).toBe(vinyl)
+  expect(container.querySelector(".wp-trace")).toBe(trace)
   expect(close).toHaveFocus()
-  expect(vinyl?.querySelector(".wp-year")).toHaveTextContent("26")
+  expect(container.querySelector(".wp-year")).toHaveTextContent("26")
+  expect(trace?.querySelector(".wp-profile")).not.toBeNull()
   expect(stage).not.toHaveClass("wp-opening")
-  expect(screen.getByRole("status")).toHaveTextContent("Your desktop in 2026.")
+  expect(screen.getByRole("status")).toHaveTextContent("Your busiest day was 29 Dec.")
   expect(dialog).toHaveTextContent("1 of 9")
   expect(container.querySelector(".wrap-progress")).not.toBeNull()
   expect(screen.getByRole("button", { name: "Next →" })).toBeEnabled()
@@ -117,14 +118,14 @@ it("shows the empty-year state and lets the user close", async () => {
   vi.mocked(invoke).mockReturnValueOnce(request.promise)
 
   const { container } = openWrapped()
-  const vinyl = container.querySelector(".wp-vinyl")
+  const trace = container.querySelector(".wp-trace")
 
   await act(async () => {
     request.resolve(emptyReport)
     await request.promise
   })
 
-  expect(container.querySelector(".wp-vinyl")).toBe(vinyl)
+  expect(container.querySelector(".wp-trace")).toBe(trace)
   expect(screen.getByRole("status")).toHaveTextContent("No screen time recorded this year.")
   expect(container.querySelector(".wrap-progress")).toBeNull()
 
@@ -139,14 +140,14 @@ it("recovers from a rejected fetch via Try again", async () => {
   vi.mocked(invoke).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
 
   const { container } = openWrapped()
-  const vinyl = container.querySelector(".wp-vinyl")
+  const trace = container.querySelector(".wp-trace")
 
   await act(async () => {
     first.reject(new Error("db offline"))
     await first.promise.catch(() => undefined)
   })
 
-  expect(container.querySelector(".wp-vinyl")).toBe(vinyl)
+  expect(container.querySelector(".wp-trace")).toBe(trace)
   expect(screen.getByRole("status")).toHaveTextContent("Couldn’t load your history.")
   expect(container.querySelector(".wrap-progress")).toBeNull()
 
@@ -155,7 +156,7 @@ it("recovers from a rejected fetch via Try again", async () => {
   fireEvent.click(retry)
   expect(container.querySelector(".wrap-stage")).toHaveFocus()
   expect(invoke).toHaveBeenCalledTimes(2)
-  expect(container.querySelector(".wp-vinyl")).toBe(vinyl)
+  expect(container.querySelector(".wp-trace")).toBe(trace)
   expect(screen.getByRole("status")).toHaveTextContent("Adding up your year…")
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
 
@@ -164,8 +165,8 @@ it("recovers from a rejected fetch via Try again", async () => {
     await second.promise
   })
 
-  expect(container.querySelector(".wp-vinyl")).toBe(vinyl)
-  expect(screen.getByRole("status")).toHaveTextContent("Your desktop in 2026.")
+  expect(container.querySelector(".wp-trace")).toBe(trace)
+  expect(screen.getByRole("status")).toHaveTextContent("Your busiest day was 29 Dec.")
   expect(container.querySelector(".wrap-progress")).not.toBeNull()
 })
 
