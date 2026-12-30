@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 const invokeMock = vi.hoisted(() => vi.fn())
 
@@ -135,7 +135,12 @@ describe("App", () => {
     localStorage.clear()
   })
 
-  it("renders the desktop dashboard shell instead of the starter greet screen", async () => {
+  it.each([
+    { date: "2026-12-29T18:29:59Z", wrapped: false },
+    { date: "2026-12-29T18:30:00Z", wrapped: true },
+  ])("renders the dashboard navigation at $date", async ({ date, wrapped }) => {
+    vi.setSystemTime(new Date(date))
+    onTestFinished(() => { vi.useRealTimers() })
     render(<App />)
 
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument()
@@ -144,9 +149,10 @@ describe("App", () => {
     })
     expect(
       Array.from(primaryNavigation.querySelectorAll("button")).map(
-        (button) => button.textContent
+        (button) => button.getAttribute("aria-label")
       )
     ).toEqual([
+      ...(wrapped ? ["HyprTrack Wrapped"] : []),
       "Overview",
       "Insights",
       "Applications",
