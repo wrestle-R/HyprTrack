@@ -94,12 +94,15 @@ it("keeps the same vinyl node across pending loading and advances only after fet
   expect(screen.getByRole("status")).toHaveTextContent("Adding up your year…")
   expect(container.querySelector(".wrap-progress")).toBeNull()
 
+  const close = screen.getByRole("button", { name: "Close Wrapped" })
+  close.focus()
   await act(async () => {
     request.resolve(report)
     await request.promise
   })
 
   expect(container.querySelector(".wp-vinyl")).toBe(vinyl)
+  expect(close).toHaveFocus()
   expect(vinyl?.querySelector(".wp-year")).toHaveTextContent("26")
   expect(stage).not.toHaveClass("wp-opening")
   expect(screen.getByRole("status")).toHaveTextContent("Your desktop in 2026.")
@@ -147,7 +150,10 @@ it("recovers from a rejected fetch via Try again", async () => {
   expect(screen.getByRole("status")).toHaveTextContent("Couldn’t load your history.")
   expect(container.querySelector(".wrap-progress")).toBeNull()
 
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+  const retry = screen.getByRole("button", { name: "Try again" })
+  retry.focus()
+  fireEvent.click(retry)
+  expect(container.querySelector(".wrap-stage")).toHaveFocus()
   expect(invoke).toHaveBeenCalledTimes(2)
   expect(container.querySelector(".wp-vinyl")).toBe(vinyl)
   expect(screen.getByRole("status")).toHaveTextContent("Adding up your year…")

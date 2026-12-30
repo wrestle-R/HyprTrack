@@ -176,7 +176,7 @@ export function Story({data, close, failed, retry}: {
     setPaused(!paused)
   }
   const stage = useRef<HTMLDivElement>(null)
-  useEffect(() => { stage.current?.focus() },[index, slides, failed])
+  useEffect(() => { stage.current?.focus() },[index])
   return <div className={`wrap-stage wp-${slide.id} ${slides ? "" : "wp-opening"} ${still?"is-still":""} ${paused ? "is-paused" : ""}`} ref={stage} tabIndex={-1}
     onKeyDown={e => {
       if (e.key==="ArrowRight") next()
@@ -198,7 +198,10 @@ export function Story({data, close, failed, retry}: {
       </i>)}
     </div>
     </> : status && <footer>
-      <button onClick={failed ? retry : close}>{failed ? "Try again" : "Close"}</button>
+      <button onClick={failed ? () => {
+        stage.current?.focus()
+        retry?.()
+      } : close}>{failed ? "Try again" : "Close"}</button>
     </footer>}
     </>}
   </div>
