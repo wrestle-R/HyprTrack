@@ -11,7 +11,7 @@ test -x "$rec"
 codesign --verify --deep --strict "$app"
 cleanup() {
   "$rec" --login disable || true
-  if [[ -n ${desktop:-} ]]; then kill "$desktop" || true; fi
+  if [[ -n ${desktop:-} ]]; then kill "$desktop" || true; wait "$desktop" || true; fi
 }
 trap cleanup EXIT
 
@@ -44,7 +44,7 @@ wait_for() {
     sleep 1
   done
 }
-echo 'Launching the unpacked dashboard'
+echo 'Launching the installed dashboard'
 "$app/Contents/MacOS/hyprtrack-desktop" &
 desktop=$!
 wait_for ready
@@ -72,7 +72,8 @@ second=$(pid)
 test -n "$second" && test "$first" != "$second"
 test "$("$rec" --login status)" = enabled
 wait_for recording "$second" "$count" "$last"
-test "$("$rec" --login disable)" = disabled
+bash "$(dirname "$0")/../../next/public/install.sh" --disable-autostart
+test "$("$rec" --login status)" = disabled
 wait_for stopped "$second"
 test ! -e "$plist"
 test "$(sql 'pragma integrity_check')" = ok

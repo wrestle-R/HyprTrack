@@ -26,7 +26,7 @@ export function UpdateControl({ update, compact = false }: { update: AppUpdateSt
   return <div className={compact ? "app-update-control" : "app-update-settings"}>
     {compact ? <button className="button primary header-button" type="button" disabled={update.busy} aria-busy={update.busy} onClick={install}>{update.busy ? progressLabel(update) : `Update to v${update.availableVersion}`}</button> : <>
       <div className="app-version-line"><strong>HyprTrack Desktop</strong><span className="pill">v{update.info.version}</span></div>
-      {isMac ? <p>Mac test build. In-app updates are off until signed releases are available.</p> : <>
+      {isMac ? <p>Update the Mac app manually from gethyprtrack.vercel.app/docs/mac. Your activity history stays on this Mac.</p> : <>
       <p>{update.availableVersion ? `Version ${update.availableVersion} is ready.` : update.checking ? "Checking for updates…" : update.checked && update.info.updateSupported ? "You have the latest published version." : "Updates are checked when the app opens."}</p>
       {!update.info.updateSupported ? <p>In-app installation is available in the Linux AppImage. Update DEB/RPM packages through your package manager.</p> : null}
       </>}

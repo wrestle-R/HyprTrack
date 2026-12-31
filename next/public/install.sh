@@ -94,12 +94,150 @@ print('Recorder login entry:', target)
 PY
 }
 
+# macOS ships its own release so the Linux updater can keep using v2.4.0.
+# Use the system Bash 3.2 and tools bundled with macOS.
+mac_install() (
+  version=2.4.0
+  name='HyprTrack Desktop.app'
+  release="https://github.com/wrestle-R/HyprTrack/releases/download/macos-v$version"
+  launch=true
+  auto=false
+  replace=false
+  disable=false
+  for option in "$@"; do
+    case "$option" in
+      --autostart) auto=true ;;
+      --disable-autostart) disable=true ;;
+      --replace) replace=true ;;
+      --no-launch) launch=false ;;
+      *) die "Options: --autostart, --disable-autostart, --replace, --no-launch" ;;
+    esac
+  done
+
+  parent=/Applications
+  if [[ -e "$HOME/Applications/$name" || -L "$HOME/Applications/$name" ]]; then
+    parent="$HOME/Applications"
+  elif [[ ! -w /Applications && ! -e "/Applications/$name" ]]; then
+    parent="$HOME/Applications"
+  fi
+  destination="$parent/$name"
+  recorder="$destination/Contents/Resources/collector/hyprtrack-recorder"
+  [[ ! -L "$destination" ]] || die "Preserved the linked app at $destination."
+  bundle_id() {
+    /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist"
+  }
+  if [[ $disable == true ]]; then
+    [[ $auto == false && $replace == false ]] || die "Use --disable-autostart on its own."
+    [[ -x "$recorder" && $(bundle_id "$destination") == com.hyprtrack.desktop ]] || die "Open the installed app and turn off Record at login in Settings."
+    codesign --verify --deep --strict "$destination"
+    "$recorder" --login disable
+    return
+  fi
+  [[ ${HYPRTRACK_ALLOW_UNSIGNED_MAC:-0} == 1 ]] ||
+    die "The Mac build has no Apple Developer ID or notarization. No files changed. Review https://gethyprtrack.vercel.app/docs/mac before opting in with HYPRTRACK_ALLOW_UNSIGNED_MAC=1."
+  case "$(uname -m)" in
+    arm64) arch=aarch64 ;;
+    x86_64)
+      arch=x64
+      # An Apple Silicon Mac can report x86_64 inside a translated shell.
+      if [[ $(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || true) == 1 ]]; then arch=aarch64; fi ;;
+    *) die "HyprTrack requires an Intel or Apple Silicon Mac." ;;
+  esac
+  os=$(sw_vers -productVersion)
+  [[ ${os%%.*} -ge 13 ]] || die "HyprTrack requires macOS 13 or newer."
+  if [[ -e "$destination" && $replace != true ]]; then
+    die "Preserved $destination. To update, stop recording, quit the app and add --replace."
+  fi
+
+  asset="HyprTrack.Desktop_${version}_${arch}.dmg"
+  work=$(mktemp -d "${TMPDIR:-/tmp}/hyprtrack.XXXXXXXX")
+  mount="$work/disk"
+  mounted=false
+  stage=
+  lock=
+  cleanup_mac() {
+    if [[ $mounted == true ]]; then
+      hdiutil detach "$mount" >/dev/null || { printf 'Eject the HyprTrack disk at %s.\n' "$mount" >&2; return 1; }
+    fi
+    rm -rf -- "$work"
+    if [[ -n "$stage" ]]; then
+      if [[ -e "$stage/previous.app" ]]; then
+        if [[ -e "$destination" ]] || ! mv "$stage/previous.app" "$destination"; then
+          printf 'Previous app kept at %s/previous.app\n' "$stage" >&2
+          return 1
+        fi
+      fi
+      rm -rf -- "$stage"
+    fi
+    if [[ -n "$lock" ]]; then rmdir "$lock"; fi
+  }
+  trap cleanup_mac EXIT
+  trap 'exit 1' HUP INT TERM
+  printf 'Downloading HyprTrack for macOS (%s). This build is not notarized by Apple.\n' "$arch"
+  for file in SHA256SUMS "$asset"; do
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 600 "$release/$file" --output "$work/$file"
+  done
+  expected=$(awk -v file="$asset" '$2 == file { print $1 }' "$work/SHA256SUMS")
+  actual=$(shasum -a 256 < "$work/$asset" | awk '{print $1}')
+  [[ -n "$expected" && "$expected" == "$actual" ]] || die "Checksum failed. Your existing app is unchanged."
+  mkdir "$mount"
+  hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$work/$asset" </dev/null >/dev/null
+  mounted=true
+  [[ -d "$mount/$name" && ! -L "$mount/$name" ]] || die "Expected $name in the verified disk image."
+  mkdir -p "$parent"
+  mkdir "$parent/.hyprtrack-install" || die "Cannot lock $parent. Check for another installation or missing write access."
+  lock="$parent/.hyprtrack-install"
+  stage=$(mktemp -d "$parent/.hyprtrack.XXXXXXXX")
+  app="$stage/$name"
+  ditto "$mount/$name" "$app"
+  hdiutil detach "$mount" >/dev/null
+  mounted=false
+  codesign --verify --deep --strict "$app"
+  info="$app/Contents/Info.plist"
+  [[ $(bundle_id "$app") == com.hyprtrack.desktop &&
+     $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info") == "$version" &&
+     -x "$app/Contents/MacOS/hyprtrack-desktop" && -x "$app/Contents/Resources/collector/hyprtrack-recorder" ]] ||
+    die "Unexpected app in the disk image. Your existing app is unchanged."
+  cpu=arm64
+  if [[ $arch == x64 ]]; then cpu=x86_64; fi
+  for executable in "$app/Contents/MacOS/hyprtrack-desktop" "$app/Contents/Resources/collector/hyprtrack-recorder"; do
+    [[ $(file -b "$executable") == *"$cpu"* ]] || die "The app does not match this Mac’s processor."
+  done
+  if ! spctl --assess --type execute "$app" >/dev/null 2>&1; then
+    printf 'macOS may ask you to approve the first launch. See https://gethyprtrack.vercel.app/docs/mac\n'
+  fi
+  if [[ -e "$destination" || -L "$destination" ]]; then
+    [[ $replace == true && ! -L "$destination" &&
+       $(bundle_id "$destination" 2>/dev/null) == com.hyprtrack.desktop ]] ||
+      die "Preserved the existing item at $destination."
+    if launchctl print "gui/$(id -u)/com.hyprtrack.desktop.recorder" >/dev/null 2>&1 ||
+       pgrep -f '^/.*/HyprTrack Desktop[.]app/Contents/MacOS/hyprtrack-desktop( |$)' >/dev/null; then
+      die "Stop recording in Settings, then quit HyprTrack before updating."
+    fi
+    mv "$destination" "$stage/previous.app"
+  fi
+  mv "$app" "$destination"
+  if [[ -e "$stage/previous.app" ]]; then rm -rf -- "$stage/previous.app"; fi
+  printf 'Installed HyprTrack v%s at %s.\n' "$version" "$destination"
+  if [[ $launch == true ]]; then
+    open "$destination" || die "Open $destination in Finder and follow https://gethyprtrack.vercel.app/docs/mac."
+  fi
+  if [[ $auto == true ]]; then
+    "$recorder" --login enable || die "Open HyprTrack, then choose Settings > General > Record at login."
+  else
+    printf 'To record automatically, open Settings > General > Record at login.\n'
+  fi
+)
+
 main() {
   umask 077
-  [[ $(uname -s) == Linux ]] || die "The Mac build is still in testing. No files changed."
-  [[ $(uname -m) == x86_64 ]] || die "This release needs x86_64 Linux."
   [[ $EUID != 0 ]] || die "Run this as your desktop user, without sudo."
   [[ ${HOME:-} == /* && $HOME != *$'\n'* && $HOME != *$'\r'* ]] || die "Invalid home directory."
+  case "$(uname -s)" in
+    Darwin) mac_install "$@"; return ;;
+    Linux) [[ $(uname -m) == x86_64 ]] || die "This release needs x86_64 Linux." ;;
+    *) die "Use a supported Linux or macOS desktop." ;;
+  esac
   local bin="$HOME/.local/bin" auto=false replace=false
   local target="$bin/hyprtrack-desktop.AppImage" recorder="$bin/hyprtrack/collector/hyprtrack-monitor.py"
   local url='https://github.com/wrestle-R/HyprTrack/releases/download/v2.4.0/HyprTrack.Desktop_2.4.0_amd64.AppImage'

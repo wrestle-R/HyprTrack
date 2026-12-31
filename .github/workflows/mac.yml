@@ -46,7 +46,7 @@ jobs:
           print("Counter headers", data.splitlines()[0])
           print("Parsed processes", len(macos.counters(data)))
           PY
-      - name: Package and exercise login
+      - name: Package, install and exercise login
         env:
           RUNNER_KIND: ${{ runner.environment }}
         run: bash tauri/scripts/ci-mac.sh
@@ -55,6 +55,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: HyprTrack-Mac-CI-${{ runner.arch }}
-          path: ${{ runner.temp }}/HyprTrack.zip
+          path: ${{ runner.temp }}/hyprtrack-artifacts/HyprTrack.Desktop_*.dmg
           if-no-files-found: error
           retention-days: 3

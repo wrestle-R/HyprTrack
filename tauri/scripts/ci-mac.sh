@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# CI-only .app. Nothing from this script is published as a release.
+# Build and test the architecture-specific DMG on GitHub-hosted runners.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname -s)" == Darwin ]]
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_OS:-} == macOS && ${RUNNER_KIND:-} == github-hosted ]]
 python3 -m PyInstaller --noconfirm --clean --onedir --name hyprtrack-recorder \
   --distpath "$RUNNER_TEMP/recorder" --workpath "$RUNNER_TEMP/build" --specpath "$RUNNER_TEMP" \
   --paths ../collector --add-data "$PWD/../collector/network-schema.sql:." ../collector/hyprtrack-monitor.py
@@ -11,6 +12,20 @@ app="src-tauri/target/release/bundle/macos/HyprTrack Desktop.app"
 ditto "$RUNNER_TEMP/recorder/hyprtrack-recorder" "$app/Contents/Resources/collector"
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
-ditto -c -k --keepParent "$app" "$RUNNER_TEMP/HyprTrack.zip"
-ditto -x -k "$RUNNER_TEMP/HyprTrack.zip" "$RUNNER_TEMP/Installed Apps"
-bash scripts/smoke-mac.sh "$RUNNER_TEMP/Installed Apps/HyprTrack Desktop.app"
+case "$(uname -m)" in
+  arm64) arch=aarch64 ;;
+  x86_64) arch=x64 ;;
+  *) echo 'Unsupported macOS runner architecture' >&2; exit 1 ;;
+esac
+version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+staging=$(mktemp -d "$RUNNER_TEMP/hyprtrack-dmg.XXXXXX")
+ditto "$app" "$staging/HyprTrack Desktop.app"
+ln -s /Applications "$staging/Applications"
+artifacts="$RUNNER_TEMP/hyprtrack-artifacts"
+mkdir -p "$artifacts"
+dmg="$artifacts/HyprTrack.Desktop_${version}_${arch}.dmg"
+hdiutil create -volname 'HyprTrack Desktop' -srcfolder "$staging" -format UDZO "$dmg"
+hdiutil verify "$dmg"
+lipo -verify_arch "$(uname -m)" "$app/Contents/MacOS/hyprtrack-desktop"
+lipo -verify_arch "$(uname -m)" "$app/Contents/Resources/collector/hyprtrack-recorder"
+bash scripts/smoke-mac-installer.sh "$dmg"
