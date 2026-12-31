@@ -14,6 +14,8 @@ The [Battery Saver](https://developer.android.com/topic/performance/power/test-p
 
 ## What the measurements cover
 
+The optimized upgrade test records 15 seconds with Today visible and 15 seconds after the activity closes. It waits two seconds before each sample. Usage Access is on. The test keeps the app process alive and reports its CPU time and final PSS, including the instrumentation runner. These quiet intervals cannot measure daily battery drain.
+
 A forced refresh imports Android’s activity events and requests the available network counters. Six consecutive forced refreshes are a stress test. They include the debug app, Compose work and the test runner in one process. A normal background job runs much less often. Memory below uses proportional set size (PSS), which assigns each process a proportional share of shared pages. Database sizes exclude temporary journal files and the operating system’s activity logs.
 
 The signed build measurements use process CPU ticks from the Android emulator and PSS from Android’s memory report. The launcher sample measures a quiet interval between jobs. It cannot estimate energy use over a day. A physical phone with a SIM and normal charging, sleep and manufacturer power settings is needed to measure real battery impact or to compare traffic with carrier totals.

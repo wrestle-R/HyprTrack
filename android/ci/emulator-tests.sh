@@ -102,5 +102,8 @@ run_test 'JourneysTest#afterReboot'
 if [[ "${GITHUB_WORKFLOW:-}" = "Android" || -f packages/ci-only/upgrade-test.apk ]]; then
     adb install -r packages/ci-only/upgrade-test.apk
     run_test OptimizedUpgrade
+    adb logcat -d -s HTMetrics:I | grep 'optimized=' | tee evidence/optimized.txt
+    grep -Fq 'optimized=dashboard' evidence/optimized.txt
+    grep -Fq 'optimized=closed' evidence/optimized.txt
 fi
 exit "$failed"

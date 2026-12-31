@@ -10,8 +10,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.os.Debug;
 import android.os.Process;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -34,6 +36,18 @@ public final class OptimizedUpgrade {
             if (shows(node.getChild(i), label)) return true;
         }
         return false;
+    }
+
+    private static void sample(String screen) {
+        // The instrumentation process stays alive. Include the test runner
+        // in both measurements and leave the app's normal job schedule alone.
+        SystemClock.sleep(2_000);
+        long start = SystemClock.elapsedRealtime();
+        long cpu = Process.getElapsedCpuTime();
+        SystemClock.sleep(15_000);
+        Log.i("HTMetrics", "optimized=" + screen +
+                " elapsed_ms=" + (SystemClock.elapsedRealtime() - start) +
+                " cpu_ms=" + (Process.getElapsedCpuTime() - cpu) + " pss_kib=" + Debug.getPss());
     }
 
     @Test public void dashboardAfterUpgrade() {
@@ -72,6 +86,11 @@ public final class OptimizedUpgrade {
         JobInfo job = app.getSystemService(JobScheduler.class).getPendingJob(104);
         require(job != null && job.isPersisted(), "Missing background refresh after update");
 
+        sample("dashboard");
+        runner.runOnMainSync(activity::finish);
+        runner.waitForIdleSync();
+        sample("closed");
+
         // Initializing the public gomobile entry loads its JNI bridge. Never
         // connect to a network or create a pairing just to verify packaging.
         try {
@@ -79,6 +98,5 @@ public final class OptimizedUpgrade {
         } catch (ClassNotFoundException missing) {
             throw new AssertionError("Connect binding missing", missing);
         }
-        runner.runOnMainSync(activity::finish);
     }
 }
