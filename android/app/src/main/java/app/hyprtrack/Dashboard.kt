@@ -283,8 +283,7 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
 @Composable private fun RangeButton(
     key: String, range: ReportRange, today: LocalDate, compact: Boolean, select: (String) -> Unit
 ) {
-    var choosing by remember { mutableStateOf(false) }
-    var custom by remember { mutableStateOf(false) }
+    var choosing by rememberSaveable { mutableStateOf(false) }
     val label = if (key in rangeOptions) key else "Custom"
     TextButton(onClick = { choosing = true }, contentPadding = PaddingValues(horizontal = 6.dp),
         modifier = Modifier.semantics {
@@ -298,16 +297,19 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
             Icon(Icons.Default.ArrowDropDown, null)
         }
     }
-    if (choosing) AlertDialog(
-        onDismissRequest = { choosing = false },
-        title = { Title("Date range") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+    if (!choosing) return
+    val close = { choosing = false }
+    val apply: (String) -> Unit = { close(); select(it) }
+    var custom by rememberSaveable { mutableStateOf(false) }
+    // Keep a single window and accessibility focus chain while switching from
+    // the preset list to a calendar. The calendar alone needs the full width.
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = !custom || compact)) {
+        when {
+            !custom -> DatePanel("Date range", close) {
                 rangeOptions.forEach { option ->
                     val active = option == key || option == rangeOptions.last() && label == "Custom"
                     Row(Modifier.fillMaxWidth().clickable(role = Role.RadioButton) {
-                        choosing = false
-                        if (option == rangeOptions.last()) custom = true else select(option)
+                        if (option == rangeOptions.last()) custom = true else apply(option)
                     }.heightIn(min = 48.dp).semantics { selected = active },
                         verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = active, onClick = null)
@@ -316,14 +318,29 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = { choosing = false }) { Text("Cancel") } }
-    )
-    if (custom) {
-        val close = { custom = false }
-        val apply: (String) -> Unit = { close(); select(it) }
-        if (compact) CompactDates(range, today, close, apply)
-        else CustomDates(range, today, close, apply)
+            compact -> CompactDates(range, today, close, apply)
+            else -> CustomDates(range, today, close, apply)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable private fun DatePanel(
+    title: String, close: () -> Unit, apply: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(shape = AlertDialogDefaults.shape, color = AlertDialogDefaults.containerColor) {
+        Column(Modifier.widthIn(min = 280.dp, max = 512.dp).padding(20.dp)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                Title(title)
+                Spacer(Modifier.height(12.dp))
+                content()
+            }
+            Spacer(Modifier.height(12.dp))
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                TextButton(onClick = close) { Text("Cancel") }
+                if (apply != null) Button(onClick = apply) { Text("Apply dates") }
+            }
+        }
     }
 }
 
@@ -338,24 +355,16 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     val start = LocalDate.parse(from)
     val end = LocalDate.parse(through)
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text("Custom date range") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                for ((name, value) in listOf("From" to start, "Through" to end)) {
-                    TextButton(onClick = { editing = name }, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Note(name)
-                            Text(ReportRange(value, value).label)
-                        }
-                    }
+    DatePanel("Custom date range", close, { select("$from/$through") }) {
+        for ((name, value) in listOf("From" to start, "Through" to end)) {
+            TextButton(onClick = { editing = name }, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth()) {
+                    Note(name)
+                    Text(ReportRange(value, value).label)
                 }
             }
-        },
-        confirmButton = { Button(onClick = { select("$from/$through") }) { Text("Apply dates") } },
-        dismissButton = { TextButton(onClick = close) { Text("Cancel") } }
-    )
+        }
+    }
     editing?.let { field ->
         DisposableEffect(field, context, today) {
             val first = field == "From"
@@ -398,20 +407,18 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
         initialSelectedEndDateMillis = range.through.start(ZoneOffset.UTC),
         yearRange = 1970..today.year, selectableDates = available
     )
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-            Column {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = close) { Text("Cancel") }
-                    val start = state.selectedStartDateMillis
-                    val end = state.selectedEndDateMillis
-                    Button(enabled = start != null && end != null, onClick = {
-                        fun date(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
-                        if (start != null && end != null) select("${date(start)}/${date(end)}")
-                    }) { Text("Apply dates") }
-                }
-                DateRangePicker(state = state, modifier = Modifier.weight(1f), title = null)
+    Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Column {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = close) { Text("Cancel") }
+                val start = state.selectedStartDateMillis
+                val end = state.selectedEndDateMillis
+                Button(enabled = start != null && end != null, onClick = {
+                    fun date(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                    if (start != null && end != null) select("${date(start)}/${date(end)}")
+                }) { Text("Apply dates") }
             }
+            DateRangePicker(state = state, modifier = Modifier.weight(1f), title = null)
         }
     }
 }

@@ -288,6 +288,14 @@ class JourneysTest {
         dialog("Custom date range")
         show("Apply dates")
         dialog("Cancel")
+        find(hasContentDescription("Choose date range")).assertTextContains(TODAY)
+        chooseRange("Last 7 days")
+        icon("Choose date range")
+        dialog("Custom date range")
+        dialog("Apply dates")
+        find(hasContentDescription("Choose date range")).assertTextContains("Custom")
+        val today = app.state.value.today
+        assertEquals("${today.minusDays(6)}/$today", app.prefs.getString("range", null))
         chooseRange("Last 7 days")
         find(hasContentDescription("Screen time by day"))
             .performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }

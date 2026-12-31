@@ -13,6 +13,7 @@ import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.util.SizeF
 import android.widget.ImageView
@@ -43,6 +44,13 @@ class WidgetHostTest {
     @Before fun disposableOnly() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposable") == "true")
         assumeTrue(BuildConfig.DEBUG && app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
+    }
+
+    private fun usageAccess(allow: Boolean) {
+        val mode = if (allow) "allow" else "deny"
+        val result = inst.uiAutomation.executeShellCommand("appops set ${app.packageName} GET_USAGE_STATS $mode")
+        ParcelFileDescriptor.AutoCloseInputStream(result).use { it.readBytes() }
+        ui.waitUntil(10_000) { app.hasUsageAccess() == allow }
     }
 
     private fun sample(minutes: Int): State {
@@ -150,8 +158,10 @@ class WidgetHostTest {
                 val ready = if (minutes == null) text.trim(' ', '.') == "HyprTrack"
                     else text.contains("Field Notes ${minutes}m")
                 val paper = bitmap.getPixel(bitmap.width / 2, bitmap.height / 25)
-                observed("actual=${bitmap.width}x${bitmap.height} reading=$ready " +
-                    "alpha=${Color.alpha(paper)} red=${Color.red(paper)} allowed=${app.state.value.allowed}")
+                val state = app.state.value
+                val seeded = SyntheticHistory.NOTES in state.current.apps && "desktop:example" in state.current.apps
+                observed("actual=${bitmap.width}x${bitmap.height} reading=$ready alpha=${Color.alpha(paper)} " +
+                    "red=${Color.red(paper)} seeded=$seeded access=${state.allowed}")
                 if (!ready || abs(bitmap.width.toFloat() / bitmap.height - width.toFloat() / height) > .03f)
                     return@runOnUiThread null
                 if (abs(Color.alpha(paper) - 255 * look.opacity / 100) > 1 ||
@@ -168,6 +178,7 @@ class WidgetHostTest {
 
     @Test fun twoCopiesKeepTheirLooksAcrossEditsResizeRefreshAndLock() {
         val previous = app.state.value
+        val allowed = app.hasUsageAccess()
         val host = object : AppWidgetHost(app, 0x485457) {
             override fun onProviderChanged(id: Int, info: AppWidgetProviderInfo?) {
                 Log.i("HTWidgetHost", "Provider changed id=$id same=${info?.provider == kind.component(app)}")
@@ -175,6 +186,13 @@ class WidgetHostTest {
             }
         }
         try {
+            // A preceding journey can leave imports enabled. Binding a widget changes
+            // the job interval, and some Android versions run that job immediately.
+            // Drain the importer before publishing the two controlled readings.
+            if (allowed) usageAccess(false)
+            runBlocking { app.refresh() }
+            assertFalse(app.state.value.allowed)
+            assertNull(app.getSystemService(android.app.job.JobScheduler::class.java).getPendingJob(104))
             app.state.value = sample(17)
             host.withCopy { first ->
                 host.withCopy { second ->
@@ -188,6 +206,8 @@ class WidgetHostTest {
             }
         } finally {
             app.state.value = previous
+            if (allowed) usageAccess(true)
+            app.reschedule()
         }
     }
 
