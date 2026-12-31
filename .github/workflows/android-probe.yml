@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       path:
-        description: Allow automatic selection, require TURN or force encrypted WebSocket
+        description: Test local only, automatic WebRTC, TURN or encrypted WebSocket
         type: choice
-        options: [auto, turn, relay]
+        options: [auto, local, turn, relay]
         default: auto
 permissions:
   contents: read

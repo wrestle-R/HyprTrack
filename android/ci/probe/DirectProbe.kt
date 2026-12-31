@@ -19,7 +19,7 @@ import org.junit.Test
 import java.time.ZoneId
 import java.time.LocalDate
 
-// Copied into the instrumented build only by the manual Worker check.
+// Copied into the instrumented build only by the manual connection check.
 class DirectProbe {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
@@ -40,7 +40,11 @@ class DirectProbe {
         val qr = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(w,h,pixels))),
             mapOf(DecodeHintType.PURE_BARCODE to true)).text
         val invite = checkedInvite(qr)
-        check(invite.getString("mode") == "direct" && invite.optString("local").isEmpty())
+        val mode = requireNotNull(InstrumentationRegistry.getArguments().getString("route"))
+        check(invite.getString("mode") == mode)
+        if (mode == "local") {
+            check(invite.optString("local").startsWith("10.0.2.2:") && invite.optString("remote").isEmpty())
+        } else check(mode == "direct" && invite.optString("local").isEmpty())
         val server = invite.getString("id")
         check(app.prefs.edit().putBoolean("setupComplete", true).commit())
         SyntheticHistory.seed(app, 2)
@@ -57,10 +61,10 @@ class DirectProbe {
                 .put("zone", ZoneId.systemDefault().id)
             app.filesDir.resolve("identity").writeText(expected.toString())
             val handshakeStart = SystemClock.elapsedRealtime()
-            check(!cmd(operation("mode").put("mode","direct")).has("error"))
-            check(!cmd(operation("pair").put("qr",qr)).has("error")) { "Direct pairing failed" }
+            check(!cmd(operation("mode").put("mode",mode)).has("error"))
+            check(!cmd(operation("pair").put("qr",qr)).has("error")) { "Pairing failed" }
             val elapsed = SystemClock.elapsedRealtime() - handshakeStart
-            check(status().getJSONArray("devices").getJSONObject(0).getString("route") == "direct")
+            check(status().getJSONArray("devices").getJSONObject(0).getString("route") == mode)
             val request = JSONObject().put("kind","day").put("from","2025-01-05")
                 .put("through","2025-01-05").put("v",1).put("zone","UTC")
             val query = operation("query",server).put("request",request.toString())
