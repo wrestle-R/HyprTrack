@@ -79,6 +79,21 @@ jobs:
           if grep -E 'ACCESSIBILITY_SERVICE|AccessibilityService|BIND_VPN_SERVICE|QUERY_ALL_PACKAGES' manifest.txt; then
             echo "Unexpected sensitive capability in release"; exit 1
           fi
+      - name: Prepare an upgrade with the disposable runner's debug certificate
+        run: |
+          sdk="$ANDROID_HOME/build-tools/36.0.0"
+          cd app/build/outputs/apk
+          mkdir ci-only
+          # Keep release/ untouched. The Android SDK's standard debug key never leaves this job.
+          "$sdk/apksigner" sign --ks "${ANDROID_USER_HOME:-$HOME/.android}/debug.keystore" \
+            --ks-key-alias androiddebugkey --ks-pass pass:android --v4-signing-enabled false \
+            --out ci-only/upgrade-test.apk release/app-release-unsigned.apk
+          cert() {
+            "$sdk/apksigner" verify --print-certs "$1" | grep -F 'Signer #1 certificate SHA-256 digest:'
+          }
+          original=$(cert debug/app-debug.apk)
+          test -n "$original" && test "$original" = "$(cert ci-only/upgrade-test.apk)"
+          "$sdk/zipalign" -c -P 16 4 ci-only/upgrade-test.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,0 +1,88 @@
+package app.hyprtrack;
+
+import android.app.Activity;
+import android.app.AppOpsManager;
+import android.app.Instrumentation;
+import android.app.UiAutomation;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.os.Bundle;
+import android.os.Process;
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityNodeInfo;
+
+/**
+ * Run after replacing the debug app with the optimized APK on a disposable emulator.
+ * Use only platform APIs. R8 can rename or remove anything from the debug app's
+ * classpath, including the Compose test hooks used in the other journeys.
+ */
+public final class OptimizedUpgrade extends Instrumentation {
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        require(args != null && "true".equals(args.getString("disposable")), "Expected CI fixture");
+        start();
+    }
+
+    private static void require(boolean ok, String reason) {
+        if (!ok) throw new AssertionError(reason);
+    }
+
+    private static boolean shows(AccessibilityNodeInfo node, String label) {
+        if (node == null) return false;
+        if (node.isVisibleToUser() && label.equals(node.getText() == null ? null : node.getText().toString())) return true;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            if (shows(node.getChild(i), label)) return true;
+        }
+        return false;
+    }
+
+    @Override public void onStart() {
+        Context app = getTargetContext();
+        String pkg = app.getPackageName();
+        require("app.hyprtrack".equals(pkg), "Wrong package");
+        require((app.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0, "Still debug");
+        SharedPreferences settings = app.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        require(settings.getBoolean("setupComplete", false) && settings.getLong("testStart", 0) > 0,
+                "Upgrade lost the settings from the reboot test");
+        require(app.getDatabasePath("history.db").length() > 0, "History file missing");
+        require(app.getSystemService(AppOpsManager.class).unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), pkg) == AppOpsManager.MODE_ALLOWED,
+                "Usage Access did not survive the update");
+        require(app.getPackageManager().resolveContentProvider(pkg + ".snapshot", 0) != null,
+                "Wrapped sharing unavailable");
+
+        UiAutomation reader = getUiAutomation();
+        Intent home = app.getPackageManager().getLaunchIntentForPackage(pkg);
+        require(home != null, "No launcher activity");
+        Activity activity = startActivitySync(home);
+        long deadline = SystemClock.elapsedRealtime() + 20_000;
+        boolean visible = false;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            AccessibilityNodeInfo root = reader.getRootInActiveWindow();
+            if (root != null && pkg.contentEquals(root.getPackageName()) &&
+                    shows(root, "Dataflow") && shows(root, "Settings")) {
+                visible = true;
+                break;
+            }
+            SystemClock.sleep(150);
+        }
+        require(visible && !activity.isFinishing(), "Optimized dashboard did not appear");
+        JobInfo job = app.getSystemService(JobScheduler.class).getPendingJob(104);
+        require(job != null && job.isPersisted(), "Missing background refresh after update");
+
+        // Initializing the public gomobile entry loads its JNI bridge. Never
+        // connect to a network or create a pairing just to verify packaging.
+        try {
+            Class.forName("mobile.Mobile", true, app.getClassLoader());
+        } catch (ClassNotFoundException missing) {
+            throw new AssertionError("Connect binding missing", missing);
+        }
+        Bundle result = new Bundle();
+        result.putString("upgrade", "passed");
+        finish(Activity.RESULT_OK, result);
+    }
+}
