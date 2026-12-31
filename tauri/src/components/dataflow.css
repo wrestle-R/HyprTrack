@@ -1,59 +1,127 @@
-.dataflow-page { --flow-download: var(--primary); --flow-upload: var(--signal); gap: 1.4rem; }
-.dataflow-intro { display: flex; align-items: end; justify-content: space-between; gap: 2rem; padding: .9rem 0 .7rem; }
-.dataflow-intro h1 { font-family: "Bricolage Grotesque", sans-serif; font-size: clamp(2rem, 3.5vw, 3.3rem); font-weight: 600; line-height: 1.09; letter-spacing: -.055em; margin: .5rem 0 .85rem; }
-.dataflow-intro p:not(.eyebrow) { margin: 0; color: var(--muted-foreground); font-size: .85rem; }
-.dataflow-context { display: flex; flex-direction: column; gap: .65rem; align-items: flex-end; font-size: .73rem; color: var(--muted-foreground); }
+.dataflow-page {
+  container-type: inline-size;
+  min-width: 0;
+  gap: .9rem;
+}
+.dataflow-page .panel { min-width: 0; padding: 1rem 1.15rem; }
+.dataflow-page .panel-header, .dataflow-intro, .dataflow-approval, .dataflow-retention {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .55rem 1rem;
+}
+.dataflow-page .panel-header { margin-bottom: .65rem; }
+.dataflow-page .panel-header p:not(.eyebrow) { margin: .1rem 0 0; }
+.dataflow-page .button { min-height: 2.25rem; padding: .45rem .8rem; }
+.dataflow-intro, .dataflow-apps .panel-header > span, .dataflow-retention {
+  font-size: .76rem;
+  color: var(--muted-foreground);
+}
+.dataflow-intro { justify-content: flex-start; }
+.dataflow-intro h1 {
+  margin: 0;
+  color: var(--foreground);
+  font: 600 1.55rem/1.2 "Bricolage Grotesque", sans-serif;
+  letter-spacing: -.04em;
+}
+.dataflow-intro .button { margin-left: auto; color: var(--foreground); }
+.dataflow-intro .button[aria-pressed=true] { color: var(--primary-text); background: var(--sidebar-accent); }
 .dataflow-status { display: inline-flex; gap: .45rem; align-items: center; color: var(--foreground); }
-.dataflow-status i { width: .4rem; height: .4rem; border-radius: 50%; background: var(--muted-foreground); }
+.dataflow-status i { width: .42rem; height: .42rem; border-radius: 50%; background: var(--muted-foreground); }
 .dataflow-status.recording i { background: var(--signal); box-shadow: 0 0 0 4px var(--signal-soft); }
-.dataflow-context .selected { color: var(--primary); }
-.dataflow-stats { display: grid; grid-template-columns: 1.35fr 1fr 1fr 1fr; border-block: 1px solid var(--border); padding: 1.5rem 0; }
-.dataflow-stats > div { padding: .2rem 1.5rem; border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: .45rem; }
+.dataflow-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-block: 1px solid var(--border);
+  padding-block: .85rem;
+}
+.dataflow-stats > div { padding-left: clamp(.65rem, 2.2cqi, 2rem); border-left: 1px solid var(--border); }
 .dataflow-stats > div:first-child { padding-left: 0; border: 0; }
-.dataflow-stats span { display: flex; align-items: center; gap: .4rem; color: var(--muted-foreground); font-size: .75rem; }
-.dataflow-stats strong { font-family: "Bricolage Grotesque", sans-serif; font-size: clamp(1.5rem, 2.8vw, 2.4rem); line-height: 1.25; font-weight: 500; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
-.dataflow-stats .dataflow-total strong { color: var(--primary); }
-.dataflow-stats small { font-size: .68rem; color: var(--muted-foreground); }
-.dataflow-chart-panel { padding: 1.4rem 1.4rem .8rem; }
-.dataflow-chart-panel .panel-header { gap: 1rem; flex-wrap: wrap; }
-.dataflow-chart { width: 100%; height: 310px; min-width: 0; margin-top: .5rem; }
-.dataflow-legend { display: flex; align-items: center; gap: 1.2rem; color: var(--muted-foreground); font-size: .7rem; }
-.dataflow-legend > span { display: inline-flex; gap: .4rem; align-items: center; }
-.dataflow-legend > span:last-child { margin-left: auto; }
-.dataflow-dot { width: .45rem; height: .45rem; display: inline-block; border-radius: 50%; flex-shrink: 0; }
-.dataflow-dot.download { background: var(--primary); }
-.dataflow-dot.upload { background: var(--signal); }
-.dataflow-tooltip > div { display: flex; align-items: center; gap: .45rem; font-size: .75rem; margin-top: .5rem; }
-.dataflow-tooltip strong { margin-left: .8rem; font-size: .8rem; }
-.dataflow-updated { font-size: .66rem; color: var(--muted-foreground); margin: .6rem 0 0; text-align: right; }
-.dataflow-empty { min-height: 270px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: .7rem; padding: 2rem; }
-.dataflow-empty > svg { color: var(--primary); margin-bottom: .4rem; }
-.dataflow-empty h3 { font-size: 1.1rem; margin: 0; }
-.dataflow-empty p { max-width: 28rem; color: var(--muted-foreground); font-size: .8rem; margin: 0; }
-.dataflow-empty small { color: var(--muted-foreground); font-size: .68rem; }
-.dataflow-setup { font-size: .8rem; line-height: 1.7; }
+.dataflow-stats span { display: flex; align-items: center; gap: .25rem; color: var(--muted-foreground); font-size: .78rem; }
+.dataflow-stats strong {
+  display: block;
+  margin-top: .2rem;
+  font: 600 clamp(1.35rem, 3.1cqi, 1.95rem)/1.15 "Bricolage Grotesque", sans-serif;
+  letter-spacing: -.04em;
+  font-variant-numeric: tabular-nums;
+}
+.dataflow-stats > div:first-child strong { color: var(--primary-text); }
+
+.dataflow-page .dataflow-setup { font-size: .8rem; line-height: 1.55; padding-block: .8rem; overflow-wrap: anywhere; }
 .dataflow-setup summary { cursor: pointer; font-weight: 500; }
-.dataflow-setup summary span { color: var(--muted-foreground); margin-left: .5rem; font-weight: 400; }
-.dataflow-setup p { color: var(--muted-foreground); }
-.dataflow-setup pre { background: var(--muted); border: 1px solid var(--border); border-radius: .55rem; padding: 1rem; overflow-x: auto; font-size: .73rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.dataflow-filters { display: grid; grid-template-columns: minmax(10rem, 1fr) auto auto; gap: .7rem; margin-bottom: 1.1rem; }
-.dataflow-table-wrap { overflow-x: auto; }
-.dataflow-apps .data-table { width: 100%; }
-.dataflow-apps .data-table td { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.dataflow-apps .data-table td:not(:first-child), .dataflow-apps .data-table th:not(:first-child) { text-align: right; }
-.dataflow-app-identity { display: flex; align-items: center; gap: 1rem; }
-.dataflow-rank { color: var(--muted-foreground); font-size: .65rem; min-width: 1.2rem; }
-.dataflow-app-identity strong { color: var(--foreground); display: block; font-weight: 500; max-width: 19rem; overflow: hidden; text-overflow: ellipsis; }
-.dataflow-app-identity small { display: block; font-size: .66rem; color: var(--muted-foreground); margin-top: .15rem; }
-.dataflow-share { height: 3px; background: var(--muted); width: 5rem; margin: .4rem 0 0 auto; border-radius: 2px; overflow: hidden; }
+.dataflow-setup p { color: var(--muted-foreground); margin: 0; }
+.dataflow-setup p + p, .dataflow-setup summary + p { margin-top: .4rem; }
+.dataflow-setup p[role] { color: var(--foreground); font-weight: 500; }
+.dataflow-setup pre { background: var(--muted); border: 1px solid var(--border); border-radius: .55rem; padding: .8rem; font-size: .75rem; white-space: pre-wrap; }
+.dataflow-approval > div { flex: 1 1 25rem; }
+.dataflow-approval strong { font-weight: 550; }
+.dataflow-chart { height: clamp(11rem, 24vh, 15rem); min-width: 0; }
+.dataflow-chart-panel .segmented-control { min-height: 2.25rem; max-width: 100%; }
+.dataflow-chart-panel .segmented-control button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  padding: .35rem .65rem;
+}
+.dataflow-dot { width: .9rem; display: inline-block; flex-shrink: 0; border-top: 2px solid var(--primary); }
+.dataflow-dot.upload { border-top: 2px dashed var(--signal); }
+.dataflow-tooltip > div { display: flex; align-items: center; gap: .45rem; font-size: .75rem; margin-top: .5rem; }
+.dataflow-tooltip strong { margin-left: auto; font-size: .8rem; }
+.dataflow-empty { display: grid; justify-items: center; text-align: center; gap: .35rem; padding: 1.5rem .25rem; }
+.dataflow-empty svg { color: var(--primary-text); }
+.dataflow-empty h3 { font-size: 1rem; margin: 0; }
+.dataflow-empty p { color: var(--muted-foreground); font-size: .8rem; margin: 0; }
+
+.dataflow-filters { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .7rem; }
+.dataflow-filters .input, .dataflow-filters .select { min-width: 0; min-height: 2.35rem; padding-block: .4rem; }
+.dataflow-filters .input { flex: 1 1 12rem; }
+.dataflow-apps .data-table { min-width: 0; table-layout: fixed; }
+.dataflow-apps .data-table :is(th,td) { padding: .6rem .7rem; vertical-align: middle; }
+.dataflow-apps .data-table td { font-size: .82rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dataflow-apps .data-table :is(td,th):not(:first-child) { text-align: right; width: 20%; }
+.dataflow-app-identity { display: flex; align-items: center; gap: .75rem; }
+.dataflow-app-identity > div { min-width: 0; }
+.dataflow-rank { color: var(--muted-foreground); font-size: .72rem; min-width: 1.1rem; text-align: right; }
+.dataflow-app-identity strong { color: var(--foreground); display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.dataflow-app-identity small { display: block; font-size: .72rem; }
+.dataflow-directions { display: none; }
+.dataflow-share { height: 3px; background: var(--muted); width: min(5rem, 100%); margin: .32rem 0 0 auto; border-radius: 2px; overflow: hidden; }
 .dataflow-share span { display: block; background: var(--primary); height: 100%; border-radius: inherit; }
-.dataflow-table-empty { padding: 2rem 0; text-align: center; color: var(--muted-foreground); font-size: .8rem; }
-.dataflow-footnote { border-top: 1px solid var(--border); padding-top: 1rem; color: var(--muted-foreground); font-size: .73rem; }
-.dataflow-retention { display: flex; justify-content: space-between; align-items: center; gap: 1.5rem; padding: .4rem 0; }
-.dataflow-retention strong { font-size: .8rem; font-weight: 500; }
-.dataflow-retention p, .dataflow-retention > span, .dataflow-accounting { color: var(--muted-foreground); font-size: .7rem; line-height: 1.7; }
-.dataflow-retention p { margin: .3rem 0 0; max-width: 39rem; }
-.dataflow-retention > span { flex-shrink: 0; }
-.dataflow-accounting { border-top: 1px solid var(--border); padding-top: .8rem; margin-top: 0; }
-@media (max-width: 1050px) { .dataflow-stats > div { padding-inline: 1rem; } .dataflow-retention { align-items: flex-start; flex-direction: column; gap: .4rem; } }
-@media (max-width: 650px) { .dataflow-intro { align-items: flex-start; flex-direction: column; gap: 1rem; } .dataflow-context { align-items: flex-start; gap: .5rem; } .dataflow-stats { grid-template-columns: 1fr 1fr; row-gap: 1.5rem; } .dataflow-stats > div:nth-child(3) { border: 0; padding-left: 0; } .dataflow-filters { grid-template-columns: 1fr 1fr; } .dataflow-filters input { grid-column: 1 / -1; } .dataflow-chart-panel { padding-inline: .9rem; } .dataflow-legend > span:last-child { display: none; } .dataflow-chart { height: 250px; } .dataflow-setup summary span { display: block; margin-left: 0; } .dataflow-app-identity strong { max-width: 10rem; } }
+.dataflow-table-empty { padding: 1rem 0; display: grid; justify-items: center; gap: .65rem; text-align: center; color: var(--muted-foreground); font-size: .8rem; }
+.dataflow-page .dataflow-more { display: block; margin: .65rem auto; }
+.dataflow-footnote, .dataflow-accounting { margin: .55rem 0; color: var(--muted-foreground); font-size: .75rem; }
+.dataflow-accounting:last-child { margin-bottom: 0; border-top: 1px solid var(--border); padding-top: .65rem; }
+.dataflow-accounting p { margin: 0; }
+.dataflow-retention { padding-bottom: .45rem; }
+
+@container (max-width: 42rem) {
+  .dataflow-intro .dataflow-status + span { order: 1; width: 100%; }
+  .dataflow-page .panel { padding-inline: .85rem; }
+  .dataflow-filters .input { flex-basis: 100%; }
+  .dataflow-filters .select { flex: 1 1 9.5rem; }
+  .dataflow-apps .data-table :is(td,th):nth-child(2),
+  .dataflow-apps .data-table :is(td,th):nth-child(3) { display: none; }
+  .dataflow-apps .data-table :is(td,th):last-child { width: 7rem; }
+  .dataflow-directions { display: flex; flex-wrap: wrap; gap: .1rem .65rem; font-size: .75rem; color: var(--foreground); margin-top: .1rem; }
+  .dataflow-app-identity small { white-space: normal; }
+}
+@container (max-width: 36rem) {
+  .dataflow-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: .85rem; }
+  .dataflow-stats > div:nth-child(3) { border: 0; padding-left: 0; }
+  .dataflow-intro { gap: .4rem .85rem; }
+  .dataflow-intro .dataflow-status { order: 1; }
+  .dataflow-intro .dataflow-status + span { width: auto; }
+  .dataflow-chart-panel .segmented-control { width: 100%; }
+  .dataflow-chart-panel .segmented-control button { padding-inline: .3rem; }
+  .dataflow-apps .data-table :is(th,td) { padding-inline: .4rem; }
+  .dataflow-rank { display: none; }
+}
+@container (max-width: 22rem) {
+  .dataflow-intro h1 { font-size: 1.3rem; }
+  .dataflow-filters .select { flex-basis: 100%; }
+  .dataflow-apps .data-table :is(td,th):last-child { width: 5.75rem; }
+  .dataflow-chart-panel .segmented-control .dataflow-dot { width: .7rem; }
+  .dataflow-chart-panel .segmented-control button { gap: .2rem; padding-inline: .15rem; }
+}

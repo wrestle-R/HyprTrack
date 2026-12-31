@@ -29,8 +29,13 @@ export function LoginRecording({ windows = isWindows }: { windows?: boolean }) {
   }
   return <section className="settings-section" aria-busy={busy}>
     <h2>Record at login</h2>
-    {windows ? <p>Record foreground apps, window titles and network adapter totals on this PC. Recording starts now and at sign-in, even with the dashboard closed.</p> :
-    <p>Record app time and process traffic in the background, even with the dashboard closed. Window titles are optional and need Accessibility access for the recorder.</p>}
+    {windows ? <>
+      <p>Record foreground apps, window titles and network usage on this PC. Recording starts now and at sign-in, even when the dashboard is closed.</p>
+      <p>Windows reports usage by app when permitted. Otherwise, Dataflow shows adapter totals and lets you request Windows approval for the network helper until sign-out or recorder restart.</p>
+    </> : <>
+      <p>Record app time and network usage by process on this Mac. Recording starts now and at login, even when the dashboard is closed.</p>
+      <p>Allow HyprTrack in System Settings → General → Login Items & Extensions. For optional window titles, grant the recorder Accessibility access in Privacy &amp; Security.</p>
+    </>}
     <p role="status">{busy ? "Saving…" : status === "enabled" ? (windows ? "Enabled for this Windows user." : "Enabled for this Mac user.") : status === "repair" ? "The login item needs attention." : status === "disabled" ? (windows ? "Off. Your history stays on this PC." : "Off. Your history stays on this Mac.") : error ? "" : "Checking login items…"}</p>
     <div className="app-update-actions">
       {status !== "enabled" && <button className="button primary" disabled={busy || (!status && !error)}

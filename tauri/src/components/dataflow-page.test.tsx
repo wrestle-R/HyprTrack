@@ -1,0 +1,183 @@
+import { invoke } from "@tauri-apps/api/core"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { getNetwork } from "../lib/desktop-api"
+import type { NetworkApplication, NetworkData } from "../lib/network"
+import { DataflowPage } from "./dataflow-page"
+
+const platform = vi.hoisted(() => ({ isMac: false, isWindows: true }))
+vi.mock("./login-recording", () => platform)
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }))
+vi.mock("../lib/desktop-api", () => ({ getNetwork: vi.fn() }))
+// jsdom does not lay out a chart. Exercise the series controls and accessible summary.
+vi.mock("recharts", async importOriginal => ({
+  ...await importOriginal<typeof import("recharts")>(),
+  ResponsiveContainer: () => null,
+}))
+
+const browser: NetworkApplication = { appId: "windows:browser.exe", appName: "Browser", scope: "app", rxBytes: 800, txBytes: 20 }
+const adapter: NetworkApplication = { appId: "adapter:wi-fi", appName: "Wi-Fi", scope: "system", rxBytes: 100, txBytes: 60 }
+const unknown: NetworkApplication = { appId: "unknown", appName: "Unattributed", scope: "unknown", rxBytes: 10, txBytes: 10 }
+function network(detail: string, applications = [browser, adapter, unknown]): NetworkData {
+  return {
+    rangeLabel: "Today", observedSeconds: 60, coveragePercent: 5,
+    health: { state: "recording", detail, updatedAt: null },
+    rxBytes: applications.reduce((sum, app) => sum + app.rxBytes, 0),
+    txBytes: applications.reduce((sum, app) => sum + app.txBytes, 0),
+    timeline: [], applications, archivedDays: 0, archivedActivityDays: 0,
+  }
+}
+
+const load = vi.mocked(getNetwork)
+const helper = vi.mocked(invoke)
+beforeEach(() => {
+  platform.isWindows = true
+  platform.isMac = false
+  load.mockReset()
+  helper.mockReset()
+})
+afterEach(() => { vi.useRealTimers() })
+
+it("distinguishes historical Windows sources, filters by scope and searches executable names", async () => {
+  const user = userEvent.setup()
+  load.mockResolvedValue(network("windows:apps"))
+  render(<DataflowPage range="today" refreshVersion={0} />)
+  const table = await screen.findByRole("table")
+  expect(within(table).getByRole("row", { name: /Browser/ })).toHaveTextContent("Application")
+  expect(within(table).getByRole("row", { name: /Wi-Fi/ })).toHaveTextContent("Network adapter")
+  expect(within(table).getByRole("row", { name: /Unattributed/ })).toBeVisible()
+  expect(screen.getByText(/both per-app and adapter totals/)).toBeVisible()
+  expect(screen.getByText(/20 B could not be linked/)).toBeVisible()
+  expect(screen.getByText(/include LAN traffic.*VPN/)).toBeVisible()
+  expect(screen.getByText(/TCP and UDP.*loopback.*no network addresses/)).toBeVisible()
+  expect(screen.queryByRole("button", { name: /Enable per-app/ })).toBeNull()
+
+  await user.selectOptions(screen.getByLabelText("Sort by usage"), "upload")
+  expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Wi-Fi")
+  const filter = screen.getByLabelText("Filter by type")
+  for (const [scope, name] of [["system", "Wi-Fi"], ["unknown", "Unattributed"], ["app", "Browser"]]) {
+    await user.selectOptions(filter, scope)
+    expect(within(table).getAllByRole("row")).toHaveLength(2)
+    expect(within(table).getAllByRole("row")[1]).toHaveTextContent(name)
+  }
+  const search = screen.getByRole("searchbox")
+  await user.type(search, "BROWSER.EXE")
+  expect(screen.getByText("Browser")).toBeVisible()
+  await user.selectOptions(filter, "system")
+  await user.click(await screen.findByRole("button", { name: "Clear filters" }))
+  expect(search).toHaveValue("")
+  expect(filter).toHaveValue("all")
+  expect(await screen.findByText("Browser")).toBeVisible()
+  expect(screen.getByText("Wi-Fi")).toBeVisible()
+  expect(helper).not.toHaveBeenCalled()
+})
+
+it.each(["access", "unavailable"])("requires explicit approval and rechecks after success with auto-refresh off (%s)", async reason => {
+  load.mockResolvedValueOnce(network(`windows:adapters:${reason}`, [adapter]))
+    .mockResolvedValue(network("windows:apps", [adapter, browser]))
+  helper.mockResolvedValue("requested")
+  render(<DataflowPage range="7d" refreshVersion={0} />)
+  const button = await screen.findByRole("button", { name: "Enable per-app usage" })
+  expect(screen.getByText(/only adapter totals/)).toBeVisible()
+  expect(screen.getByText(/sign-out or recorder restart.*Login settings/)).toBeVisible()
+  if (reason === "unavailable") expect(screen.getByText(/helper may be missing/)).toBeVisible()
+  expect(helper).not.toHaveBeenCalled()
+  vi.useFakeTimers()
+  await act(async () => { fireEvent.click(button) })
+  expect(helper.mock.calls).toEqual([["windows_login", { action: "traffic" }]])
+  expect(screen.getByText(/Waiting for the first per-app sample/)).toBeVisible()
+  expect(button).toBeDisabled()
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+  expect(load.mock.calls).toEqual([["7d"], ["7d"]])
+  expect(screen.getByText("Recording by app")).toBeVisible()
+  expect(screen.getByText("Wi-Fi")).toBeVisible()
+  expect(screen.getByText("Browser")).toBeVisible()
+  expect(helper).toHaveBeenCalledTimes(1)
+})
+
+it("keeps adapter history after cancellation or an error and lets the user retry", async () => {
+  const user = userEvent.setup()
+  load.mockResolvedValue(network("windows:adapters:access", [adapter]))
+  helper.mockRejectedValueOnce("Windows did not approve per-app usage. Adapter totals are still recording.")
+    .mockRejectedValueOnce(new Error("Could not connect to the recorder."))
+  render(<DataflowPage range="today" refreshVersion={0} />)
+  await user.click(await screen.findByRole("button", { name: "Enable per-app usage" }))
+  expect(await screen.findByRole("alert")).toHaveTextContent(/cancelled.*Adapter recording continues/)
+  await user.click(screen.getByRole("button", { name: /Retry/ }))
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not connect to the recorder")
+  expect(screen.getByRole("button", { name: /Retry/ })).toBeEnabled()
+  expect(screen.getByText("Wi-Fi")).toBeVisible()
+  expect(helper).toHaveBeenCalledTimes(2)
+})
+
+it("reports dropped events and flags old recorders without offering elevation", async () => {
+  const user = userEvent.setup()
+  load.mockResolvedValueOnce(network("windows:partial", [browser]))
+    .mockResolvedValueOnce(network("", [adapter]))
+    .mockResolvedValueOnce(network("windows:apps", [browser]))
+  render(<DataflowPage range="30d" refreshVersion={0} />)
+  expect(await screen.findByText(/dropped some network events/)).toBeVisible()
+  await user.click(screen.getByRole("button", { name: "All history" }))
+  expect(await screen.findByText(/older recorder.*Restart/)).toBeVisible()
+  expect(screen.queryByRole("button", { name: /Enable per-app/ })).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Selected range" }))
+  expect(await screen.findByText("Recording by app")).toBeVisible()
+  expect(load.mock.calls).toEqual([["30d"], ["all"], ["30d"]])
+  expect(helper).not.toHaveBeenCalled()
+})
+
+it("searches and sorts the complete list before limiting the visible rows", async () => {
+  const user = userEvent.setup()
+  const apps = Array.from({ length: 52 }, (_, index) => ({
+    ...browser, appName: `Program ${index}`, appId: `windows:program${index}.exe`, rxBytes: 200 - 2 * index, txBytes: index,
+  }))
+  load.mockResolvedValue(network("windows:apps", apps))
+  render(<DataflowPage range="today" refreshVersion={0} />)
+  const table = await screen.findByRole("table")
+  expect(within(table).getAllByRole("row")).toHaveLength(51)
+  expect(screen.queryByText("Program 51")).toBeNull()
+  await user.type(screen.getByRole("searchbox"), "51.exe")
+  expect(await screen.findByText("Program 51")).toBeVisible()
+  await user.clear(screen.getByRole("searchbox"))
+  await user.click(await screen.findByRole("button", { name: "Show 2 more" }))
+  expect(within(table).getAllByRole("row")).toHaveLength(53)
+  await user.selectOptions(screen.getByLabelText("Sort by usage"), "upload")
+  expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Program 51")
+})
+
+it("distinguishes no samples from a measured zero and explains Mac login", async () => {
+  platform.isWindows = false
+  platform.isMac = true
+  load.mockResolvedValueOnce({ ...network("", []), observedSeconds: 0, health: { state: "not_running", detail: "", updatedAt: null } })
+    .mockResolvedValueOnce(network("", []))
+    .mockResolvedValueOnce(network("", [browser]))
+  const { rerender } = render(<DataflowPage range="today" refreshVersion={0} />)
+  expect(await screen.findByText(/No measurements/)).toBeVisible()
+  expect(screen.getByText(/Record at login.*Login Items/)).toBeVisible()
+  expect(screen.queryByText("0 B")).toBeNull()
+  rerender(<DataflowPage range="today" refreshVersion={1} />)
+  expect(await screen.findByText(/No transfers recorded/)).toBeVisible()
+  expect(screen.getByRole("img", { name: /0 B downloaded and 0 B uploaded/ })).toBeVisible()
+  rerender(<DataflowPage range="today" refreshVersion={2} />)
+  expect(await screen.findByRole("row", { name: /Browser/ })).toHaveTextContent("Process")
+  expect(screen.queryByLabelText("Filter by type")).toBeNull()
+  expect(screen.getByText(/nettop.*Short transfers/)).toBeVisible()
+  expect(helper).not.toHaveBeenCalled()
+})
+
+it("keeps Linux setup, services, and independent chart toggles", async () => {
+  platform.isWindows = false
+  const user = userEvent.setup()
+  load.mockResolvedValue({
+    ...network("", [{ ...adapter, appId: "service", appName: "Service" }]),
+    health: { state: "setup_required", detail: "Missing NetHogs", updatedAt: null },
+  })
+  render(<DataflowPage range="today" refreshVersion={0} />)
+  expect(await screen.findByText(/setup-network.sh/)).toBeVisible()
+  expect(screen.getByRole("row", { name: /Service/ })).toHaveTextContent("System service")
+  await user.click(screen.getByRole("button", { name: "Upload" }))
+  expect(screen.getByRole("button", { name: "Upload" })).toHaveAttribute("aria-pressed", "true")
+  expect(load).toHaveBeenCalledTimes(1)
+  expect(helper).not.toHaveBeenCalled()
+})
