@@ -33,7 +33,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y zbar-tools
+          sudo apt-get install -y zbar-tools libglib2.0-bin desktop-file-utils
           npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund playwright-core@1.55.1
           echo "NODE_PATH=$RUNNER_TEMP/browser/node_modules" >> "$GITHUB_ENV"
           echo "CONNECT_CHROMIUM=$(command -v google-chrome)" >> "$GITHUB_ENV"

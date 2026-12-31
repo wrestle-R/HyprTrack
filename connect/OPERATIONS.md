@@ -51,6 +51,8 @@ Use **Start Connect at login** or the commands `hyprtrack-connect enable-login` 
 | macOS | `~/Library/LaunchAgents/com.hyprtrack.connect.plist` |
 | Windows | `HyprTrack Connect` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
 
+If you move the executable, turn **Start Connect at login** off and back on from the new copy. On Linux, do the same if a previous build registered a path containing `%` or `=`. The Linux test runs the generated file with GIO, including folders containing those characters.
+
 Some bare Wayland compositors skip XDG autostart. For those sessions run the absolute path to the binary with `serve` from the compositor's startup configuration, and remove that command to opt out. Connect never edits a compositor configuration. Keep the installation path stable across updates. After moving it, disable and re-enable login at the new path.
 
 ## Privacy and recovery
