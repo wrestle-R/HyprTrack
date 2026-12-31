@@ -24,12 +24,15 @@ adb install packages/androidTest/debug/app-debug-androidTest.apk
 run_test() {
     local target="$1"
     echo "Running $target"
-    if ! timeout -k 10 180 adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner |tee "evidence/$target.log"; then
-        adb logcat -d -s HTJourney:I TestRunner:I AndroidRuntime:E | tail -100 > "evidence/$target-error.log"
-        echo "Instrumentation failed to finish for $target" >&2
-        exit 1
+    # am instrument can exit 0 when the test process dies. Preserve crash
+    # diagnostics before another test clears them or the runner exits.
+    if ! timeout -k 10 180 adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" \
+        app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "evidence/$target.log" ||
+        ! grep -Eq '^OK \([1-9][0-9]* tests?\)$' "evidence/$target.log"; then
+        adb logcat -b crash -b main -d -s AndroidRuntime:E libc:F DEBUG:F | tail -120 > "evidence/$target-error.log" || true
+        echo "Instrumentation did not pass for $target" >&2
+        return 1
     fi
-    grep -Eq '^OK \([1-9][0-9]* tests?\)' "evidence/$target.log"
 }
 run_test HistoryTest
 run_test LedgerV2Test

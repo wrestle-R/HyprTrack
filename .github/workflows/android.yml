@@ -11,6 +11,7 @@ on:
       - 'android/*.gradle.kts'
       - 'android/gradle.properties'
       - 'android/ci/emulator-tests.sh'
+      - 'android/ci/prepare-17.sh'
       - 'android/ci/upgrade/**'
       - 'android/ci/sign.sh'
       - '.github/workflows/android.yml'
@@ -25,6 +26,7 @@ on:
       - 'android/*.gradle.kts'
       - 'android/gradle.properties'
       - 'android/ci/emulator-tests.sh'
+      - 'android/ci/prepare-17.sh'
       - 'android/ci/upgrade/**'
       - 'android/ci/sign.sh'
       - '.github/workflows/android.yml'
@@ -69,7 +71,7 @@ jobs:
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ci/native.sh
       - run: ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
       - run: ./gradlew assembleRelease lintDebug lintRelease
-      - run: bash -n ci/sign.sh && bash -n ci/emulator-tests.sh
+      - run: bash -n ci/sign.sh && bash -n ci/emulator-tests.sh && bash -n ci/prepare-17.sh
       - name: Check the optimized APK permission boundary
         run: |
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
@@ -151,7 +153,7 @@ jobs:
             screen: 1080x2400
             dpi: 420
           - api: 37
-            platform: '37.0'
+            platform: '37.2'
             target: google_apis_ps16k
             profile: pixel_6
             screen: 1840x2208
@@ -178,8 +180,14 @@ jobs:
       # Major.minor system images need recent command-line tools.
       - if: matrix.api == 37
         uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 15859902
+      - if: matrix.api == 37
+        run: bash android/ci/prepare-17.sh
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
+          avd-name: ${{ matrix.api == 37 && 'hyprtrack37' || 'test' }}
+          force-avd-creation: false
           api-level: ${{ matrix.platform || matrix.api }}
           profile: ${{ matrix.profile }}
           target: ${{ matrix.target }}
@@ -187,7 +195,7 @@ jobs:
           disk-size: 3072M
           emulator-boot-timeout: 360
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -skin ${{ matrix.screen }} -dpi-device ${{ matrix.dpi }}
+          emulator-options: -no-window -gpu ${{ matrix.api == 37 && 'swiftshader' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -camera-back none -skin ${{ matrix.screen }} -dpi-device ${{ matrix.dpi }}
           script: cd android && bash ci/emulator-tests.sh
       - uses: actions/upload-artifact@v4
         if: always()
