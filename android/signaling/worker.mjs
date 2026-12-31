@@ -229,7 +229,9 @@ export class Room {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ ttl: 300 }),
-        redirect: "error",
+        // workerd rejects "error" at this compatibility date. Do not follow
+        // redirects with a bearer token. The non-2xx check rejects them.
+        redirect: "manual",
         signal: AbortSignal.timeout(4000),
       },
     );

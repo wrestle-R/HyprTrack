@@ -37,3 +37,25 @@ export function runtime(testICE = null, failIssue = "") {
     outboundService: () => { throw new Error("External requests disabled"); },
   }), enableDevRegistry: false, logRequests: false });
 }
+
+// Exercise the actual workerd Request implementation. A Node mock alone
+// cannot validate the compatibility date's fetch options.
+export function brokerRuntime(outboundService) {
+  return new Miniflare({ ...convertV4MiniflareOptions({
+    host: "127.0.0.1", port: 0, cf: false, modulesRoot: root,
+    compatibilityDate: config.compatibility_date,
+    modules: [{
+      type: "ESModule",
+      path: "broker-only.mjs",
+      contents: `import { Room } from "./worker.mjs";
+        export default { async fetch() {
+          try {
+            const ice = await Room.credentials({ TURN_KEY_ID: "0".repeat(32), TURN_KEY_API_TOKEN: "fixture" });
+            if (ice.length === 1) return new Response(null, { status: 204 });
+          } catch {}
+          return new Response(null, { status: 503 });
+        }};`,
+    }, { type: "ESModule", path: config.main }],
+    outboundService,
+  }), enableDevRegistry: false, logRequests: false });
+}

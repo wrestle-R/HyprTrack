@@ -2,7 +2,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, generateKeyPairSync, sign } from "node:crypto";
 import { Room } from "../worker.mjs";
-import { runtime } from "./runtime.mjs";
+import { runtime, brokerRuntime } from "./runtime.mjs";
 
 const worker = runtime();
 after(() => worker.dispose());
@@ -178,7 +178,7 @@ test("broker requests short leases with the TURN secret only on the provider req
   const result = await Room.credentials(env, async (url, init) => {
     assert.equal(url, `https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`);
     assert.equal(init.headers.Authorization, "Bearer " + token);
-    assert.equal(init.redirect, "error");
+    assert.equal(init.redirect, "manual");
     assert.deepEqual(JSON.parse(init.body), { ttl: 300 });
     return Response.json({ iceServers: [
       { urls: ["stun:stun.cloudflare.com:3478"] },
@@ -227,4 +227,21 @@ test("new signed rooms cannot reset the shared TURN budget", { timeout: 8000 }, 
     guest.ws.close();
     if (i === 2) await service.unsafeEvictDurableObject("", "Room", { name: "turn-budget-v1" });
   }
+});
+
+test("workerd sends the provider request and refuses redirects", async t => {
+  let requests = 0;
+  const broker = brokerRuntime(req => {
+    requests++;
+    assert.equal(req.method, "POST");
+    assert.equal(new URL(req.url).origin, "https://rtc.live.cloudflare.com");
+    if (requests === 2) return Response.redirect("https://example.invalid/", 307);
+    return Response.json({ iceServers: [{
+      urls: ["turns:turn.cloudflare.com:443?transport=tcp"], username: random(), credential: random(),
+    }] }, { status: 201 });
+  });
+  t.after(() => broker.dispose());
+  assert.equal((await broker.dispatchFetch("http://localhost")).status, 204);
+  assert.equal((await broker.dispatchFetch("http://localhost")).status, 503);
+  assert.equal(requests, 2);
 });
