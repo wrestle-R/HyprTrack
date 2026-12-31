@@ -11,6 +11,7 @@ on:
       - 'android/*.gradle.kts'
       - 'android/gradle.properties'
       - 'android/ci/emulator-tests.sh'
+      - 'android/ci/upgrade/**'
       - 'android/ci/sign.sh'
       - '.github/workflows/android.yml'
   pull_request:
@@ -24,6 +25,7 @@ on:
       - 'android/*.gradle.kts'
       - 'android/gradle.properties'
       - 'android/ci/emulator-tests.sh'
+      - 'android/ci/upgrade/**'
       - 'android/ci/sign.sh'
       - '.github/workflows/android.yml'
   workflow_dispatch:
@@ -85,14 +87,19 @@ jobs:
           sdk="$ANDROID_HOME/build-tools/36.0.0"
           # Ask AGP where it generated this runner's debug store. The path
           # varies with the Android SDK's preferences directory.
-          report=$(./gradlew --console=plain :app:signingReport)
+          report=$(./gradlew --console=plain -PwithUpgradeProbe :upgrade:assembleDebug :app:signingReport)
           store=$(awk '/^Variant:/ { debug = ($2 == "debug") }
             debug && /^Store: / { sub(/^Store: /, ""); print; exit }' <<<"$report")
           test -f "$store" && [[ "$store" == */debug.keystore ]] || {
             echo "Gradle did not report a standard debug store"; exit 1
           }
+          probe="$PWD/ci/upgrade/build/outputs/apk/debug/upgrade-debug.apk"
+          "$sdk/aapt" dump xmltree "$probe" AndroidManifest.xml > probe-manifest.txt
+          grep -Fq 'app.hyprtrack.upgrade.OptimizedUpgrade' probe-manifest.txt
+          grep -F 'android:targetPackage' probe-manifest.txt | grep -Fq '"app.hyprtrack"'
           cd app/build/outputs/apk
           mkdir ci-only
+          cp "$probe" ci-only/upgrade-driver.apk
           # Keep release/ untouched. The Android SDK's standard debug key never leaves this job.
           "$sdk/apksigner" sign --ks "$store" \
             --ks-key-alias androiddebugkey --ks-pass pass:android --v4-signing-enabled false \
@@ -103,6 +110,7 @@ jobs:
           original=$(cert debug/app-debug.apk)
           test -n "$original"
           test "$original" = "$(cert ci-only/upgrade-test.apk)"
+          test "$original" = "$(cert ci-only/upgrade-driver.apk)"
           test "$original" = "$(cert androidTest/debug/app-debug-androidTest.apk)"
           "$sdk/zipalign" -c -P 16 4 ci-only/upgrade-test.apk
       - uses: actions/upload-artifact@v4

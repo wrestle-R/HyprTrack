@@ -1,4 +1,4 @@
-package app.hyprtrack;
+package app.hyprtrack.upgrade;
 
 import android.app.Activity;
 import android.app.AppOpsManager;
@@ -10,21 +10,40 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.os.Bundle;
 import android.os.Debug;
 import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.accessibility.AccessibilityNodeInfo;
 
-import androidx.test.platform.app.InstrumentationRegistry;
-import org.junit.Test;
-
 /**
  * Run after replacing the debug app with the optimized APK on a disposable emulator.
  * Only use platform APIs to interact with the target. R8 can rename or remove
  * anything from its classpath, including the Compose test hooks.
  */
-public final class OptimizedUpgrade {
+public final class OptimizedUpgrade extends Instrumentation {
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        require(args != null && "true".equals(args.getString("disposable")), "Expected CI fixture");
+        start();
+    }
+
+    @Override public void onStart() {
+        Bundle results = new Bundle();
+        try {
+            waitForIdleSync();
+            dashboardAfterUpgrade();
+        } catch (Throwable failure) {
+            Log.e("HTUpgrade", "Optimized dashboard test failed", failure);
+            results.putString("failure", failure.toString());
+            finish(Activity.RESULT_CANCELED, results);
+            return;
+        }
+        results.putString("upgrade", "passed");
+        finish(Activity.RESULT_OK, results);
+    }
+
     private static void require(boolean ok, String reason) {
         if (!ok) throw new AssertionError(reason);
     }
@@ -50,10 +69,8 @@ public final class OptimizedUpgrade {
                 " cpu_ms=" + (Process.getElapsedCpuTime() - cpu) + " pss_kib=" + Debug.getPss());
     }
 
-    @Test public void dashboardAfterUpgrade() {
-        require("true".equals(InstrumentationRegistry.getArguments().getString("disposable")), "Expected CI fixture");
-        Instrumentation runner = InstrumentationRegistry.getInstrumentation();
-        Context app = runner.getTargetContext();
+    private void dashboardAfterUpgrade() {
+        Context app = getTargetContext();
         String pkg = app.getPackageName();
         require("app.hyprtrack".equals(pkg), "Wrong package");
         require((app.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0, "Still debug");
@@ -67,10 +84,10 @@ public final class OptimizedUpgrade {
         require(app.getPackageManager().resolveContentProvider(pkg + ".snapshot", 0) != null,
                 "Wrapped sharing unavailable");
 
-        UiAutomation reader = runner.getUiAutomation();
+        UiAutomation reader = getUiAutomation();
         Intent home = app.getPackageManager().getLaunchIntentForPackage(pkg);
         require(home != null, "No launcher activity");
-        Activity activity = runner.startActivitySync(home);
+        Activity activity = startActivitySync(home);
         long deadline = SystemClock.elapsedRealtime() + 20_000;
         boolean visible = false;
         while (SystemClock.elapsedRealtime() < deadline) {
@@ -87,8 +104,8 @@ public final class OptimizedUpgrade {
         require(job != null && job.isPersisted(), "Missing background refresh after update");
 
         sample("dashboard");
-        runner.runOnMainSync(activity::finish);
-        runner.waitForIdleSync();
+        runOnMainSync(activity::finish);
+        waitForIdleSync();
         sample("closed");
 
         // Initializing the public gomobile entry loads its JNI bridge. Never

@@ -101,7 +101,18 @@ run_test 'JourneysTest#afterReboot'
 # builds predate the CI-only optimized APK and run their original debug suite.
 if [[ "${GITHUB_WORKFLOW:-}" = "Android" || -f packages/ci-only/upgrade-test.apk ]]; then
     adb install -r packages/ci-only/upgrade-test.apk
-    run_test OptimizedUpgrade
+    # The debug AndroidX runner expects Kotlin symbols that R8 can remove.
+    # Use a framework-only driver with no shared runtime dependencies.
+    adb install packages/ci-only/upgrade-driver.apk
+    runner=app.hyprtrack.upgrade/app.hyprtrack.upgrade.OptimizedUpgrade
+    adb shell pm list instrumentation app.hyprtrack | grep -F "app.hyprtrack.upgrade/" | grep -F ".OptimizedUpgrade"
+    if ! timeout -k 10 100 adb shell am instrument -w -e disposable true "$runner" \
+        | tr -d '\r' | tee evidence/OptimizedUpgrade.log ||
+        ! grep -Fxq 'INSTRUMENTATION_RESULT: upgrade=passed' evidence/OptimizedUpgrade.log ||
+        ! grep -Fxq 'INSTRUMENTATION_CODE: -1' evidence/OptimizedUpgrade.log; then
+        adb logcat -d -s HTUpgrade:E AndroidRuntime:E | tail -100 > evidence/OptimizedUpgrade-error.log
+        exit 1
+    fi
     adb logcat -d -s HTMetrics:I | grep 'optimized=' | tee evidence/optimized.txt
     grep -Fq 'optimized=dashboard' evidence/optimized.txt
     grep -Fq 'optimized=closed' evidence/optimized.txt

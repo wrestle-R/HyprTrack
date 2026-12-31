@@ -676,7 +676,12 @@ class JourneysTest {
         check(lowPower in setOf("null", "0", "1"))
         try {
             command("dumpsys battery unplug")
-            command("settings put global low_power 1")
+            // BatteryService broadcasts asynchronously. PowerManager refuses
+            // a saver request until it has processed the unplug event.
+            ui.waitUntil(10_000) {
+                command("dumpsys power").lineSequence().any { it.trim() == "mIsPowered=false" }
+            }
+            command("cmd power set-mode 1")
             ui.waitUntil(10_000) { power.isPowerSaveMode }
             ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
             ui.waitUntil(10_000) { !Connect.visible }
@@ -692,6 +697,7 @@ class JourneysTest {
         } finally {
             command("dumpsys deviceidle unforce")
             if (deepDisabled) command("dumpsys deviceidle disable deep")
+            command("cmd power set-mode 0")
             command("dumpsys battery reset")
             if (lowPower == "null") command("settings delete global low_power")
             else command("settings put global low_power $lowPower")
