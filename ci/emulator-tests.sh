@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+adb install packages/debug/app-debug.apk
+adb install packages/androidTest/debug/app-debug-androidTest.apk
+mkdir -p evidence
+run_test() {
+    local target="$1"
+    adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner |tee "evidence/$target.log" || return 1
+    grep -Eq '^OK \([1-9][0-9]* tests?\)' "evidence/$target.log"
+}
+run_test HistoryTest
+failed=0
+for name in firstVisitAndFocus importedReportAndLimits sampleSnapshotsAndWidgetLayouts limitsOnlyRemindOnce focusCompletionInBackground wrappedStoryAndReplay;do
+    run_test "JourneysTest#$name" || failed=1
+done
+run_test "JourneysTest#measureRefreshesAndPrepareReboot"
+adb logcat -d -s HTMetrics:I |tee evidence/usage.txt
+grep -q 'refresh_count=6' evidence/usage.txt
+adb shell dumpsys jobscheduler app.hyprtrack >evidence/jobs.txt
+# A shell grant can still be pending in AppOps when the emulator restarts.
+# Flush the test fixture once, only before reboot. Never regrant on return.
+adb shell cmd appops get app.hyprtrack GET_USAGE_STATS | tee evidence/before-boot.txt
+grep -i 'allow' evidence/before-boot.txt
+adb shell cmd appops write-settings
+# Restart the disposable virtual machine without uninstalling or clearing storage.
+adb reboot
+timeout 150 adb wait-for-device
+for i in {1..90}; do
+    if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+    sleep 2
+done
+adb shell getprop sys.boot_completed |grep -q 1
+adb shell cmd appops get app.hyprtrack GET_USAGE_STATS | tee evidence/after-boot.txt
+grep -i 'allow' evidence/after-boot.txt
+# sys.boot_completed reports the OS startup, not delivery to each app.
+# Wait for both system registrations before anything opens HyprTrack.
+for i in {1..60}; do
+    adb shell dumpsys alarm | grep -F 'app.hyprtrack' >evidence/reboot-alarms.txt || true
+    adb shell dumpsys jobscheduler app.hyprtrack >evidence/reboot-jobs.txt
+    if grep -Fq 'app.hyprtrack.COMPLETE' evidence/reboot-alarms.txt && grep -q 'app.hyprtrack/.RefreshJob' evidence/reboot-jobs.txt; then
+        echo "Found restored alarm and job on observation $i"
+        break
+    fi
+    sleep 2
+done
+cat evidence/reboot-alarms.txt
+grep -F 'app.hyprtrack' evidence/reboot-jobs.txt | head -10 || true
+adb shell dumpsys package app.hyprtrack | grep -E 'User 0:|BOOT_COMPLETED|FinishReceiver' || true
+adb logcat -d -b system |grep -E 'app.hyprtrack|BOOT_COMPLETED' |tail -25 || true
+grep -Fq 'app.hyprtrack.COMPLETE' evidence/reboot-alarms.txt
+grep -q 'app.hyprtrack/.RefreshJob' evidence/reboot-jobs.txt
+run_test 'JourneysTest#afterReboot'
+exit "$failed"

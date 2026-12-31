@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">HyprTrack</string>
+    <string name="today_widget">Screen time</string>
+    <string name="focus_widget">Focus time</string>
+    <style name="Theme.HyprTrack" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#FAFAFC</item>
+    </style>
+</resources>
