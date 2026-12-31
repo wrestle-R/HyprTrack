@@ -11,6 +11,7 @@ SOURCE = Path(__file__).parents[1] / "public/install.sh"
 # Same path, spaces and executable permissions as a real first launch.
 APP = b"""#!/usr/bin/env bash
 set -eu
+if [[ -e "$HOME/already-open" ]]; then exit 0; fi
 dir="$HOME/.local/bin/hyprtrack/collector"
 mkdir -p "$dir"
 cat > "$dir/hyprtrack-monitor.py" <<'WORKER'
@@ -21,10 +22,11 @@ echo running >> "$HOME/runs"
 exec sleep 60
 WORKER
 chmod 755 "$dir/hyprtrack-monitor.py"
+echo "HyprTrack collector script is available at $dir/hyprtrack-monitor.py." >&2
 """
 CURL = """#!/usr/bin/env bash
 set -eu
-[[ "$*" = *"/releases/download/v2.4.0/HyprTrack.Desktop_2.4.0_amd64.AppImage"* ]]
+[[ "$*" = *"/releases/download/v2.4.1/HyprTrack.Desktop_2.4.1_amd64.AppImage"* ]]
 echo hit >> "$HOME/downloads"
 cp "$HOME/fixture" "${!#}"
 """
@@ -42,7 +44,7 @@ class Install(unittest.TestCase):
         (self.root/'curl').chmod(0o755)
         (self.root/'fixture').write_bytes(APP)
         self.script = SOURCE.read_text().replace(
-            "64168ef394a571a36129fa7110f427f27a7f197794dc23a21ff950faffb9d145",
+            "eb6663d0412834560927c8dc01ff7cc0b1e1d60b0be545d3492879c15fa33f2d",
             hashlib.sha256(APP).hexdigest())
 
     def install(self, *options, ok=True):
@@ -65,6 +67,7 @@ class Install(unittest.TestCase):
         self.assertIn(f'Exec="{self.bin.parent}/hyprtrack/collector/hyprtrack-monitor.py"', self.entry.read_text())
         if shutil.which("desktop-file-validate"):
             subprocess.run(["desktop-file-validate",self.entry], check=True)
+        (self.root/"already-open").touch()
         self.install("--autostart")
         self.assertEqual((self.root/"runs").read_text(),"running\n")
         self.assertEqual((self.root/"downloads").read_text(),"hit\n")
@@ -113,6 +116,33 @@ class Install(unittest.TestCase):
         self.install("--autostart",ok=False)
         self.assertTrue(config.is_symlink())
         self.assertEqual(extra.read_text(),'-- user file')
+
+    def test_upgrade_waits_for_the_new_recorder_and_its_companions(self):
+        self.bin.parent.mkdir(parents=True)
+        self.bin.write_text("old AppImage")
+        script = self.bin.parent / "hyprtrack/collector/hyprtrack-monitor.py"
+        script.parent.mkdir(parents=True)
+        script.write_text('#!/bin/bash\necho started > "$HOME/old"\nexec sleep 10\n')
+        script.chmod(0o755)
+        log = self.root / ".local/state/hyprtrack/desktop.log"
+        log.parent.mkdir(parents=True)
+        log.write_text(f"HyprTrack collector script is available at {script}.\n")
+        delayed = APP.replace(b"set -eu", b"set -eu\nsleep 0.7")
+        self.script = self.script.replace(hashlib.sha256(APP).hexdigest(), hashlib.sha256(delayed).hexdigest())
+        (self.root/"fixture").write_bytes(delayed)
+        self.install("--replace", "--autostart")
+        self.assertFalse((self.root/"old").exists())
+        self.assertEqual((self.root/"runs").read_text(), "running\n")
+
+    def test_failed_upgrade_does_not_start_stale_recorder(self):
+        self.install()
+        failed = b"#!/bin/bash\nexit 1\n"
+        self.script = self.script.replace(hashlib.sha256(APP).hexdigest(), hashlib.sha256(failed).hexdigest())
+        (self.root/"fixture").write_bytes(failed)
+        self.assertIn("could not export", self.install("--replace", "--autostart", ok=False))
+        self.assertIn("could not export", self.install("--autostart", ok=False))
+        self.assertFalse((self.root/"runs").exists())
+        self.assertFalse(self.entry.exists())
 
     def test_checksum_failure_preserves_old_file(self):
         self.bin.parent.mkdir(parents=True)

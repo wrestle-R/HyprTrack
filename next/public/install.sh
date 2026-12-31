@@ -240,8 +240,8 @@ main() {
   esac
   local bin="$HOME/.local/bin" auto=false replace=false
   local target="$bin/hyprtrack-desktop.AppImage" recorder="$bin/hyprtrack/collector/hyprtrack-monitor.py"
-  local url='https://github.com/wrestle-R/HyprTrack/releases/download/v2.4.0/HyprTrack.Desktop_2.4.0_amd64.AppImage'
-  local digest='64168ef394a571a36129fa7110f427f27a7f197794dc23a21ff950faffb9d145'
+  local url='https://github.com/wrestle-R/HyprTrack/releases/download/v2.4.1/HyprTrack.Desktop_2.4.1_amd64.AppImage'
+  local digest='eb6663d0412834560927c8dc01ff7cc0b1e1d60b0be545d3492879c15fa33f2d'
   python3 -c 'import sys,sqlite3; sys.exit(sys.version_info < (3,10))' || die "Install Python 3.10+ with SQLite."
   local option
   for option in "$@"; do
@@ -259,9 +259,10 @@ main() {
   exec 9<"$bin"
   flock -n 9 || die "Another installation is in progress."
   [[ ! -L $target && (! -e $target || -f $target) ]] || die "Preserved the existing path at $target."
+  local reused=true
   if [[ ! -e $target || $(sha256sum <"$target") != "$digest  -" ]]; then
     if [[ -e $target && $replace != true ]]; then
-      die "A different AppImage is installed. Quit it and pass --replace to replace it with v2.4.0."
+      die "A different AppImage is installed. Quit it and pass --replace to replace it with v2.4.1."
     fi
     tmp=$(mktemp -d "$bin/.hyprtrack.XXXXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
@@ -269,21 +270,34 @@ main() {
     [[ $(sha256sum <"$tmp/app") == "$digest  -" ]] || die "Checksum failed. Existing files are unchanged."
     chmod 755 "$tmp/app"
     mv -T -- "$tmp/app" "$target"
+    reused=false
   fi
   chmod u+x "$target"
-  printf 'Verified HyprTrack v2.4.0 at %s\n' "$target"
+  printf 'Verified HyprTrack v2.4.1 at %s\n' "$target"
   # Close the install lock in both children and never feed a shell pipe to them.
   local state="${XDG_STATE_HOME:-$HOME/.local/state}/hyprtrack"
   mkdir -p "$state"
   if [[ ! -c /dev/fuse || ! -r /dev/fuse || ! -w /dev/fuse ]]; then export APPIMAGE_EXTRACT_AND_RUN=1; fi
-  nohup "$target" 9<&- </dev/null >"$state/desktop.log" 2>&1 &
+  # An older executable can exist before the dashboard finishes replacing
+  # its Python modules. Wait for this launch to confirm the entire export.
+  local log="$state/desktop.log"
+  : >"$log"
+  nohup "$target" 9<&- </dev/null >>"$log" 2>&1 &
   local pid=$!
+  local marker='HyprTrack collector script is available at '
   for i in {1..150}; do
-    if [[ -x "$recorder" ]]; then break; fi
     kill -0 "$pid" 2>/dev/null || break
+    grep -Fq "$marker" "$log" && break
     sleep 0.2
   done
-  [[ -x "$recorder" ]] || die "The dashboard could not export the recorder. See $state/desktop.log and https://gethyprtrack.vercel.app/docs/collector"
+  local ready=false
+  if grep -Fq "$marker" "$log"; then
+    ready=true
+  elif [[ $reused == true ]] && ! kill -0 "$pid" 2>/dev/null && wait "$pid"; then
+    # A second launch of the same installed app can just focus its window.
+    ready=true
+  fi
+  [[ $ready == true && -x "$recorder" ]] || die "The dashboard could not export the recorder. Quit HyprTrack and retry. See $log and https://gethyprtrack.vercel.app/docs/collector"
   if [[ "$auto" == true ]]; then
     login_item enable
     nohup "$recorder" 9<&- </dev/null >>"$state/recorder.log" 2>&1 &

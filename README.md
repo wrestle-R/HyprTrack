@@ -4,6 +4,8 @@ Screen time for every desktop.
 
 ![HyprTrack dashboard with sample activity](assets/dashboard.png)
 
+[Try the dashboard](https://gethyprtrack.vercel.app/demo) with a year of sample data.
+
 I built this dashboard because I'd spend all day on my laptop and still have no idea what I spent all that time doing.
 
 It's called **Hypr**Track because it was only supposed to work on Hyprland. Now I'm trying to get it working on every desktop. The name stuck. I'm not creative enough to come up with a better one and I don't care enough to try.
@@ -30,6 +32,6 @@ curl -fsSL https://gethyprtrack.vercel.app/install.sh | HYPRTRACK_ALLOW_UNSIGNED
 
 ## Install on Windows
 
-[Download the Windows installer (.exe)](https://gethyprtrack.vercel.app/windows) or use the [PowerShell command](https://gethyprtrack.vercel.app/docs/windows). The installer is unsigned. Open HyprTrack from Start and turn on **Settings → General → Record at login** when you’re ready. Dataflow shows totals by network adapter.
+[Download the Windows installer (.exe)](https://gethyprtrack.vercel.app/windows) or use the [PowerShell command](https://gethyprtrack.vercel.app/docs/windows). The installer is unsigned. Open HyprTrack from Start and turn on **Settings → General → Record at login** when you’re ready. For app downloads and uploads, open **Dataflow → Enable per-app usage** and approve the network helper for this recorder session. Without approval you’ll still see adapter totals.
 
 [Website](https://gethyprtrack.vercel.app) · [Setup and permissions](https://gethyprtrack.vercel.app/docs/collector) · [Background usage](https://gethyprtrack.vercel.app/docs/performance) · [Release files](https://gethyprtrack.vercel.app/releases)

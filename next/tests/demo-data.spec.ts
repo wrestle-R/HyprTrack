@@ -128,8 +128,10 @@ test("network totals agree across charts, apps, Overview and Wrapped", () => {
     }
     if (range === "all") {
       expect(data.timeline).toHaveLength(12);
+      expect(data.observedSeconds).toBe(sum(report("get_wrapped").hours));
       expect(report("get_wrapped")).toMatchObject({ rx: data.rxBytes, tx: data.txBytes });
     } else {
+      expect(data.observedSeconds).toBe(report("get_overview", { range }).trackedMinutes * 60);
       expect(report("get_network_summary", { range })).toEqual({
         rxBytes: data.rxBytes, txBytes: data.txBytes, measured: true, setupRequired: false,
       });

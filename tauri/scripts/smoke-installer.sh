@@ -56,5 +56,5 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert db.execute('PRAGMA integrity_check').fetchone() == ('ok',)
     assert db.execute('SELECT count(*) FROM activity_samples').fetchone()[0] > 0
 PY
-echo "Installed v2.4.0, launched saved XDG entry, verified activity and removed login entry."
+echo "Installed v2.4.1, launched saved XDG entry, verified activity and removed login entry."
 SMOKE

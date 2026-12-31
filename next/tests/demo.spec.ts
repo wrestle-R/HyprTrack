@@ -109,3 +109,30 @@ test("dashboard pages have accessible names, roles and contrast",async({page})=>
     expect.soft(report.violations.map(issue=>issue.id),name).toEqual([]);
   }
 });
+
+test("Wrapped can export both sample layouts without a desktop app", async ({ page }) => {
+  // The sample year stays available outside the desktop's December window.
+  await page.clock.setFixedTime(new Date("2027-02-14T12:00:00Z"));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/demo");
+  await page.getByRole("button", { name:"HyprTrack Wrapped" }).click();
+  const dialog = page.getByRole("dialog", {name:"HyprTrack Wrapped"});
+  const next = dialog.getByRole("button", { name:/^Next/ });
+  await expect(next).toBeVisible();
+  for (let n = 0; n < 16 && await next.isVisible(); n++) await next.click();
+  await dialog.getByRole("button", { name:/^Snapshot/ }).click();
+  for (const [name, width, height] of [["Landscape",1920,1080],["Portrait",1080,1600]] as const) {
+    await dialog.getByRole("button", { name }).click();
+    await expect.poll(() => dialog.locator("canvas").evaluate(canvas => canvas instanceof HTMLCanvasElement ? [canvas.width, canvas.height] : [0,0])).toEqual([width,height]);
+    const file = page.waitForEvent("download");
+    await dialog.getByRole("button", { name:"Save PNG" }).click();
+    const download = await file;
+    expect(download.suggestedFilename()).toBe("HyprTrack-Wrapped-sample.png");
+    const { readFile } = await import("node:fs/promises");
+    const bytes = await readFile(await download.path());
+    expect(bytes.toString("ascii",1,4)).toBe("PNG");
+    expect([bytes.readUInt32BE(16),bytes.readUInt32BE(20)]).toEqual([width,height]);
+    expect(bytes.length).toBeGreaterThan(10000);
+    await download.delete();
+  }
+});

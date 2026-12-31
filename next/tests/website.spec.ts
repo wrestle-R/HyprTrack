@@ -235,9 +235,9 @@ test("releases show the command, requirements and individual Linux files", async
   await latest.getByRole("button", {name:/Copy/}).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(INSTALL);
   for (const [label, path, file] of [
-    ["AppImage", "/appimage", "HyprTrack.Desktop_2.4.0_amd64.AppImage"],
-    ["DEB", "/deb", "HyprTrack.Desktop_2.4.0_amd64.deb"],
-    ["RPM", "/rpm", "HyprTrack.Desktop-2.4.0-1.x86_64.rpm"],
+    ["AppImage", "/appimage", "HyprTrack.Desktop_2.4.1_amd64.AppImage"],
+    ["DEB", "/deb", "HyprTrack.Desktop_2.4.1_amd64.deb"],
+    ["RPM", "/rpm", "HyprTrack.Desktop-2.4.1-1.x86_64.rpm"],
     ["Checksums", "/checksums", "SHA256SUMS"],
   ]) {
     const link = latest.getByRole("link", {name:label, exact:true});
@@ -245,11 +245,11 @@ test("releases show the command, requirements and individual Linux files", async
     await expect(link).toHaveAttribute("href",path);
     const response = await request.get(path, {maxRedirects:0});
     expect(response.status()).toBe(307);
-    expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/v2.4.0/" + file);
+    expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/v2.4.1/" + file);
   }
   for (const [name, target] of [
     ["Install with curl", "/#download"],
-    ["Release files", "https://github.com/wrestle-R/HyprTrack/releases/tag/v2.4.0"],
+    ["Release files", "https://github.com/wrestle-R/HyprTrack/releases/tag/v2.4.1"],
     ["Update safely", "/docs/updating"],
   ]) {
     const link = latest.getByRole("link",{name,exact:true});
@@ -269,7 +269,7 @@ test("the original landing layout leads with the day dial and explains platform 
   await expect(hero.getByRole("slider",{name:/Drag through a day/})).toBeVisible();
   await expect(hero.locator("em")).toHaveText("trace.");
   await expect(page.getByRole("group",{name:"Choose your operating system"}).getByRole("button")).toHaveText(["Linux","macOS","Windows"]);
-  await expect(page.locator(".product-chrome")).toContainText("v2.4.0");
+  await expect(page.locator(".product-chrome")).toContainText("v2.4.1");
 });
 
 test("previous release notes can be read and closed with the keyboard",async({page}) => {
@@ -281,7 +281,7 @@ test("previous release notes can be read and closed with the keyboard",async({pa
   await page.keyboard.press("Enter");
   const link = entry.getByRole("link",{name:"Release files"});
   await expect(link).toBeVisible();
-  await expect(link).toHaveAttribute("href",/releases\/tag\/v2\.3\.0$/);
+  await expect(link).toHaveAttribute("href",/releases\/tag\/v2\.4\.0$/);
   await page.keyboard.press("Space");
   await expect(link).toBeHidden();
 });
@@ -298,14 +298,14 @@ test("Mac commands carry explicit consent and link to the matching release asset
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(MAC_INSTALL);
     if (path === "/") continue;
     for (const [label, href, file] of [
-      ["Apple Silicon", "/mac", "HyprTrack.Desktop_2.4.0_aarch64.dmg"],
-      ["Intel", "/intel", "HyprTrack.Desktop_2.4.0_x64.dmg"],
+      ["Apple Silicon", "/mac", "HyprTrack.Desktop_2.4.1_aarch64.dmg"],
+      ["Intel", "/intel", "HyprTrack.Desktop_2.4.1_x64.dmg"],
       ["Mac checksums", "/macsums", "SHA256SUMS"],
     ]) {
       await expect(page.getByRole("link", {name:label, exact:true})).toHaveAttribute("href",href);
       const response = await request.get(href, {maxRedirects:0});
       expect(response.status()).toBe(307);
-      expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.4.0/" + file);
+      expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.4.1/" + file);
     }
   }
   await expect(page.locator("#login")).toContainText("After a restart");
@@ -324,10 +324,10 @@ test("Windows setup is linked from the homepage, release and guide", async ({ pa
       await expect(page.getByRole("link", {name:"Windows checksums"})).toHaveAttribute("href","/windowsums");
     }
   }
-  for (const [path, file] of [["/windows", "HyprTrack.Desktop_2.4.0_x64_setup.exe"], ["/windowsums", "SHA256SUMS"]]) {
+  for (const [path, file] of [["/windows", "HyprTrack.Desktop_2.4.1_x64_setup.exe"], ["/windowsums", "SHA256SUMS"]]) {
     const response = await request.get(path, { maxRedirects: 0 });
     expect(response.status()).toBe(307);
-    expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/windows-v2.4.0/" + file);
+    expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/windows-v2.4.1/" + file);
   }
   await expect(page.locator("#login")).toContainText("Recording is off on a fresh install");
   await expect(page.locator("#update")).toContainText("%LOCALAPPDATA%");
