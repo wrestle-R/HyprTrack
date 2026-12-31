@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -683,7 +684,11 @@ class JourneysTest {
             }
             command("cmd power set-mode 1")
             ui.waitUntil(10_000) { power.isPowerSaveMode }
-            ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            // A stopped ActivityScenario leaves a helper activity on top. Its
+            // resume broadcast can be deferred after Doze. Close the window
+            // fully here and reopen through the actual launcher intent below.
+            // focusCompletionInBackground covers same-instance resumes.
+            ui.activityRule.scenario.close()
             ui.waitUntil(10_000) { !Connect.visible }
             if (deepDisabled) command("dumpsys deviceidle enable deep")
             command("dumpsys deviceidle force-idle")
@@ -703,16 +708,20 @@ class JourneysTest {
             else command("settings put global low_power $lowPower")
         }
         ui.waitUntil(10_000) { !power.isDeviceIdleMode && power.isPowerSaveMode == (lowPower == "1") }
-        val beforeResume = app.state.value.updated
-        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        ui.waitUntil(20_000) {
-            val state = app.state.value
-            state.allowed && !state.refreshing && state.updated > beforeResume
+        val beforeOpen = app.state.value.updated
+        val launch = requireNotNull(app.packageManager.getLaunchIntentForPackage(app.packageName))
+        ActivityScenario.launch<MainActivity>(launch).use { reopened ->
+            assertEquals(Lifecycle.State.RESUMED, reopened.state)
+            ui.waitUntil(20_000) {
+                val state = app.state.value
+                Connect.visible && state.allowed && !state.refreshing && state.updated > beforeOpen
+            }
+            show("Screen time")
+            assertEquals(timer, app.timer())
+            assertTrue(app.remaining(timer) in 1L until timer.duration)
+            assertTrue(scheduler.getPendingJob(104)!!.isPersisted)
+            runBlocking { app.cancelFocus().join(); app.setFocusEnabled(false).join() }
         }
-        assertEquals(timer, app.timer())
-        assertTrue(app.remaining(timer) in 1L until timer.duration)
-        assertTrue(scheduler.getPendingJob(104)!!.isPersisted)
-        runBlocking { app.cancelFocus().join(); app.setFocusEnabled(false).join() }
     }
 
     @Test fun measureRefreshesAndPrepareReboot() {

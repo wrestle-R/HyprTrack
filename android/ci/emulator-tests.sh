@@ -55,7 +55,7 @@ run_test CombinedDashboardTest || failed=1
 mkdir -p evidence/combined
 adb exec-out run-as app.hyprtrack tar -cf - files/combined |
     tar -xf - -C evidence/combined --strip-components=2 || failed=1
-for title in overview details unavailable; do
+for title in overview hour details unavailable; do
     test -s "evidence/combined/$title.png" || failed=1
     test -s "evidence/combined/$title-dark.png" || failed=1
 done
