@@ -24,15 +24,23 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Only accept Android push builds on main
+          fetch-depth: 0
+      - name: Accept only Android pushes in this branch's history
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ inputs.run }}
         run: |
-          [[ "$RUN" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" | jq -er '
-            select(.event=="push" and .head_branch=="main" and .path==".github/workflows/android.yml"
-              and .head_repository.full_name==.repository.full_name) | .head_sha'
+          set -euo pipefail
+          [[ "$GITHUB_REF_TYPE" == branch && "$RUN" =~ ^[0-9]+$ ]]
+          source_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" |
+            jq -er --arg branch "$GITHUB_REF_NAME" --arg repo "$GITHUB_REPOSITORY" '
+              select(.event=="push" and .head_branch==$branch and .path==".github/workflows/android.yml"
+                and .head_repository.full_name==$repo and .repository.full_name==$repo) | .head_sha')
+          [[ "$source_sha" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$source_sha" "$GITHUB_SHA"
+          # Keep the APKs and their expected test names and screenshots in sync.
+          git show "$source_sha:android/ci/emulator-tests.sh" > android/ci/emulator-tests.sh
+          echo "Replaying Android packages from $source_sha"
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
