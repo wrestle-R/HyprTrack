@@ -201,9 +201,13 @@ internal suspend fun loadPeer(
             // the range subscription and releases it while the app is hidden.
             LaunchedEffect(active) {
                 if (!active || selected != null && !both) return@LaunchedEffect
-                try { app.observeRange(from, through).collect { phone = it } }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { failed = true }
+                // Ledger does its reads on IO. Its first emission can resume
+                // an unconfined Compose collector on the Room worker.
+                withContext(Dispatchers.Main.immediate) {
+                    try { app.observeRange(from, through).collect { phone = it } }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { failed = true }
+                }
             }
             val rows = phone
             if (selected != null && (!both || rows != null)) {
@@ -216,17 +220,22 @@ internal suspend fun loadPeer(
                         year == null && (manual || through == s.today)
                     }.onStart { emit(false) }.collectLatest { manual ->
                         try {
-                            live = withContext(Dispatchers.IO) {
+                            val report = withContext(Dispatchers.IO) {
                                 loadPeer(from, through, rows, pages) { request -> Connect.query(selected.id, request) }
                             }
-                            if (manual) manualRefresh++
-                            failed = false
+                            withContext(Dispatchers.Main.immediate) {
+                                live = report
+                                if (manual) manualRefresh++
+                                failed = false
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
                             pages.clear()
-                            live = null
-                            failed = true
+                            withContext(Dispatchers.Main.immediate) {
+                                live = null
+                                failed = true
+                            }
                         }
                     }
                 }
