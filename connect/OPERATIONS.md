@@ -1,0 +1,71 @@
+# HyprTrack Connect for desktop
+
+Connect is optional. It starts with sharing off and leaves the recorder, desktop database, settings and startup command alone.
+
+## Build
+
+Use Go 1.27.5 with sibling checkouts named `HyprTrack` and `HyprTrack-Android`. The main module and its direct and mesh adapters come from the Android checkout. Run these commands in `HyprTrack/connect`.
+
+```sh
+./build.sh linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
+```
+
+With no arguments the shell script builds for the host. On Windows run `.\build.ps1` or `.\build.ps1 -Arch arm64`. The scripts place the binary under `dist/<os>-<arch>/`. They do not install or start it.
+
+Direct internet needs an approved public HTTPS signaling origin at build time. Set `HYPRTRACK_SIGNAL_URL` to the same origin used by the Android build. Leave it unset to disable the option. No deployment or private relay credential is part of this build. Use the scripts to include embedded Tailscale with log upload, network flow logging, network map caching and port mapping disabled.
+
+## Open and pair
+
+Desktop Settings launches `hyprtrack-connect open` at a trusted, stable installation path. No arguments also opens setup. Use a regular executable file at the path for your platform.
+
+| Platform | Path |
+| --- | --- |
+| Linux | `~/.local/bin/hyprtrack/hyprtrack-connect` or `/usr/bin/hyprtrack-connect` |
+| macOS | `Contents/MacOS/hyprtrack-connect` inside the app bundle |
+| Windows | `hyprtrack-connect.exe` beside the desktop executable |
+
+Choose the same mode on the phone and desktop. Select **Pair a phone**, then open **Settings → Connected devices** in HyprTrack on Android. Scan the code, check the device name and confirm the request on the desktop. The code is single use and expires after two minutes. Keep the phone app open to view its activity from the desktop.
+
+- **Off** closes sharing and keeps the encrypted pairing records. With no active setup tab, the local control process exits after two to three minutes.
+- **Local network only** uses private IPv4 addresses on the same Wi-Fi, Ethernet network or hotspot. Allow local connections through the firewall only on trusted networks. Guest Wi-Fi isolation can prevent pairing. No external coordinator is used.
+- **Direct internet** can use local connections or contact the configured signaling service to establish an encrypted WebRTC connection. A relay may forward encrypted traffic. Infrastructure can observe addresses, connection times and traffic volume.
+- **Embedded Tailscale** needs interactive sign-in on both devices and permission for the phone to reach the desktop on tailnet TCP 47159. Tailscale sees the node identity and network metadata. Turning this mode off stops the adapter. Removing the node from the Tailscale account is a separate action.
+
+**Disconnect** pauses a pairing until **Reconnect**. **Revoke** removes access and requires a new scan. An awake computer can answer paired requests while locked and after both windows close. Sleep pauses access. Connect never blocks sleep.
+
+## Start at login
+
+Use **Start Connect at login** or the commands `hyprtrack-connect enable-login` and `hyprtrack-connect disable-login`. The opt-in entry runs `serve` without opening the browser. It never changes the selected mode. Turning off login leaves the current service running. Choose **Off** to stop sharing now.
+
+| Platform | Per-user startup entry |
+| --- | --- |
+| Linux | XDG autostart file `autostart/hyprtrack-connect.desktop` in the config directory |
+| macOS | `~/Library/LaunchAgents/com.hyprtrack.connect.plist` |
+| Windows | `HyprTrack Connect` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
+
+Some bare Wayland compositors skip XDG autostart. For those sessions run the absolute path to the binary with `serve` from the compositor's startup configuration, and remove that command to opt out. Connect never edits a compositor configuration. Keep the installation path stable across updates. After moving it, disable and re-enable login at the new path.
+
+## Privacy and recovery
+
+The dashboard uses an ephemeral IPv4 loopback port. Opening it issues a one-use, one-minute code in the URL fragment. The page clears the fragment and exchanges it for an in-memory session lasting up to eight hours. Reopen from Settings after a reload or expiry. The server requires an exact Host, a same-origin JSON POST and a bearer token for dashboard actions. It serves bundled scripts, fonts and QR images without a CDN. Phone reports are read only while visible and cleared when hidden or disconnected.
+
+Pairings and connection settings are encrypted in `HyprTrackConnect/devices.enc` under the OS configuration directory, or under Local AppData on Windows. Linux needs an unlocked Secret Service provider. macOS uses Keychain and Windows uses Credential Manager. A missing key, incomplete saved update or decryption failure blocks access. Unlock the keyring, check free disk space and reopen Connect. Do not replace the key or discard a pending update to recover an older device list. A complete encrypted pending write is recovered on launch.
+
+## Run isolated checks
+
+```sh
+go vet ./...
+go test -race ./...
+python3 tests/cli-smoke.py dist/linux-amd64/hyprtrack-connect
+```
+
+Install zbarimg for the QR test. The test pairs two real engine instances through a loopback-only transport, exercises authorization in both directions and uses a disposable credential store. The Linux smoke test substitutes a private home directory and browser opener.
+
+The optional browser test requires Node, playwright-core, Chromium and zbarimg. Use an installed Playwright package or set `NODE_PATH` to its node_modules directory. Set `CONNECT_CHROMIUM` if Chromium is outside Playwright's default location.
+
+```sh
+tags=mesh,direct,ts_omit_logtail,ts_omit_netlog,ts_omit_cachenetmap,ts_omit_portmapper
+CONNECT_BROWSER_TEST=1 go test -count=1 -tags "$tags" -run '^TestBrowser$' .
+```
+
+The test uses synthetic reports, scans a generated PNG, checks pagination, disconnect cleanup, reconnect, rename, revoke, startup controls and session expiry. It does not contact the real keyring, personal database, tailnet or a public signaling service.

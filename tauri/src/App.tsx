@@ -1,4 +1,5 @@
 import { LoginRecording, hasLoginControl } from "./components/login-recording"
+import { ConnectSettings } from "./components/connect-settings"
 import { HistorySettings } from "./components/history-settings"
 import { WrappedEntry } from "./components/wrapped"
 import * as React from "react"
@@ -23,6 +24,7 @@ import "./themes.css"
 import "./redesign.css"
 import "./settings.css"
 import { PomodoroTimer } from "./components/pomodoro-timer"
+import { cancelSavedPomodoro } from "./lib/pomodoro"
 import { ThemeOptions, ThemePicker } from "./components/theme-picker"
 import { changeAppearance } from "./lib/theme-transition"
 import {
@@ -121,7 +123,11 @@ function useDesktopPreferences() {
     []
   )
 
-  return { preferences, updatePreferences }
+  // Preserve the embedded demo's sample timer and existing settings. Its
+  // simulated desktop API cannot launch a native companion.
+  const desktop = "isTauri" in window && window.isTauri === true
+  const focusEnabled = !desktop || preferences.focusEnabled
+  return { preferences, updatePreferences, desktop, focusEnabled }
 }
 
 function useResolvedTheme(theme: DesktopPreferences["theme"]) {
@@ -372,12 +378,9 @@ function Choice<T extends string | number>({label, detail, options, value, onCha
   </div>
 }
 
-function SettingsPage({preferences, updatePreferences, update}: {
-  preferences: DesktopPreferences
-  update: AppUpdateState
-  updatePreferences: UpdatePreferences
-}) {
-  const sections = ["General", "Focus", "History", "Updates"] as const
+function SettingsPage({preferences, updatePreferences, update, desktop, focusEnabled}:
+  ReturnType<typeof useDesktopPreferences> & { update: AppUpdateState }) {
+  const sections = ["General", "Focus", "Connect", "History", "Updates"] as const
   const [section, setSection] = React.useState<typeof sections[number]>("General")
   const [historyVisited, setHistoryVisited] = React.useState(false)
   const settingsRef = React.useRef<HTMLDivElement>(null)
@@ -388,7 +391,7 @@ function SettingsPage({preferences, updatePreferences, update}: {
 
   return <div className="settings-page" ref={settingsRef}>
     <nav aria-label="Settings sections" className="settings-nav" onKeyDown={moveNavigationFocus}>
-      {sections.map(name => <button key={name} aria-current={name === section ? "page" : undefined}
+      {sections.filter(name => desktop || name !== "Connect").map(name => <button key={name} aria-current={name === section ? "page" : undefined}
         onClick={() => {setSection(name); if(name === "History") setHistoryVisited(true)}}>{name}</button>)}
     </nav>
     {section === "General" && <>
@@ -417,13 +420,31 @@ function SettingsPage({preferences, updatePreferences, update}: {
     </>}
     {section === "Focus" && <>
       <section className="settings-section">
-        <h2>Focused time</h2>
-        <Choice label="Minimum session length" detail="Shorter sessions still count toward screen time."
+        {desktop ? (
+          <label className="toggle-row settings-toggle-row">
+            <span>
+              <strong id="focus-label">Enable Focus</strong>
+              <span className="setting-detail" id="focus-detail">
+                {focusEnabled
+                  ? "Turning this off cancels the current timer and keeps your history."
+                  : "Adds a Pomodoro timer to the toolbar and Focus stats to Insights."}
+              </span>
+            </span>
+            <span className="switch">
+              <input type="checkbox" checked={focusEnabled}
+                aria-labelledby="focus-label" aria-describedby="focus-detail"
+                onChange={event => updatePreferences({focusEnabled: event.currentTarget.checked})}/>
+              <span />
+            </span>
+          </label>
+        ) : <h2>Focused time</h2>}
+        {focusEnabled && <Choice label="Minimum session length" detail="Shorter sessions still count toward screen time."
           options={FOCUS_THRESHOLD_OPTIONS.map(m => [m, m+"m"] as const)} value={preferences.focusThresholdMinutes}
-          onChange={focusThresholdMinutes => updatePreferences({focusThresholdMinutes})}/>
+          onChange={focusThresholdMinutes => updatePreferences({focusThresholdMinutes})}/>}
       </section>
-      <ProductiveSettings preferences={preferences} updatePreferences={updatePreferences}/>
+      {focusEnabled && <ProductiveSettings preferences={preferences} updatePreferences={updatePreferences}/>}
     </>}
+    {section === "Connect" && <ConnectSettings/>}
     {historyVisited && <div hidden={section !== "History"}><HistorySettings/></div>}
     {section === "Updates" && <section className="settings-section" aria-label="Version and updates">
       <UpdateControl update={update}/>
@@ -432,7 +453,11 @@ function SettingsPage({preferences, updatePreferences, update}: {
 }
 
 function App() {
-  const { preferences, updatePreferences } = useDesktopPreferences()
+  const settings = useDesktopPreferences()
+  const { preferences, updatePreferences, focusEnabled } = settings
+  React.useEffect(() => {
+    if (!focusEnabled) cancelSavedPomodoro()
+  }, [focusEnabled])
   const update = useAppUpdate()
   const releaseNotice = useReleaseNotice(update.infoLoaded ? update.info.version : null, update.info.hasExistingActivity ?? false)
   const [page, setPage] = React.useState<DesktopPage>("overview")
@@ -679,7 +704,7 @@ function App() {
             </div>
           )}
           <div className="topbar-actions">
-            <PomodoroTimer />
+            {focusEnabled && <PomodoroTimer />}
             <ThemePicker value={preferences.colorTheme} onChange={(colorTheme) => updatePreferences({ colorTheme })} />
             <ThemeIconToggle
               isDark={resolvedTheme === "dark"}
@@ -707,7 +732,7 @@ function App() {
             <InsightsPage
               range={range}
               refreshVersion={refreshVersion}
-              focusThresholdMinutes={preferences.focusThresholdMinutes}
+              focusThresholdMinutes={focusEnabled ? preferences.focusThresholdMinutes : null}
               mappingRules={preferences.mappingRules}
             />
           ) : null}
@@ -732,13 +757,7 @@ function App() {
               onSave={(mappingRules) => updatePreferences({ mappingRules })}
             />
           ) : null}
-          {page === "settings" ? (
-            <SettingsPage
-              preferences={preferences}
-              updatePreferences={updatePreferences}
-              update={update}
-            />
-          ) : null}
+          {page === "settings" ? <SettingsPage {...settings} update={update} /> : null}
           {page === "keybindings" ? (
             <KeybindingsPage
               bindings={preferences.keybindings}

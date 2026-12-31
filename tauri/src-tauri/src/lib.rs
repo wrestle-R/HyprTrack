@@ -1,4 +1,5 @@
 mod analytics;
+mod connect;
 #[cfg(target_os = "linux")]
 mod desktop_integration;
 #[cfg(target_os = "macos")]
@@ -120,7 +121,7 @@ async fn get_overview(
 #[tauri::command]
 async fn get_insights(
     range: String,
-    focus_threshold_minutes: f64,
+    focus_threshold_minutes: Option<f64>,
     mapping_rules: Vec<MappingRule>,
     state: State<'_, AppState>,
 ) -> Result<InsightsData, String> {
@@ -460,6 +461,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            connect::open_connect,
             #[cfg(target_os = "macos")]
             mac_login::mac_login,
             #[cfg(windows)]

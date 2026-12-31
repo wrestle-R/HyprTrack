@@ -1878,9 +1878,12 @@ fn insight_period(
 pub fn read_insights(
     database_path: &str,
     range_key: &str,
-    focus_threshold_minutes: f64,
+    focus_threshold_minutes: Option<f64>,
     mapping_rules: &[MappingRule],
 ) -> Result<InsightsData, String> {
+    // With Focus off, keep session and switch counts but never accumulate
+    // qualifying intervals or count any time as focused.
+    let focus_threshold_minutes = focus_threshold_minutes.unwrap_or(f64::INFINITY);
     let connection = open_database(database_path)?;
     let range = resolve_range(range_key)?;
     let previous = previous_range(&range);
@@ -2945,6 +2948,34 @@ mod tests {
     }
 
     #[test]
+    fn disabling_focus_keeps_session_history_and_tracked_minutes() {
+        let directory = tempdir().unwrap();
+        let database = directory.path().join("hyprtrack.db");
+        initialize_database(&database).unwrap();
+        let start = resolve_range("7d").unwrap().start + Duration::days(2);
+        let end = start + Duration::minutes(45);
+        Connection::open(&database)
+            .unwrap()
+            .execute(
+                "INSERT INTO activity_samples (sampled_at, ended_at, app_class, window_title, window_full)
+                 VALUES (?1, ?2, 'editor', 'Example', 'Example')",
+                [format_seconds(start), format_seconds(end)],
+            )
+            .unwrap();
+        for (threshold, expected) in [(Some(25.0), 45.0), (None, 0.0), (Some(25.0), 45.0)] {
+            let report = read_insights(database.to_str().unwrap(), "7d", threshold, &[]).unwrap();
+            assert_eq!(report.comparisons.tracked_minutes.current, 45.0);
+            assert_eq!(report.comparisons.average_session_minutes.current, 45.0);
+            assert_eq!(report.focus_quality.focused_minutes, expected);
+            assert_eq!(report.highlights.longest_focused_block_minutes, expected);
+            assert_eq!(
+                report.rhythm.iter().map(|c| c.focused_minutes).sum::<f64>(),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn archived_days_preserve_streaks_and_do_not_create_partial_baselines() {
         let directory = tempdir().unwrap();
         let database = directory.path().join("hyprtrack.db");
@@ -2969,7 +3000,7 @@ mod tests {
             )
             .unwrap();
         drop(connection);
-        let insights = read_insights(database.to_str().unwrap(), "30d", 25.0, &[]).unwrap();
+        let insights = read_insights(database.to_str().unwrap(), "30d", Some(25.0), &[]).unwrap();
         assert!(insights.comparisons.focus_continuity.detail_archived);
         assert!(insights
             .comparisons

@@ -30,7 +30,7 @@ export function getOverview(
 
 export function getInsights(
   range: RangeKey,
-  focusThresholdMinutes: number,
+  focusThresholdMinutes: number | null,
   mappingRules: MappingRule[]
 ) {
   return invoke<InsightsData>("get_insights", {

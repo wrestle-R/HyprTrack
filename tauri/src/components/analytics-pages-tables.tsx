@@ -147,7 +147,7 @@ export function ActivityPage({
         <div className="panel-header">
           <div>
             <h2>Activity</h2>
-            <p>A timeline of your apps, windows, and focus sessions.</p>
+            <p>A timeline of your apps and windows.</p>
           </div>
           <span className="pill">{data.range.label}</span>
         </div>

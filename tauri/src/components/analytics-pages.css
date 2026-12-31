@@ -7,6 +7,34 @@
   grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
 }
 
+.insights-layout[data-focus="false"] .insights-focus-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.insights-layout[data-focus="false"] .comparison-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.insights-layout[data-focus="false"] .comparison-card:not(:last-child) {
+  border-right: 1px solid var(--border);
+  border-bottom: 0;
+}
+
+.insights-layout[data-focus="false"] .highlight-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@container (max-width: 36rem) {
+  .insights-layout[data-focus="false"] :is(.comparison-grid, .highlight-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .insights-layout[data-focus="false"] .comparison-card:not(:last-child) {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
 .insights-focus-grid .focus-quality-card,
 .insights-focus-grid .heatmap-panel,
 .insights-focus-grid .rhythm-rail {

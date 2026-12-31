@@ -37,7 +37,7 @@ import "./analytics-pages.css"
 type AnalyticsPageProps = {
   range: RangeKey
   refreshVersion: number
-  focusThresholdMinutes: number
+  focusThresholdMinutes: number | null
   mappingRules: MappingRule[]
 }
 
@@ -355,13 +355,12 @@ export function TimelineTopApplicationsPanel({
   )
 }
 
-function describeHour(cell: InsightsData["rhythm"][number]) {
-  return `${cell.dayLabel}, ${formatHour(cell.hour)}: ${formatDuration(
-    cell.trackedMinutes
-  )} tracked, ${formatDuration(cell.focusedMinutes)} focused`
+function describeHour(cell: InsightsData["rhythm"][number], focusEnabled: boolean) {
+  const tracked = `${cell.dayLabel}, ${formatHour(cell.hour)}: ${formatDuration(cell.trackedMinutes)} tracked`
+  return focusEnabled ? `${tracked}, ${formatDuration(cell.focusedMinutes)} focused` : tracked
 }
 
-export function RhythmRail({ cells }: { cells: InsightsData["rhythm"] }) {
+export function RhythmRail({ cells, focusEnabled = false }: { cells: InsightsData["rhythm"]; focusEnabled?: boolean }) {
   const byDay = new Map<number, { label: string; cells: typeof cells }>()
   let peak: (typeof cells)[number] | null = null
   for (const cell of cells) {
@@ -437,7 +436,7 @@ export function RhythmRail({ cells }: { cells: InsightsData["rhythm"] }) {
             <div className="rhythm-band" role="presentation">
               {row.cells.map((cell, column) => {
                 const strength = cell.trackedMinutes / maxTracked
-                const label = describeHour(cell)
+                const label = describeHour(cell, focusEnabled)
                 return (
                   <span
                     className="rhythm-segment"
@@ -466,7 +465,7 @@ export function RhythmRail({ cells }: { cells: InsightsData["rhythm"] }) {
       </div>
       {detail && (
         <div className="rhythm-detail" aria-hidden="true">
-          {describeHour(detail)}
+          {describeHour(detail, focusEnabled)}
         </div>
       )}
     </div>
@@ -898,6 +897,7 @@ export function InsightsPage({
   focusThresholdMinutes,
   mappingRules,
 }: AnalyticsPageProps) {
+  const focusEnabled = focusThresholdMinutes !== null
   const scopeKey = JSON.stringify([
     range,
     focusThresholdMinutes,
@@ -931,20 +931,22 @@ export function InsightsPage({
       : data.comparisons.averageTrackedMinutesPerActiveDay
 
   return (
-    <div className="page-stack insights-layout" aria-busy={query.refreshing}>
+    <div className="page-stack insights-layout" data-focus={focusEnabled} aria-busy={query.refreshing}>
       <RefreshStatus refreshing={query.refreshing} error={query.error} />
       <section className="hero-panel insights-hero">
         <div>
           <p className="eyebrow">{data.range.label}</p>
           <h1>Find your own rhythm.</h1>
           <p className="hero-copy">
-            Notice when focus comes naturally, and how your days compare.
+            {focusEnabled
+              ? "Notice when focus comes naturally, and how your days compare."
+              : "Compare your screen time and see when you were most active."}
           </p>
         </div>
-        <div className="hero-meta">
+        {focusEnabled && <div className="hero-meta">
           <span>Focus threshold</span>
           <strong>{focusThresholdMinutes} minutes</strong>
-        </div>
+        </div>}
       </section>
 
       <section className="comparison-grid">
@@ -953,11 +955,11 @@ export function InsightsPage({
           comparison={trackedComparison}
           formatValue={formatDuration}
         />
-        <ComparisonCard
+        {focusEnabled && <ComparisonCard
           label="Focus continuity"
           comparison={data.comparisons.focusContinuity}
           formatValue={(value) => `${Math.round(value)}%`}
-        />
+        />}
         <ComparisonCard
           label="Average session"
           comparison={data.comparisons.averageSessionMinutes}
@@ -972,20 +974,21 @@ export function InsightsPage({
       </section>
 
       <div className="insights-focus-grid" data-range={range}>
-        <FocusQualityPanel quality={data.focusQuality} focusThresholdMinutes={focusThresholdMinutes} />
+        {focusEnabled && <FocusQualityPanel quality={data.focusQuality} focusThresholdMinutes={focusThresholdMinutes} />}
         <section className="panel heatmap-panel">
           <div className="panel-header">
             <div>
               <p className="eyebrow">{range === "today" ? "Today" : "Recurring windows"}</p>
               <h2>{range === "today" ? "Hourly rhythm" : "Weekly rhythm"}</h2>
-              <p>{range === "today" ? "Select an hour for tracked and focused time." : "Select an hour to see totals for that weekday."}</p>
+              <p>{range !== "today" ? "Select an hour to see totals for that weekday."
+                : focusEnabled ? "Select an hour for tracked and focused time." : "Select an hour to see tracked time."}</p>
             </div>
           </div>
-          <RhythmRail cells={data.rhythm} />
+          <RhythmRail cells={data.rhythm} focusEnabled={focusEnabled} />
         </section>
       </div>
 
-      <FocusTrend points={data.dailyTrend} />
+      {focusEnabled && <FocusTrend points={data.dailyTrend} />}
 
       <section className="highlight-grid">
         <Metric
@@ -993,23 +996,23 @@ export function InsightsPage({
           value={data.highlights.peakWorkingWindow ?? "Not enough history"}
           detail="Highest recurring tracked-time cell"
         />
-        <Metric
+        {focusEnabled && <Metric
           label="Strongest focus period"
           value={data.highlights.strongestFocusDay ?? "Not enough history"}
           detail="Most qualifying focus time"
-        />
+        />}
         <Metric
           label="Most fragmented day"
           value={data.highlights.mostFragmentedDay ?? "Not enough history"}
           detail="Most context switches within five minutes"
         />
-        <Metric
+        {focusEnabled && <Metric
           label="Longest focus block"
           value={formatDuration(
             data.highlights.longestFocusedBlockMinutes
           )}
           detail={`At least ${focusThresholdMinutes} minutes`}
-        />
+        />}
       </section>
     </div>
   )

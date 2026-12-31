@@ -1,0 +1,83 @@
+name: Desktop Connect
+on:
+  push:
+    branches: [feature/hyprtrack-connect]
+  pull_request:
+    paths: ['connect/**', 'tauri/**', '.github/workflows/connect.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  companion:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: HyprTrack/connect
+    env:
+      HYPRTRACK_SIGNAL_URL: ${{ vars.HYPRTRACK_SIGNAL_URL }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: HyprTrack
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: wrestle-R/HyprTrack-Android
+          ref: 05975c6eadd7c9743568e7ce1a7791d06886fcd9
+          path: HyprTrack-Android
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: HyprTrack/connect/go.mod
+          cache-dependency-path: HyprTrack/connect/go.sum
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zbar-tools
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund playwright-core@1.55.1
+          echo "NODE_PATH=$RUNNER_TEMP/browser/node_modules" >> "$GITHUB_ENV"
+          echo "CONNECT_CHROMIUM=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          echo "CONNECT_BROWSER_TEST=1" >> "$GITHUB_ENV"
+      - run: |
+          go mod verify
+          tags=mesh,direct,ts_omit_logtail,ts_omit_netlog,ts_omit_cachenetmap,ts_omit_portmapper
+          go vet -tags "$tags" ./...
+          go test -count=1 -tags "$tags" ./...
+          bash build.sh
+      - if: runner.os == 'Linux'
+        run: python3 tests/cli-smoke.py dist/linux-amd64/hyprtrack-connect
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Connect-${{ matrix.os }}
+          path: HyprTrack/connect/dist
+          retention-days: 5
+  settings:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: tauri
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tauri/package-lock.json
+      - run: npm ci && npm test && npm run build
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri/src-tauri
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml

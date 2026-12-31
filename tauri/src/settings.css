@@ -54,7 +54,7 @@
   letter-spacing: -.035em;
   margin: 0 0 .45rem;
 }
-.settings-section p, .policy-list label > span > span {
+.settings-section p, .setting-detail, .policy-list label > span > span {
   display: block;
   font-size: .84rem;
   color: var(--settings-subtle);
@@ -63,6 +63,8 @@
 }
 .settings-section > p { max-width: 68ch; margin-bottom: 1rem; }
 .settings-section strong { font-size: .94rem; font-weight: 550; }
+.settings-toggle-row { cursor: pointer; }
+.settings-toggle-row .switch { flex: none; }
 .choice-row {
   display: flex;
   align-items: center;
