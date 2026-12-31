@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       path:
-        description: Test a Linux peer over local, automatic WebRTC, TURN or encrypted WebSocket, or run both embedded Tailscale peers on Android
+        description: Test a Linux peer over LAN, automatic routing, peer WebRTC, TURN or WebSocket, or run both Tailscale peers on Android
         type: choice
-        options: [auto, local, turn, relay, mesh]
+        options: [auto, local, peer, turn, relay, mesh]
         default: auto
 permissions:
   contents: read

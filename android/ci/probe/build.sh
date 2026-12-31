@@ -7,7 +7,7 @@ cd "$here/../../../connect"
 out=${1:?supply the output path}
 case "${PROBE_PATH:-auto}" in
   auto|local|turn) go build -o "$out" "$here/desktop.go" ;;
-  relay)
+  peer|relay)
     dir=$(mktemp -d)
     trap 'rm -rf -- "$dir"' EXIT
     sed 's/direct.Start(ctx, o)/direct.ProbeStart(ctx, o)/' "$here/desktop.go" >"$dir/desktop.go"

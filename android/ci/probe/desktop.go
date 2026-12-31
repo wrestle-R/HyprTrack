@@ -74,6 +74,10 @@ func (t transport) Accept() (net.Conn, error) {
 			c.Close()
 			return nil, errors.New("selected ICE pair was not relayed")
 		}
+		if path == "peer" && (turn || c.LocalAddr().Network() != "webrtc") {
+			c.Close()
+			return nil, errors.New("peer WebRTC required, relay refused")
+		}
 		switch c.LocalAddr().Network() {
 		case "pipe":
 			fmt.Println("Encrypted Worker relay accepted")

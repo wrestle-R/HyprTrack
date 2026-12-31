@@ -1,17 +1,20 @@
 // This file is added to the Linux test binary only via go build -overlay.
-// Reuse the existing test ICE policy. No usable direct peer candidates.
+// Make the Linux peer decline TURN. The WebSocket check also removes
+// usable ICE candidates, while the peer check keeps ordinary WebRTC.
 package direct
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"github.com/wrestle-R/HyprTrack/android/connect/engine"
 )
 
 func ProbeStart(ctx context.Context, opts engine.Options) (engine.Transport, error) {
+	relay := os.Getenv("PROBE_PATH") == "relay"
 	return start(ctx, opts, config{
 		url:      "wss://hyprtrack-connect.vidyoyo.workers.dev/v1",
-		loopback: true, skipTURN: true, blockDirect: true, directTimeout: 15 * time.Second,
+		loopback: relay, skipTURN: true, blockDirect: relay, directTimeout: 15 * time.Second,
 	})
 }

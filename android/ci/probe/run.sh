@@ -22,7 +22,7 @@ adb shell -T 'run-as app.hyprtrack sh -c "mkdir -p cache && cat > cache/probe.pn
 rm "$tmp/scan.png"
 case "$PROBE_PATH" in
     local) route=local ;;
-    auto|turn|relay) route=direct ;;
+    auto|peer|turn|relay) route=direct ;;
     *) exit 2 ;;
 esac
 adb shell am instrument -w -e disposable true -e route "$route" -e class app.hyprtrack.DirectProbe app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner > "$tmp/out" &
