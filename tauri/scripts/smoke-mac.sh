@@ -14,36 +14,68 @@ cleanup() {
   if [[ -n ${desktop:-} ]]; then kill "$desktop" || true; fi
 }
 trap cleanup EXIT
+
+# Cold launches vary with runner load. Check the actual database and process,
+# then require separate evidence of recording from each login.
+sql() { sqlite3 -readonly -cmd '.timeout 2000' "$db" "$1"; }
+pid() { launchctl print "$job" | awk '/^[[:space:]]*pid = / {print $3}'; }
+ready() {
+  test -s "$db" && test "$(sql "SELECT count(*) FROM sqlite_master WHERE name='activity_samples'")" = 1
+}
+recording() {
+  test "$(pid)" = "$1" && test "$(sql "SELECT
+    (SELECT state FROM network_status) = 'recording'
+    AND (SELECT count(*) FROM activity_samples) > $2
+    AND (SELECT max(ended_at) FROM network_coverage) > $3")" = 1
+}
+stopped() { ! kill -0 "$1" 2>/dev/null; }
+wait_for() {
+  local until_time=$((SECONDS+60))
+  echo "Waiting for $1"
+  until "$@"; do
+    if ! kill -0 "$desktop" || (( SECONDS >= until_time )); then
+      echo "Failed waiting for $1" >&2
+      ps -p "$desktop" -o pid,state,time,comm || true
+      if [[ -s $db ]]; then
+        sql 'SELECT state FROM network_status; SELECT count(*) FROM activity_samples; SELECT max(ended_at) FROM network_coverage;' || true
+      fi
+      exit 1
+    fi
+    sleep 1
+  done
+}
+echo 'Launching the unpacked dashboard'
 "$app/Contents/MacOS/hyprtrack-desktop" &
 desktop=$!
-sleep 5
+wait_for ready
 kill -0 "$desktop"
-test -f "$db"
 "$rec" --diagnose
 test "$("$rec" --login status)" = disabled
 test "$("$rec" --login enable)" = enabled
 plutil -lint "$plist"
-sleep 3
-pid() { launchctl print "$job" | awk '/^[[:space:]]*pid = / {print $3}'; }
+has_pid() { [[ $(pid) =~ ^[0-9]+$ ]]; }
+wait_for has_pid
 first=$(pid)
-test -n "$first"
 test "$("$rec" --login enable)" = enabled
 test "$(pid)" = "$first"
-sleep 10
+wait_for recording "$first" 0 0
 ps -p "$first" -o rss=,time=,pcpu=
-sqlite3 "$db" 'select state from network_status; select count(*) from activity_samples'
-test "$(sqlite3 "$db" 'select state from network_status')" = recording
-test "$(sqlite3 "$db" 'select count(*) from activity_samples')" -gt 0
+
 # Unload and bootstrap the saved item, as at the next user login.
 launchctl bootout "$job"
-sleep 2
+wait_for stopped "$first"
+count=$(sql 'SELECT count(*) FROM activity_samples')
+last=$(sql 'SELECT max(ended_at) FROM network_coverage')
 launchctl bootstrap "gui/$(id -u)" "$plist"
-sleep 5
+wait_for has_pid
 second=$(pid)
 test -n "$second" && test "$first" != "$second"
 test "$("$rec" --login status)" = enabled
+wait_for recording "$second" "$count" "$last"
 test "$("$rec" --login disable)" = disabled
+wait_for stopped "$second"
 test ! -e "$plist"
-test "$(sqlite3 "$db" 'pragma integrity_check')" = ok
-test "$(sqlite3 "$db" 'select count(*) from activity_samples')" -ge 2
+test "$(sql 'pragma integrity_check')" = ok
+test "$(sql 'select count(*) from activity_samples')" -ge 2
+kill -0 "$desktop"
 echo 'Dashboard, recorder, network coverage, repeat login and removal passed'

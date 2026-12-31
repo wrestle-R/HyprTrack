@@ -46,11 +46,12 @@ jobs:
           print("Counter headers", data.splitlines()[0])
           print("Parsed processes", len(macos.counters(data)))
           PY
-      - run: cargo test --locked --manifest-path tauri/src-tauri/Cargo.toml
       - name: Package and exercise login
         env:
           RUNNER_KIND: ${{ runner.environment }}
         run: bash tauri/scripts/ci-mac.sh
+      # Reuse the bundle build's release dependencies and embedded frontend.
+      - run: cargo test --locked --release --features tauri/custom-protocol --manifest-path tauri/src-tauri/Cargo.toml
       - uses: actions/upload-artifact@v4
         with:
           name: HyprTrack-Mac-CI-${{ runner.arch }}

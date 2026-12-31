@@ -9,7 +9,9 @@ mod storage;
 mod updater;
 mod wrapped;
 
-use std::{fs, path::PathBuf};
+#[cfg(target_os = "linux")]
+use std::fs;
+use std::path::PathBuf;
 
 use analytics::{
     read_activity, read_applications, read_insights, read_overview, ActivityData, ApplicationsData,
