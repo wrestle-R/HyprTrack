@@ -14,6 +14,11 @@ test("home and every handbook chapter render without browser errors", async ({pa
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),path).toBe(true);
     await expect(page.locator('a[href$=".AppImage"]')).toHaveCount(0);
     await expect(page.locator('a.header-download')).toHaveAttribute("href","/#download");
+    if (path.startsWith("/docs/")) {
+      const sections = await page.locator(".doc-section h2 > span").allTextContents();
+      expect(sections.length,path).toBeGreaterThan(0);
+      expect(sections,path).toEqual(sections.map((_,i) => String(i+1).padStart(2,"0")));
+    }
   }
   expect(errors).toEqual([]);
 });

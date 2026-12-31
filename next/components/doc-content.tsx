@@ -135,10 +135,11 @@ du -h ~/.local/bin/hyprtrack/collector/hyprtrack.db*`} label="Linux / memory and
       </Section>
     </>;
     case "troubleshooting": return <>
-      <Section number="03" title="Check your first session" id="recording">
-        <p>Switch apps, then refresh Overview. If you installed without autostart, run the recorder in a terminal first.</p>
-        <CodeBlock code={collector} label="Manual recording" />
-        <p>See <Link href="/docs/collector">login and permissions</Link> for the GNOME and Plasma bridges and how to stop automatic recording. The <Link href="/docs/mac">Mac build</Link> is still in testing.</p>
+      <Section number="01" title="No activity after login?" id="recording">
+        <p>On Linux, check whether the recorder started in your desktop session. If it’s missing, launch the dashboard once to export the recorder, then try starting it in a terminal.</p>
+        <CodeBlock code={`pgrep -af hyprtrack-monitor.py || ${collector}`} label="Find or start the recorder" />
+        <p>If recording works until you sign out, check your <Link href="/docs/collector#autostart">startup entry</Link>. On GNOME or Plasma Wayland, check that the focus bridge is enabled. If you used the installer, look for errors in <code>$XDG_STATE_HOME/hyprtrack/recorder.log</code> or <code>~/.local/state/hyprtrack/recorder.log</code>.</p>
+        <p>On a Mac, check <Link href="/docs/mac#login">Record at login</Link> in Settings and allow background activity in System Settings.</p>
       </Section>
       <Section number="02" title="Duplicate collector warning" id="duplicate"><p>The collector uses a lock file beside the database to avoid duplicate writers. Find the older process with <code>pgrep -af hyprtrack-monitor.py</code> and stop that process before starting another against the same database.</p><p>Check your autostart configuration for repeated entries. Choose one startup entry for your normal collector.</p></Section>
       <Section number="03" title="No tray icon or launcher?" id="tray"><p>Enable a StatusNotifier-compatible tray in your desktop bar. Closing the HyprTrack window hides it to the tray; use the tray menu to quit it fully.</p><p>Keep the AppImage at its original location. If it moved, run it from the new path once to refresh the desktop launcher entry. Confirm the file is executable with <code>chmod +x</code>.</p></Section>
