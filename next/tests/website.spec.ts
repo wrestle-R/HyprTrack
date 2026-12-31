@@ -135,6 +135,7 @@ test("mobile menu closes with Escape and navigation",async({page},testInfo) => {
 test("install commands copy exactly and remain selectable",async({page,context}) => {
   await context.grantPermissions(["clipboard-read","clipboard-write"]);
   await page.goto("/");
+  await page.getByRole("button",{name:"Linux",exact:true}).click();
   await page.getByRole("button",{name:"Copy Quick start / Linux x86_64 commands"}).click();
   await expect(page.getByText("Copied",{exact:true})).toBeVisible();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
@@ -212,6 +213,7 @@ test("the install link leads to a readable script and old handbook URLs still wo
   await page.goto("/");
   await page.getByRole("link",{name:"Get HyprTrack"}).click();
   await expect(page).toHaveURL(/#download$/);
+  await page.getByRole("button",{name:"Linux",exact:true}).click();
   await expect(page.getByText(INSTALL,{exact:true})).toBeVisible();
   const script = await request.get("/install.sh");
   expect(script.ok()).toBe(true);
@@ -266,7 +268,7 @@ test("the original landing layout leads with the day dial and explains platform 
   await expect(hero.getByRole("heading",{level:1})).toHaveAccessibleName("Time leaves a trace.");
   await expect(hero.getByRole("slider",{name:/Drag through a day/})).toBeVisible();
   await expect(hero.locator("em")).toHaveText("trace.");
-  await expect(page.locator("#download")).toContainText("Available on Linux x86_64, Mac and Windows x64.");
+  await expect(page.getByRole("group",{name:"Choose your operating system"}).getByRole("button")).toHaveText(["Linux","macOS","Windows"]);
   await expect(page.locator(".product-chrome")).toContainText("v2.4.0");
 });
 
@@ -289,6 +291,7 @@ test("Mac commands carry explicit consent and link to the matching release asset
   expect(MAC_INSTALL).toBe("curl -fsSL https://gethyprtrack.vercel.app/install.sh | HYPRTRACK_ALLOW_UNSIGNED_MAC=1 bash -s -- --autostart");
   for (const path of ["/", "/releases", "/docs/mac"]) {
     await page.goto(path);
+    if (path === "/") await page.getByRole("button",{name:"macOS",exact:true}).click();
     await expect(page.getByText(MAC_INSTALL, {exact:true})).toBeVisible();
     await expect(page.getByText(/Apple Developer ID/)).toBeVisible();
     await page.getByRole("button", {name:"Copy Mac / Apple Silicon or Intel commands"}).click();
@@ -313,6 +316,7 @@ test("Windows setup is linked from the homepage, release and guide", async ({ pa
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   for (const path of ["/", "/releases", "/docs/windows"]) {
     await page.goto(path);
+    if (path === "/") await page.getByRole("button",{name:"Windows",exact:true}).click();
     const link = page.getByRole("link", {name:/^Windows installer/});
     await expect(link).toBeVisible();
     await expect(link).toHaveAttribute("href", "/windows");
@@ -333,4 +337,39 @@ test("Windows setup is linked from the homepage, release and guide", async ({ pa
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(WINDOWS_INSTALL);
   expect(WINDOWS_INSTALL).toContain("https://gethyprtrack.vercel.app/windows");
   expect(WINDOWS_INSTALL).toContain(digest);
+});
+
+for (const [os, platform, ua, touches] of [
+    ["Windows", "Win32", "Windows NT 10.0; Win64; x64", 0],
+    ["macOS", "MacIntel", "Macintosh; Intel Mac OS X", 0],
+    ["Linux", "Linux x86_64", "X11; Linux x86_64", 0],
+    ["", "MacIntel", "Macintosh", 5],
+    ["", "Linux armv8l", "Android; Mobile", 1],
+  ] as const) {
+  test(`Quick Start selects ${platform} (touch points ${touches}) and supports switching`, async ({page}) => {
+    await page.addInitScript(([id, agent, count]) => {
+      Object.defineProperties(navigator, {
+        userAgentData: {value: undefined, configurable:true},
+        platform: {value: id, configurable:true},
+        userAgent: {value: agent, configurable:true},
+        maxTouchPoints: {value: count, configurable:true},
+      });
+    }, [platform, ua, touches] as const);
+    await page.goto("/#download");
+    const panel = page.locator("#download");
+    await expect(panel.locator(".code-block")).toHaveCount(os ? 1 : 0);
+    if (os) await expect(panel.getByRole("button", {name:os, exact:true})).toHaveAttribute("aria-pressed", "true");
+    await expect(panel.locator("code")).toHaveCount(os === "Linux" || os === "macOS" ? 1 : 0);
+    await expect(panel.locator('a[href="/windows"]')).toHaveCount(os === "Windows" ? 1 : 0);
+    await panel.getByRole("button",{name:"macOS"}).click();
+    await expect(panel.locator("code")).toHaveText(MAC_INSTALL);
+    await expect(panel.locator('a[href="/windows"]')).toHaveCount(0);
+  });
+}
+
+test("notification feed only advertises the versions linked from Releases", async ({ request }) => {
+  const { VERSION, MAC_VERSION, WINDOWS_VERSION } = await import("../lib/site");
+  const response = await request.get("/updates.json");
+  expect(response.ok()).toBeTruthy();
+  expect(await response.json()).toEqual({ linux: VERSION, macos: MAC_VERSION, windows: WINDOWS_VERSION });
 });

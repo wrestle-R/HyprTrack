@@ -213,22 +213,30 @@
   .rhythm-bottom { display: flex; align-items: center; justify-content: space-between; margin-top: 58px; padding-top: 26px; border-top: 1px solid var(--rule); gap: 24px; }
   .rhythm-bottom > p { font: italic 30px/1.2 var(--font-serif),Georgia,serif; }
   .rhythm-bottom .text-link { font-size: 13px; }
-  .install-section { display: grid; grid-template-columns: 1.05fr 1fr; gap: 70px; align-items: center; padding-block: 136px; }
-  .install-copy h2 { font-size: clamp(52px,5.4vw,80px); white-space: nowrap; }
+  .install-section { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: clamp(38px, 6vw, 100px); align-items: start; padding-block: clamp(46px, 5vw, 76px); }
+  .install-copy h2 { font-size: clamp(42px,4.2vw,62px); }
   .install-copy h2 em { font-size: 1.05em; }
-  .install-copy > p:not(.eyebrow) { font-size: 19px; margin-top: 28px; }
-  .install-terminal { min-width: 0; padding-top: 24px; }
+  .install-copy > p:not(.eyebrow) { font-size: 16px; max-width: 41ch; margin-top: 16px; }
+  .install-terminal { min-width: 0; }
+  .platform-picker { display: flex; gap: 24px; margin-bottom: 16px; border-bottom: 1px solid var(--rule); }
+  .platform-picker button { padding: 9px 5px 10px; min-height: 44px; margin-bottom: -1px; font-size: 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--subtle); }
+  .platform-picker button:hover, .platform-picker button[aria-pressed=true] { color: var(--ink); }
+  .platform-picker button[aria-pressed=true] { border-color: var(--accent); }
+  .install-terminal .code-header { padding-block: 11px; min-height: 49px; }
+  .install-terminal .code-header .mono { font-size: 10px; }
+  .install-terminal .code-header button { font-size: 12px; }
+  .install-terminal .code-block pre, .windows-file { padding: 20px; font-size: 13px; line-height: 1.8; }
+  .platform-content p { color: var(--subtle); font-size: 14px; line-height: 1.6; margin-top: 16px; }
+  .install-terminal .hero-actions { margin-top: 16px; gap: 22px; }
+  .install-terminal .text-link { font-size: 14px; }
   .code-block { background: var(--surface); color: var(--ink); border: 1px solid var(--rule); border-radius: 3px; overflow: hidden; }
   .code-header { display: flex; justify-content: space-between; align-items: center; padding: 17px 20px; gap: 16px; border-bottom: 1px solid var(--rule); }
   .code-header .mono { font-size: 9px; letter-spacing: .05em; text-transform: uppercase; }
   .code-header button { display: flex; align-items: center; gap: 6px; padding: 5px; background: transparent; border: none; color: var(--subtle); font-size: 11px; white-space: nowrap; }
   .code-header button:hover { color: var(--accent); }
   .code-block pre { padding: 25px 22px 30px; margin: 0; overflow-x: auto; font: 11px/2.2 ui-monospace, SFMono-Regular, Consolas, monospace; scrollbar-width: thin; scrollbar-color: var(--subtle) var(--surface); }
-  .install-terminal p + .code-block { margin-top: 24px; }
   .install-terminal p a { text-decoration: underline; text-underline-offset: .2em; }
   .install-terminal pre, .doc-section .code-block pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .install-terminal > .text-link { margin-top: 22px; font-size: 13px; }
-  .install-terminal > p { color: var(--subtle); font-size: 12px; max-width: 420px; margin-top: 16px; }
   .site-footer { display: grid; grid-template-columns: 1fr 1fr auto auto; align-items: center; gap: 40px; border-top: 1px solid var(--rule); padding-block: 36px 42px; }
   .site-footer .brand { font-size: 23px; gap: 8px; }
   .site-footer .brand svg { width: 29px; height: 29px; }
@@ -420,8 +428,8 @@
     .palette-picker { gap: 8px; }
     .palette-picker .swatch { width: 26px; height: 26px; }
     .palette-picker .mono { font-size: 7px; }
-    .install-section { grid-template-columns: 1fr; gap: 35px; }
-    .install-copy h2 { font-size: clamp(65px,8vw,85px); }
+    .install-section { grid-template-columns: 1fr; gap: 20px; }
+    .install-copy h2 { font-size: clamp(40px,6vw,55px); }
     .install-terminal { padding-top: 0; }
     .install-terminal .code-block pre { font-size: 13px; }
     .site-footer { grid-template-columns: 1fr 1fr; gap: 28px; }
@@ -512,8 +520,8 @@
     .timer-note { font-size: 11px; }
     .rhythm-bottom { margin-top: 35px; padding-top: 24px; flex-wrap: wrap; gap: 18px; }
     .rhythm-bottom > p { font-size: 26px; }
-    .install-section { gap: 30px; }
-    .install-copy h2 { font-size: clamp(49px,9.5vw,68px); }
+    .install-section { gap: 16px; }
+    .install-copy h2 { font-size: clamp(36px,8.5vw,48px); }
     .install-copy > p:not(.eyebrow) { font-size: 17px; }
     .install-copy .hero-actions { gap: 20px; }
     .install-terminal .code-block pre { font-size: 11px; padding: 20px 15px 25px; }
@@ -600,7 +608,6 @@
 }
 
 #download { scroll-margin-top: 5rem; }
-.install-terminal .code-block pre { text-wrap: balance; }
 .install-terminal .code-block pre, .doc-section .code-block pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .install-terminal p a { text-decoration: underline; text-underline-offset: .18em; }
 .usage-table { width: 100%; border-collapse: collapse; text-align: left; }
