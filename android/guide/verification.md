@@ -4,9 +4,11 @@
 
 [Android on GitHub Actions](../../.github/workflows/android.yml) runs from this repository when Android files change. Select **Android → Run workflow** for a manual build. The runner installs Android SDK 36 and uses Java 17 and the checked-in Gradle wrapper. It runs unit tests, builds the app and instrumentation packages, shrinks the release build and runs debug and release lint. The manifest check requires the permissions for Usage Access and optional Connect. Broad package visibility, an Accessibility service and a VPN service fail the check.
 
-The packages artifact contains the debug build, its instrumentation package and an **unsigned** optimized APK. The debug package is only for disposable test devices. It shares the release application ID but uses a different certificate. Install updates with the same signing key to keep local history. The signing key is never included in the repository or the app.
+The packages artifact contains the debug build, its instrumentation package and an **unsigned** optimized APK in `release/`. A separate copy in `ci-only/` uses the disposable runner’s debug certificate to test upgrades. Only sign the original unsigned APK for distribution. The debug and test packages share the release application ID but use a different certificate. Install updates with the same signing key to keep local history.
 
 The emulator suite changes permissions, seeds and clears test history, writes and checks temporary PNGs, starts a timer and reboots the virtual device. Use only on a fresh disposable runner. The boot test checks the clock’s boot count, confirms Usage Access survived, and looks for both the completion alarm and the persisted background job before reopening HyprTrack. Android can deliver the boot broadcast after the system reports that startup finished.
+
+After the reboot test, the runner installs the optimized test copy over the debug app without clearing storage. A framework-only test checks that the dashboard appears, the settings and history file survive, Usage Access and the scheduled job remain in place and the Wrapped file provider and native Connect library load. This exercises the shrinker and packaging. The separate signed upgrade on Android 15 checks the distribution certificate.
 
 ## What the measurements cover
 

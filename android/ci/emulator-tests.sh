@@ -85,4 +85,14 @@ adb logcat -d -b system |grep -E 'app.hyprtrack|BOOT_COMPLETED' |tail -25 || tru
 grep -Fq 'app.hyprtrack.COMPLETE' evidence/reboot-alarms.txt
 grep -q 'app.hyprtrack/.RefreshJob' evidence/reboot-jobs.txt
 run_test 'JourneysTest#afterReboot'
+# Keep the reboot fixture and app permissions. Diagnostic replays of older
+# builds predate the CI-only optimized APK and run their original debug suite.
+if [[ "${GITHUB_WORKFLOW:-}" = "Android" || -f packages/ci-only/upgrade-test.apk ]]; then
+    [[ "${GITHUB_ACTIONS:-}" = true && "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1 ]]
+    adb install -r packages/ci-only/upgrade-test.apk
+    timeout -k 10 90 adb shell am instrument -w -e disposable true \
+        app.hyprtrack.test/app.hyprtrack.OptimizedUpgrade | tee evidence/optimized-upgrade.txt
+    grep -Fq 'INSTRUMENTATION_RESULT: upgrade=passed' evidence/optimized-upgrade.txt
+    grep -Fq 'INSTRUMENTATION_CODE: -1' evidence/optimized-upgrade.txt
+fi
 exit "$failed"
