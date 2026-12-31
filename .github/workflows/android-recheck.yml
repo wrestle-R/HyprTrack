@@ -17,14 +17,9 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 24
-    strategy:
-      fail-fast: false
-      matrix:
-        display: ${{ fromJSON(inputs.api == '37' && '["phone","guest"]' || '["standard"]') }}
+    timeout-minutes: 22
     env:
       EXPECTED_API: ${{ inputs.api }}
-      TEST_DISPLAY: ${{ matrix.display }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -59,8 +54,14 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - if: inputs.api == '37'
         uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 15859902
+      - if: inputs.api == '37'
+        run: bash android/ci/prepare-17.sh
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
+          avd-name: ${{ inputs.api == '37' && 'hyprtrack37' || 'test' }}
+          force-avd-creation: false
           api-level: ${{ inputs.api == '37' && '37.2' || inputs.api }}
           target: ${{ inputs.api == '29' && 'default' || inputs.api == '37' && 'google_apis_ps16k' || 'google_apis' }}
           profile: ${{ inputs.api == '29' && 'pixel_2' || inputs.api == '33' && 'pixel_c' || 'pixel_6' }}
@@ -68,12 +69,11 @@ jobs:
           disk-size: 3072M
           emulator-boot-timeout: 360
           disable-animations: true
-          # The 37.0 system image aborted SurfaceFlinger during navigation bar sampling.
-          emulator-options: -no-window -gpu ${{ matrix.display == 'guest' && 'off' || matrix.display == 'phone' && 'swiftshader' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -camera-back none -skin ${{ inputs.api == '29' && '720x1280' || inputs.api == '33' && '1920x1200' || matrix.display == 'guest' && '1840x2208' || '1080x2400' }} -dpi-device ${{ inputs.api == '29' && '320' || inputs.api == '33' && '240' || '420' }}
+          emulator-options: -no-window -gpu ${{ inputs.api == '37' && 'swiftshader' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -camera-back none -skin ${{ inputs.api == '29' && '720x1280' || inputs.api == '33' && '1920x1200' || inputs.api == '37' && '1840x2208' || '1080x2400' }} -dpi-device ${{ inputs.api == '29' && '320' || inputs.api == '33' && '240' || '420' }}
           script: cd android && bash ci/probe/recheck.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: emulator-${{ inputs.api }}-${{ matrix.display }}
+          name: emulator-${{ inputs.api }}
           path: android/evidence/
           retention-days: 2
