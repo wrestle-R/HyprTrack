@@ -59,7 +59,7 @@ export const DataflowPage = memo(function DataflowPage({ range, refreshVersion }
       <div><p className="eyebrow">Internet activity</p><h1>A little perspective<br />on every byte.</h1><p>Downloads, uploads, and the apps behind them.</p></div>
       <div className="dataflow-context">
         <span className={`dataflow-status ${data.health.state}`} role="status"><i />{STATUS_LABELS[data.health.state] ?? "Unavailable"}</span>
-        <span>Apps + system services</span>
+        <span>{isMac ? "Process totals" : "Apps + system services"}</span>
         <button type="button" className={`button secondary ${allHistory ? "selected" : ""}`} aria-pressed={allHistory} onClick={() => setAllHistory((value) => !value)}>{allHistory ? "Back to selected range" : "Explore all history"}</button>
       </div>
     </section>
@@ -86,7 +86,7 @@ export const DataflowPage = memo(function DataflowPage({ range, refreshVersion }
     <section className="panel dataflow-apps">
       <div className="panel-header"><div><p className="eyebrow">Where it goes</p><h2>Applications & services</h2><p>One total per app. Browser tabs stay together.</p></div><span className="pill">{data.applications.length} recorded</span></div>
       <div className="dataflow-filters"><input className="input" type="search" placeholder="Find an app or service…" aria-label="Search internet applications" data-page-search value={search} onChange={(event) => setSearch(event.target.value)} />
-        <select className="select" aria-label="Filter internet applications" value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}><option value="all">All activity</option><option value="app">User apps</option><option value="system">System services</option><option value="unknown">Unattributed</option></select>
+        <select hidden={isMac} className="select" aria-label="Filter internet applications" value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}><option value="all">All activity</option>{!isMac && <><option value="app">User apps</option><option value="system">System services</option><option value="unknown">Unattributed</option></>}</select>
         <select className="select" aria-label="Sort internet applications" value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="total">Most data</option><option value="download">Most downloaded</option><option value="upload">Most uploaded</option></select>
       </div>
       <ApplicationTable
@@ -101,7 +101,9 @@ export const DataflowPage = memo(function DataflowPage({ range, refreshVersion }
     </section>
 
     <footer className="dataflow-retention"><div><strong>History storage</strong><p>Choose how long to keep screen time and internet usage in Settings.</p></div><span>{data.archivedDays} internet days · {data.archivedActivityDays} screen-time days archived</span></footer>
-    <p className="dataflow-accounting">Native TCP + UDP accounting on physical interfaces. Loopback and virtual interfaces are excluded. LAN traffic on those interfaces is included; totals can differ from your provider’s meter. Collection runs with your desktop session.</p>
+    <p className="dataflow-accounting"> {isMac
+      ? "macOS nettop reports process counters. New processes start with a baseline, so short transfers can be missed. Totals can include local traffic."
+      : "Traffic on physical interfaces includes LAN transfers. Loopback and virtual interfaces are excluded. Totals can differ from your provider’s meter."}</p>
   </div>
 })
 
@@ -141,7 +143,7 @@ const ApplicationTable = memo(function ApplicationTable({
               <span className="dataflow-rank">{String(index + 1).padStart(2, "0")}</span>
               <div>
                 <strong>{app.appName}</strong>
-                <small>{app.scope === "system" ? "System service" : app.scope === "unknown" ? "Ownership unavailable" : "Application"}</small>
+                <small>{isMac ? "Process" : app.scope === "system" ? "System service" : app.scope === "unknown" ? "Ownership unavailable" : "Application"}</small>
               </div>
             </div></td>
             <td>{formatBytes(app.rxBytes)}</td>
