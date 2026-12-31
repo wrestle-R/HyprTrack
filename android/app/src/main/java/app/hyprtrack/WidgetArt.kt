@@ -73,7 +73,9 @@ internal class WidgetArt(
         drawRoundRect(0f, 0f, w, h, radius, radius, paint)
         val pad = min(20f, min(w, h) * .115f).coerceAtLeast(5f)
         val area = RectF(pad, pad, w - pad, h - pad)
-        if (w < 111f || h < 55f || (w < 134f && h < 92f && !canStart(w,h))) {
+        if (w < 111f && h >= 168f && !look.plain && !data.notice) {
+            column(area)
+        } else if (w < 111f || h < 55f || (w < 134f && h < 92f && !canStart(w,h))) {
             compact(area)
         } else if (data.notice) {
             summary(area, centered = w < 190f || h > w)
@@ -193,6 +195,53 @@ internal class WidgetArt(
         }
     }
 
+    // A one-column strip has room for more than a centered tile. Keep time and units
+    // legible by stacking the parts and using the lower half for the relevant detail.
+    private fun Canvas.column(a: RectF) {
+        val cx = a.centerX()
+        val width = a.width()
+        val height = a.height()
+        if (kind == WidgetKind.Apps) {
+            val rows = data.apps.take((height / 76f).toInt().coerceIn(1,4))
+            val row = min(94f, height / rows.size)
+            val first = a.centerY() - row * rows.size / 2f
+            rows.forEachIndexed { i, item ->
+                val y = first + (i + .5f)*row
+                badge(item, cx, y-19f, min(30f,width*.62f), i)
+                center(item.label, cx, y+6f, width, min(12f,noteSize), muted, bold)
+                center(item.time, cx, y+23f, width, min(17f*scale,width*.4f))
+            }
+            return
+        }
+        val foot = if (data.bins.isNotEmpty()) min(93f,height*.32f) else
+            if (kind == WidgetKind.Network && data.footer.isNotEmpty()) 68f else 42f
+        val main = min(127f, height-foot)
+        val top = a.centerY() - (main+foot)/2
+        symbol(cx,top+12f,22f)
+        val label = if (data.end > 0) "Ends" else if (data.stale) "Stale" else kind.short
+        center(label,cx,top+35f,width, min(14f,labelSize), muted, bold)
+        val parts = data.value.split(' ',limit = 2)
+        val line = min((main - 52f) / parts.size, 28f)
+        val start = top+45f+(main-45f-line*parts.size)/2
+        parts.forEachIndexed { i, part ->
+            center(part, cx, start+(i+.5f)*line, width,line)
+        }
+        val y = top + main
+        if (data.bins.isNotEmpty()) {
+            chart(RectF(a.left,y+4f,a.right,y+foot-4f))
+        } else {
+            val rows = listOf(data.detail,data.footer).filter { it.isNotBlank() }.take(if (foot > 48f) 2 else 1)
+            rows.forEachIndexed { i, row ->
+                val centerY = y + (i + .5f) * foot / rows.size
+                val network = kind == WidgetKind.Network && rows.size == 2
+                val labelText = if (network) row.substringBefore(' ') else row.substringAfterLast(' ')
+                val number = if (network) row.substringAfter(' ') else row.substringBeforeLast(' ',"")
+                center(labelText,cx,centerY - 7f,width,12f,if (i == 0) accent else teal,bold)
+                center(number,cx,centerY + 7f,width,13f,ink,bold)
+            }
+        }
+    }
+
     private fun Canvas.compact(a: RectF) {
         val cx = a.centerX()
         val cy = a.centerY()
@@ -216,7 +265,8 @@ internal class WidgetArt(
                 min(25f, a.height() * .40f),0)
             else symbol(cx, cy - if (tall) 25f else a.height() * .25f, min(22f,a.height() * .40f))
         }
-        center(value, cx, cy + if (tall || data.title.isEmpty()) 0f else a.height() * .21f, a.width(), size)
+        val compactValue = if (a.width() < 54f && !data.notice) value.replace(" ", "") else value
+        center(compactValue, cx, cy + if (tall || data.title.isEmpty()) 0f else a.height() * .21f, a.width(), size)
         if (tall && data.title.isNotEmpty()) center(extra, cx, cy + 21f, a.width(), noteSize, muted, bold)
         if (data.stale && !tall) { fill(accent); drawCircle(a.right - 2f, a.top + 2f, 2f, paint) }
     }
@@ -271,7 +321,7 @@ private fun Canvas.history(a: RectF) {
         if (a.height() <= 6 || a.width() < 28f) return
         val week = kind == WidgetKind.Week
         val pickups = kind == WidgetKind.Pickups
-        val showLabels = a.height() >= 53f || (week && a.height() >= 36f && a.width() >= 94f)
+        val showLabels = a.width() >= 87f && (a.height() >= 53f || (week && a.height() >= 36f))
         val label = min(noteSize, if (week) a.width() / 9f else a.width() / 9.8f).coerceAtLeast(9f)
         val bottom = a.bottom - if (showLabels) label + 6f else 0f
         val span = bottom - a.top

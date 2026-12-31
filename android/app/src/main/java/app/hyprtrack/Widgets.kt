@@ -14,6 +14,7 @@ import android.widget.RemoteViews
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.GlanceId
@@ -108,11 +109,12 @@ fun updateWidgets(context: Context, snapshot: State) {
     if (pm.getComponentEnabledSetting(focus) != enabled)
         pm.setComponentEnabledSetting(focus, enabled, PackageManager.DONT_KILL_APP)
     val manager = AppWidgetManager.getInstance(app)
+    val installed = WidgetKind.entries.associateWith { manager.getAppWidgetIds(it.component(app)) }
+        .filterValues { it.isNotEmpty() }
+    if (installed.isEmpty()) return
     widgetChanges.value = app.widgetSettings()
     val glance = GlanceAppWidgetManager(app)
-    for (kind in WidgetKind.entries) {
-        val ids = manager.getAppWidgetIds(kind.component(app))
-        if (ids.isEmpty()) continue
+    for ((kind, ids) in installed) {
         app.scope.launch {
             for (id in ids) {
                 try {
@@ -127,19 +129,8 @@ fun updateWidgets(context: Context, snapshot: State) {
     }
 }
 
-private data class Frame(
-    val reading: WidgetReading,
-    val settings: WidgetSettings,
-    val icons: Map<String,Bitmap>
-)
-
-// Collect only the local ledger and only while Glance has a live session. Do expensive
-// label/icon lookups outside composition. Reading equality includes the last import minute.
-private fun Tracker.frame(kind: WidgetKind, state: State): Frame {
-    val settings = widgetSettings()
-    val reading = readWidget(kind, state, settings)
-    return Frame(reading, settings, widgetIcons(reading))
-}
+// Glance can keep a session running across a goal, theme or break change.
+private val widgetChanges = MutableStateFlow<WidgetSettings?>(null)
 
 internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
@@ -148,7 +139,9 @@ internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
         val app = context.tracker
         if (!app.state.value.ready) app.refresh()
         val number = GlanceAppWidgetManager(app).getAppWidgetId(id)
-        val initial = withContext(Dispatchers.IO) { app.frame(kind, app.state.value) }
+        val initialIcons = if (kind == WidgetKind.Apps) withContext(Dispatchers.IO) {
+            app.widgetIcons(readWidget(kind, app.state.value, app.widgetSettings()))
+        } else emptyMap()
         provideContent {
             val size = LocalSize.current
             val options = LocalAppWidgetOptions.current
@@ -156,26 +149,31 @@ internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
             val hidden = category and AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD != 0
             val look = WidgetLook.decode(currentState<Preferences?>()?.get(widgetLookKey))
             val raw by app.state.collectAsState()
-            val frame = remember(hidden, raw.ready, raw.allowed, raw.today, raw.days, raw.labels, raw.updated, raw.excluded,
-                raw.timer, raw.problem, raw.focusEnabled, widgetChanges.collectAsState().value) {
-                val settings = app.widgetSettings()
-                val reading = readWidget(kind,raw,settings,hidden)
-                Frame(reading,settings,initial.icons.filterKeys { key -> reading.apps.any { it.id == key } })
+            val changes by widgetChanges.collectAsState()
+            val settings = remember(changes,raw.timer) { app.widgetSettings() }
+            val reading = remember(hidden, raw, settings) { readWidget(kind,raw,settings,hidden) }
+            // A newly ranked app can enter the list while the same session is active.
+            val ids = reading.apps.map { it.id }
+            val icons by produceState(initialIcons, ids) {
+                if (ids.isEmpty()) value = emptyMap()
+                else if (ids.toSet() != initialIcons.keys || value !== initialIcons)
+                    value = withContext(Dispatchers.IO) { app.widgetIcons(reading) }
             }
             val alternatives = if (Build.VERSION.SDK_INT >= 31)
                 options.getParcelableArrayList<android.util.SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
                     ?.size?.coerceAtLeast(1) ?: 2 else 2
-            val views = remember(size, frame, look, alternatives) {
+            // Avoid rerasterizing when the import time changes but the visible minute,
+            // chart, timer and appearance are identical.
+            val views = remember(size, reading, look, alternatives, icons, settings.theme,
+                settings.fontScale, app.resources.configuration.uiMode, app.resources.configuration.densityDpi) {
                 val w = size.width.value.takeIf { it > 0 } ?: (kind.columns * 84f - 16f)
                 val h = size.height.value.takeIf { it > 0 } ?: 152f
-                app.widgetViews(number, frame.reading, look, frame.settings, frame.icons, w, h, alternatives)
+                app.widgetViews(number, reading, look, settings, icons, w, h, alternatives)
             }
             AndroidRemoteViews(views, GlanceModifier.fillMaxSize().appWidgetBackground())
         }
     }
 }
-
-private val widgetChanges = MutableStateFlow<WidgetSettings?>(null)
 
 internal fun Context.widgetViews(
     id: Int, reading: WidgetReading, look: WidgetLook, settings: WidgetSettings,

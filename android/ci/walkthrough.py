@@ -37,5 +37,9 @@ replace(code / "MainActivity.kt", "while (true) {", """
                 }
             }
             while (true) {""")
-replace(code / "MainActivity.kt", "Dashboard(model, destination.value, widgetPeriod.value)",
-        "Dashboard(model.copy(allowed = true, labels = SyntheticHistory.labels), destination.value, widgetPeriod.value)")
+# The launcher and editor consume the same local State as the dashboard. Restrict
+# the fixture to this package and the isolated build above, including after a process restart.
+replace(code / "Tracker.kt", "val labels = state.value.labels.ifEmpty { appLabels() }",
+        "val labels = SyntheticHistory.labels")
+replace(code / "Tracker.kt", "val next = State(allowed = hasUsageAccess(),",
+        'val next = State(allowed = prefs.getBoolean("synthetic", false),')

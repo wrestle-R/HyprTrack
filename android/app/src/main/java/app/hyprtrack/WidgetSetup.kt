@@ -52,7 +52,9 @@ internal fun Context.openWidgetEditor(kind: WidgetKind, id: Int = INVALID_APPWID
 }
 
 /** Only the foreground editor draws an editable preview. The system picker uses static examples. */
-@Composable internal fun WidgetPreview(kind: WidgetKind, look: WidgetLook, modifier: Modifier) {
+@Composable internal fun WidgetPreview(
+    kind: WidgetKind, look: WidgetLook, width: Int, height: Int, modifier: Modifier
+) {
     val context = LocalContext.current
     val config = LocalConfiguration.current
     val app = context.tracker
@@ -68,8 +70,10 @@ internal fun Context.openWidgetEditor(kind: WidgetKind, id: Int = INVALID_APPWID
         drawIntoCanvas {
             val canvas = it.nativeCanvas
             canvas.save()
-            canvas.scale(density,density)
-            art.draw(canvas, size.width / density, size.height / density)
+            // Scale the finished layout to the editor, not the layout breakpoints.
+            // A tall preview on a short screen must still show the tall widget.
+            canvas.scale(size.width / width, size.height / height)
+            art.draw(canvas, width.toFloat(), height.toFloat())
             canvas.restore()
         }
     }

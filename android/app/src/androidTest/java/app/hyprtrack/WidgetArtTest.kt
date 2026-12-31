@@ -215,6 +215,8 @@ class WidgetArtTest {
             assertFalse("$id has no sample", reading.notice)
             WidgetArt(app, reading, dark, settings).bitmap(kind.columns * 84f - 16f, 152f, 3f)
                 .useFrame { it.save("picker-$id") }
+            WidgetArt(app, reading, light, settings).bitmap(kind.columns * 84f - 16f, 152f, 3f)
+                .useFrame { it.save("picker-$id-day") }
             sheet("$id-light", reading, light)
             sheet("$id-dark", reading, dark)
             sheet("$id-simple", reading, dark.copy(plain = true))

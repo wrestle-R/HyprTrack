@@ -115,7 +115,7 @@ private data class WidgetCopy(val id: Int, val look: WidgetLook?)
         AddWidgetButton(kind)
     }
     Gap(6)
-    WidgetStage(kind, WidgetLook(), kind.columns * 80, 148, Modifier.height(180.dp))
+    WidgetStage(kind, WidgetLook(), kind.columns * 84 - 16, 152, Modifier.height(180.dp))
     copies.forEachIndexed { index, (id, look) ->
         val name = if (copies.size == 1) "Edit widget" else "Edit copy ${index + 1}"
         Row(Modifier.fillMaxWidth().testTag("widget-edit-$id").heightIn(min = 56.dp)
@@ -142,13 +142,14 @@ private data class WidgetCopy(val id: Int, val look: WidgetLook?)
         drawCircle(warm, size.width * .55f, Offset(size.width * .12f, size.height * 1.2f))
         drawCircle(cool, size.width * .46f, Offset(size.width, 0f))
     }.padding(14.dp), contentAlignment = Alignment.Center) {
-        WidgetPreview(kind, look, Modifier.size(width.dp, height.dp))
+        WidgetPreview(kind, look, width, height, Modifier.sizeIn(maxWidth = width.dp, maxHeight = height.dp)
+            .aspectRatio(width.toFloat() / height))
     }
 }
 
 private enum class PreviewSize(val width: Int, val height: Int, val label: String) {
-    Small(76, 76, "1 by 1"), Square(152, 152, "2 by 2"), Slim(312, 72, "4 by 1"),
-    Wide(312, 144, "4 by 2"), Tall(128, 218, "2 by 3")
+    Small(68, 68, "1 by 1"), Square(152, 152, "2 by 2"), Slim(320, 68, "4 by 1"),
+    Wide(320, 152, "4 by 2"), Tall(144, 218, "2 by 3")
 }
 
 private val lookSaver = Saver<WidgetLook, String>(save = { it.encoded() }, restore = { WidgetLook.decode(it) })
@@ -177,8 +178,6 @@ private val lookSaver = Saver<WidgetLook, String>(save = { it.encoded() }, resto
         val controls: @Composable () -> Unit = {
             Gap(16)
             WidgetControls(look, !saving) { look = it }
-        }
-        val actions: @Composable () -> Unit = {
             if (error != null) Note(error, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = MaterialTheme.colorScheme.error)
             Gap(8)
@@ -188,16 +187,15 @@ private val lookSaver = Saver<WidgetLook, String>(save = { it.encoded() }, resto
         if (split) {
             Row(Modifier.widthIn(max = 960.dp).fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { preview() }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { controls(); actions() }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { controls() }
             }
-        } else if (maxHeight >= 560.dp && LocalDensity.current.fontScale <= 1.5f) {
+        } else if (maxHeight >= 560.dp && maxWidth >= 256.dp) {
             Column(Modifier.widthIn(max = 520.dp).fillMaxSize()) {
                 preview()
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { controls() }
-                actions()
             }
         } else {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { preview(); controls(); actions() }
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { preview(); controls() }
         }
     }
 }
@@ -247,7 +245,10 @@ private val lookSaver = Saver<WidgetLook, String>(save = { it.encoded() }, resto
         for ((key, label) in items) {
             val active = key == selected
             FilterChip(active, { choose(key) }, { Text(label) }, enabled = enabled,
-                modifier = Modifier.testTag("widget-${title.lowercase()}-$key").semantics { role = Role.RadioButton },
+                modifier = Modifier.testTag("widget-${title.lowercase()}-$key").semantics {
+                    role = Role.RadioButton
+                    this.selected = active
+                },
                 leadingIcon = {
                     if (key in widgetThemes) ThemeSwatch(key, active)
                     else RadioButton(active, null, Modifier.size(18.dp), enabled = enabled)

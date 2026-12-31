@@ -109,6 +109,12 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
             NotificationChannel(SESSIONS, "Focus sessions", NotificationManager.IMPORTANCE_DEFAULT)))
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // The launcher bitmap uses the app's fonts, the current system palette and density.
+        if (state.value.ready) scope.launch { updateWidgets(this@Tracker, state.value) }
+    }
+
     fun notificationsEnabled(): Boolean = notifications.areNotificationsEnabled() &&
         (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 
