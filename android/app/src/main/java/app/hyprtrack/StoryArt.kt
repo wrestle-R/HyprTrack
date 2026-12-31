@@ -71,10 +71,26 @@ internal class StoryArt(context: Context) {
         pen.letterSpacing = if (bold) -.023f else -.006f
         pen.textSize = size
         val measured = pen.measureText(value)
-        if (measured>width) pen.textSize = max(size*.58f,size*width/measured)
-        val label = if (pen.measureText(value)>width+1f)
-            TextUtils.ellipsize(value,pen,width,TextUtils.TruncateAt.END).toString() else value
-        drawText(label,x,y-(pen.ascent()+pen.descent())*.5f,pen)
+        val baseline = -(pen.ascent()+pen.descent())*.5f
+        if (measured <= width) {
+            drawText(value,x,y+baseline,pen)
+            return
+        }
+        // Re-measuring at a new font size rounds the advances again. Even a
+        // two-pixel difference used to turn a six-digit total into "203,4…".
+        // Scale the measured run about its alignment point instead. Only
+        // unusually long labels should ever need an ellipsis.
+        val scale = (width - 1f) / measured
+        val floor = .58f
+        val shorten = scale < floor && value.length > 12
+        val factor = if (shorten) floor else scale
+        val label = if (shorten) TextUtils.ellipsize(value,pen,(width-1f)/floor,
+            TextUtils.TruncateAt.END).toString() else value
+        withSave {
+            translate(x,y)
+            scale(factor,factor)
+            drawText(label,0f,baseline,pen)
+        }
     }
     private fun Canvas.left(value:String,x:Float,y:Float,size:Float,color:Int,width:Float,bold:Boolean=true) =
         write(value,x,y,size,color,width,bold,Paint.Align.LEFT)

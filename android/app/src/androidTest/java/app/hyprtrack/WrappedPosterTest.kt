@@ -10,6 +10,38 @@ import org.junit.Test
 import java.time.LocalDate
 
 class WrappedPosterTest {
+    @Test fun sixDigitTotalsKeepTheLastDigitInBothPosterShapes() {
+        val art = StoryArt(InstrumentationRegistry.getInstrumentation().targetContext)
+        val first = LocalDate.of(2026, 1, 1)
+        fun story(minutes: Long): YearStory {
+            val days = List(365) { i ->
+                val used = minutes / 365 + if (i < minutes % 365) 1 else 0
+                Day(first.plusDays(i.toLong()), apps = mapOf("notes" to used * MINUTE))
+            }
+            return YearStory(Report(days), first.year, mapOf("notes" to "Notes"))
+        }
+        // These two headlines differ only at the end. Ignore changes to the
+        // rest of the poster, including the app total, calendar and bars.
+        for (wide in listOf(false, true)) {
+            fun headline(minutes: Long): Bitmap {
+                val poster = art.poster(story(minutes), light = false, landscape = wide)
+                return try {
+                    val left = if (wide) 423 else 489
+                    val top = if (wide) 121 else 137
+                    Bitmap.createBitmap(poster, left, top, 102, if (wide) 102 else 119)
+                } finally { poster.recycle() }
+            }
+            val a = headline(203406L)
+            val b = headline(203409L)
+            try {
+                assertFalse("Missing final digit in landscape=$wide", a.sameAs(b))
+            } finally {
+                a.recycle()
+                b.recycle()
+            }
+        }
+    }
+
     @Test fun everyStoryScenePaintsOnSmallAndWideScreens() {
         val art = StoryArt(InstrumentationRegistry.getInstrumentation().targetContext)
         val date = LocalDate.of(2026, 1, 1)
