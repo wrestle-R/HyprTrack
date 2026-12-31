@@ -5,13 +5,15 @@ adb install packages/androidTest/debug/app-debug-androidTest.apk
 mkdir -p evidence
 run_test() {
     local target="$1"
-    adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner |tee "evidence/$target.log"
+    adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner |tee "evidence/$target.log" || return 1
     grep -Eq '^OK \([1-9][0-9]* tests?\)' "evidence/$target.log"
 }
 run_test HistoryTest
-for name in firstVisitAndFocus importedReportAndLimits sampleSnapshotsAndWidgetLayouts limitsOnlyRemindOnce focusCompletionInBackground wrappedStoryAndReplay measureRefreshesAndPrepareReboot;do
-    run_test "JourneysTest#$name"
+failed=0
+for name in firstVisitAndFocus importedReportAndLimits sampleSnapshotsAndWidgetLayouts limitsOnlyRemindOnce focusCompletionInBackground wrappedStoryAndReplay;do
+    run_test "JourneysTest#$name" || failed=1
 done
+run_test "JourneysTest#measureRefreshesAndPrepareReboot"
 adb logcat -d -s HTMetrics:I |tee evidence/usage.txt
 grep -q 'refresh_count=6' evidence/usage.txt
 adb shell dumpsys jobscheduler app.hyprtrack >evidence/jobs.txt
@@ -48,3 +50,4 @@ adb logcat -d -b system |grep -E 'app.hyprtrack|BOOT_COMPLETED' |tail -25 || tru
 grep -Fq 'app.hyprtrack.COMPLETE' evidence/reboot-alarms.txt
 grep -q 'app.hyprtrack/.RefreshJob' evidence/reboot-jobs.txt
 run_test 'JourneysTest#afterReboot'
+exit "$failed"

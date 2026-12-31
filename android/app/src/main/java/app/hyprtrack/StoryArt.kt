@@ -69,7 +69,7 @@ internal class StoryArt(context: Context) {
         paint(color)
         pen.typeface = if (bold) display else body
         pen.textAlign = align
-        pen.letterSpacing = if (bold) -.038f else -.012f
+        pen.letterSpacing = if (bold) -.023f else -.006f
         pen.textSize = size
         val measured = pen.measureText(value)
         if (measured>width) pen.textSize = max(size*.58f,size*width/measured)
@@ -326,8 +326,8 @@ internal class StoryArt(context: Context) {
             tile(24f,24f,1032f,392f,36f,orange) {
                 left("HyprTrack Wrapped  ${story.year}",36f,62f,46f,plum,557f)
                 left(if(tracked) String.format(Locale.US,"%,d",story.amount) else duration(r.focused),
-                    26f,193f,190f,plum,568f)
-                left(if(tracked) "${story.unit} on screen" else "in focus sessions",38f,302f,44f,plum,574f)
+                    26f,183f,177f,plum,568f)
+                left(if(tracked) "${story.unit} on screen" else "in focus sessions",38f,297f,44f,plum,574f)
                 left(story.span,40f,349f,33f,plum,555f,false)
                 record(this,884f,205f,247f)
             }
@@ -345,7 +345,8 @@ internal class StoryArt(context: Context) {
             val days=if(tracked) story.active else story.focusDays
             tile(24f,700f,534f,242f,36f,0xff89e3bb.toInt()) {
                 left(days.size.toString(),30f,75f,105f,plum,207f)
-                left(if(tracked) "active days" else "focus days",248f,79f,42f,plum,253f)
+                val kind = if(tracked) "active" else "focus"
+                left(if(days.size==1) "$kind day" else "$kind days",248f,79f,42f,plum,253f)
                 val stamps=days.associate { it.date to if(tracked) it.total else it.focusMs }
                 val max=stamps.values.max().coerceAtLeast(1)
                 val count=(days.last().date.toEpochDay()-days.first().date.toEpochDay()).toInt()+1
@@ -395,7 +396,11 @@ internal class StoryArt(context: Context) {
                     val x=35f+(i+.5f)*step
                     val w=min(127f,step*.79f)
                     val bar=if(v==max) orange else if(light) 0xff6040c6.toInt() else 0xffc1adff.toInt()
-                    drawRoundRect(x-w/2,273f-max(5f,167f*v/max),x+w/2,273f,10f,10f,paint(bar))
+                    val barHeight=max(5f,(if(range.count()<=7) 139f else 167f)*v/max)
+                    drawRoundRect(x-w/2,273f-barHeight,x+w/2,273f,10f,10f,paint(bar))
+                    if (range.count()<=7 && v>0) {
+                        write(duration(v),x,246f-barHeight,29f,text,step-6f,false)
+                    }
                     if (monthly || range.count()<=14 || i%3==0) {
                         val label=if(monthly) java.time.Month.of(d).getDisplayName(java.time.format.TextStyle.SHORT,Locale.US) else d.toString()
                         write(label,x,311f,30f,text,max(51f,step-3),false)

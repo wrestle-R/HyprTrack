@@ -96,8 +96,13 @@ class JourneysTest {
             val b=art.poster(story,light)
             Assert.assertEquals(1080,b.width)
             Assert.assertEquals(1600,b.height)
-            Assert.assertEquals(orange,b.getPixel(34,201))
-            Assert.assertNotEquals(b.getPixel(0,0),b.getPixel(75,480))
+            // Sample blocks, not a particular glyph. Text bounds vary with shaping.
+            fun coverage(y: Int, expected: Int): Int = (0 until 20).sumOf { row ->
+                (0 until 20).count { col -> b.getPixel(50+col*25, y+row*10) == expected }
+            }
+            Assert.assertEquals(if(light) cream else plum, b.getPixel(0,0))
+            Assert.assertTrue(coverage(80,orange) > 160)
+            Assert.assertTrue(coverage(456,0xffc1adff.toInt()) > 160)
             val uri=runBlocking { saveImage(app,b,2026) }
             try {
                 val saved=app.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
