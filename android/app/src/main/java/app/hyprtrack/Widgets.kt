@@ -31,6 +31,7 @@ import androidx.glance.state.PreferencesGlanceStateDefinition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -134,15 +135,28 @@ fun updateWidgets(context: Context, snapshot: State) {
 // Glance can keep a session running across a goal, theme or break change.
 private val widgetChanges = MutableStateFlow<WidgetSettings?>(null)
 
+// The disposable host and editor share a reading even when Android refreshes the phone.
+@Volatile private var widgetTestState: StateFlow<State>? = null
+
+internal val Tracker.widgetState: StateFlow<State>
+    get() = if (BuildConfig.DEBUG) widgetTestState ?: state else state
+
+internal fun withWidgetTestState(source: StateFlow<State>, test: () -> Unit) {
+    check(BuildConfig.DEBUG && widgetTestState == null)
+    widgetTestState = source
+    try { test() } finally { widgetTestState = null }
+}
+
 internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val app = context.tracker
-        if (!app.state.value.ready) app.refresh()
+        val readings = app.widgetState
+        if (!readings.value.ready) app.refresh()
         val number = GlanceAppWidgetManager(app).getAppWidgetId(id)
         val initialIcons = if (kind == WidgetKind.Apps) withContext(Dispatchers.IO) {
-            app.widgetIcons(readWidget(kind, app.state.value, app.widgetSettings()))
+            app.widgetIcons(readWidget(kind, readings.value, app.widgetSettings()))
         } else emptyMap()
         provideContent {
             val size = LocalSize.current
@@ -150,7 +164,7 @@ internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
             val category = options.getInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY)
             val hidden = category and AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD != 0
             val look = WidgetLook.decode(currentState<Preferences?>()?.get(widgetLookKey))
-            val raw by app.state.collectAsState()
+            val raw by readings.collectAsState()
             val changes by widgetChanges.collectAsState()
             val settings = remember(changes,raw.timer) { app.widgetSettings() }
             val reading = remember(hidden, raw, settings) { readWidget(kind,raw,settings,hidden) }

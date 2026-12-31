@@ -23,6 +23,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -40,6 +41,7 @@ class WidgetHostTest {
     private val kind = WidgetKind.Apps
     private val light = WidgetLook("light")
     private val dark = WidgetLook("amoled", plain = true, opacity = 80)
+    private val readings = MutableStateFlow(sample(17))
 
     @Before fun disposableOnly() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposable") == "true")
@@ -127,6 +129,12 @@ class WidgetHostTest {
                 ui.onNodeWithText("80%").assertExists()
                 tap("theme-light")
                 tap("style-detailed")
+                // Reproduce a background publication while the editor is open.
+                // Even without Usage Access, refresh replaces the phone snapshot.
+                runBlocking { app.refresh() }
+                assertFalse(app.state.value.allowed)
+                assertNull(app.state.value.problem)
+                ui.onNodeWithContentDescription("Field Notes 17m", substring = true).assertExists()
                 tap("cancel")
             }
             val result = scenario.result
@@ -158,7 +166,7 @@ class WidgetHostTest {
                 val ready = if (minutes == null) text.trim(' ', '.') == "HyprTrack"
                     else text.contains("Field Notes ${minutes}m")
                 val paper = bitmap.getPixel(bitmap.width / 2, bitmap.height / 25)
-                val state = app.state.value
+                val state = app.widgetState.value
                 val seeded = SyntheticHistory.NOTES in state.current.apps && "desktop:example" in state.current.apps
                 observed("actual=${bitmap.width}x${bitmap.height} reading=$ready alpha=${Color.alpha(paper)} " +
                     "red=${Color.red(paper)} seeded=$seeded access=${state.allowed}")
@@ -188,19 +196,19 @@ class WidgetHostTest {
         try {
             // A preceding journey can leave imports enabled. Binding a widget changes
             // the job interval, and some Android versions run that job immediately.
-            // Drain the importer before publishing the two controlled readings.
             if (allowed) usageAccess(false)
             runBlocking { app.refresh() }
             assertFalse(app.state.value.allowed)
             assertNull(app.getSystemService(android.app.job.JobScheduler::class.java).getPendingJob(104))
-            app.state.value = sample(17)
-            host.withCopy { first ->
-                host.withCopy { second ->
-                    ui.runOnUiThread { host.startListening() }
-                    try {
-                        exerciseCopies(first, second)
-                    } finally {
-                        ui.runOnUiThread { host.stopListening() }
+            withWidgetTestState(readings) {
+                host.withCopy { first ->
+                    host.withCopy { second ->
+                        ui.runOnUiThread { host.startListening() }
+                        try {
+                            exerciseCopies(first, second)
+                        } finally {
+                            ui.runOnUiThread { host.stopListening() }
+                        }
                     }
                 }
             }
@@ -238,7 +246,7 @@ class WidgetHostTest {
         val hidden = first.face(120, 240, light, null)
         assertFalse(tall.sameAs(hidden))
 
-        app.state.value = sample(23)
+        readings.value = sample(23)
         runBlocking {
             val glance = GlanceAppWidgetManager(app)
             for (id in listOf(one, two)) UsageWidget(kind).update(app, glance.getGlanceIdBy(id))

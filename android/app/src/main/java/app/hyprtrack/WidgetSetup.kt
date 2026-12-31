@@ -62,7 +62,7 @@ internal fun Context.openWidgetEditor(kind: WidgetKind, id: Int = INVALID_APPWID
     val context = LocalContext.current
     val config = LocalConfiguration.current
     val app = context.tracker
-    val state by app.state.collectAsStateWithLifecycle()
+    val state by app.widgetState.collectAsStateWithLifecycle()
     val version = prefVersion()
     val settings = remember(state, version, config) { app.widgetSettings() }
     val reading = remember(state, settings, kind) { readWidget(kind, state, settings) }
@@ -117,7 +117,7 @@ class WidgetSetupActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         enableEdgeToEdge()
         lifecycleScope.launch {
-            if (!tracker.state.value.ready) tracker.refresh()
+            if (!tracker.widgetState.value.ready) tracker.refresh()
         }
         setContent {
             HyprTheme {
@@ -168,7 +168,7 @@ class WidgetSetupActivity : ComponentActivity() {
         if (!host.isRequestPinAppWidgetSupported) return false
         val preview = withContext(Dispatchers.IO) {
             val settings = tracker.widgetSettings()
-            val data = readWidget(kind, tracker.state.value, settings)
+            val data = readWidget(kind, tracker.widgetState.value, settings)
             widgetViews(INVALID_APPWIDGET_ID, data, look, settings, widgetIcons(data),kind.columns * 84f - 16f,152f)
         }
         // The system supplies the new appWidgetId. One explicit, one-shot callback per pin
