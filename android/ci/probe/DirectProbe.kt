@@ -56,10 +56,10 @@ class DirectProbe {
                 .put("date", app.state.value.today.minusDays(1).toString())
                 .put("zone", ZoneId.systemDefault().id)
             app.filesDir.resolve("identity").writeText(expected.toString())
-            val start = SystemClock.elapsedRealtime()
+            val handshakeStart = SystemClock.elapsedRealtime()
             check(!cmd(operation("mode").put("mode","direct")).has("error"))
             check(!cmd(operation("pair").put("qr",qr)).has("error")) { "Direct pairing failed" }
-            val elapsed = SystemClock.elapsedRealtime() - start
+            val elapsed = SystemClock.elapsedRealtime() - handshakeStart
             check(status().getJSONArray("devices").getJSONObject(0).getString("route") == "direct")
             val request = JSONObject().put("kind","day").put("from","2025-01-05")
                 .put("through","2025-01-05").put("v",1).put("zone","UTC")
