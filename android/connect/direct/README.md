@@ -14,10 +14,10 @@ Without an HTTPS origin, `Start` returns `ErrUnconfigured` before accessing the 
 
 1. The engine tries the LAN first. A remote dial needs the active QR nonce or a saved per-pair secret derived from the pinned TLS session. Plain `Dial` is disabled.
 2. Both devices derive a room-specific Ed25519 signing key and a separate AES-GCM signaling key with HKDF-SHA256. The Worker verifies a fresh signed challenge. The desktop checks the guest key against the current set of invites and authorized devices. Both peers contribute random nonces to bind encrypted SDP to this session and direction.
-3. Pion gathers ICE candidates using Cloudflare STUN. The peers negotiate a reliable ordered WebRTC DataChannel over DTLS. The adapter fragments writes at 16 KiB and preserves unread bytes for TLS.
-4. If authenticated ICE negotiation fails, a second signed exchange requests a relay. The included Worker returns a bounded WebSocket tunnel. Each end checks a fresh encrypted proof from the other before giving the stream to the engine. The engine still requires pinned TLS. A disposable test broker also exercises relay-only ICE with Pion TURN.
+3. When both peers and the Worker support TURN, the phone signs a fresh `turn` request. The Worker checks the host approval and reserves one pair of short-lived credentials. The ICE policy on both peers requires relay candidates. The client only accepts the configured Cloudflare addresses.
+4. Older clients, unavailable TURN, quota refusal or a failed relay ICE negotiation use direct WebRTC with Cloudflare STUN. After a completed offer and answer, a failed direct ICE check allows one fresh `relay` request for a bounded WebSocket tunnel. Each end must verify a new encrypted proof. All three routes carry the same pinned TLS session protocol.
 
-The direct connection budget is 15 seconds within a 40-second overall dial timeout. A failed signature, invalid SDP envelope or rejected credential stops the dial. Cancellation closes pending requests. Established streams belong to the transport until the engine closes them or disables the mode.
+The phone allows 12 seconds for TURN and 15 seconds for direct ICE within a 40-second dial timeout. Invalid proof, rejection or a failed certificate check ends the attempt. Cancellation closes pending requests. The engine shuts down established streams when it disables the mode.
 
 ## Checks
 

@@ -7,7 +7,8 @@ import android.os.SystemClock
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.zxing.BinaryBitmap
-import com.google.zxing.MultiFormatReader
+import com.google.zxing.qrcode.QRCodeReader
+import com.google.zxing.DecodeHintType
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import kotlinx.coroutines.*
@@ -35,7 +36,8 @@ class DirectProbe {
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
         bitmap.recycle()
-        val qr = MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(w,h,pixels)))).text
+        val qr = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(w,h,pixels))),
+            mapOf(DecodeHintType.PURE_BARCODE to true)).text
         val invite = checkedInvite(qr)
         check(invite.getString("mode") == "direct" && invite.optString("local").isEmpty())
         val server = invite.getString("id")

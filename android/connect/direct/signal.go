@@ -15,6 +15,7 @@ import (
 )
 
 type frame struct {
+	TURN      bool               `json:"turn,omitempty"`
 	Tunnel    bool               `json:"tunnel,omitempty"`
 	Type      string             `json:"type"`
 	ID        string             `json:"id,omitempty"`
@@ -61,9 +62,14 @@ func (t *transport) authenticate(ctx context.Context, room string, key ed25519.P
 		ws.CloseNow()
 		return nil, "", errUnauthorized
 	}
+	// A v1 Worker or desktop without this capability still accepts direct.
+	if mode == "turn" && !challenge.TURN {
+		ws.CloseNow()
+		return nil, "", errNoTURN
+	}
 	transcript := strings.Join([]string{"hyprtrack/v1", room, public(key), challenge.ID, clientNonce, mode}, "\n")
 	sig := ed25519.Sign(key, []byte(transcript))
-	err = send(ctx, ws, frame{Type: "auth", Nonce: clientNonce, Mode: mode, Signature: encoding.EncodeToString(sig)})
+	err = send(ctx, ws, frame{Type: "auth", TURN: mode == "host" && !t.cfg.skipTURN, Nonce: clientNonce, Mode: mode, Signature: encoding.EncodeToString(sig)})
 	if err != nil {
 		ws.CloseNow()
 		return nil, "", err
@@ -78,6 +84,10 @@ func (t *transport) dial(ctx context.Context, room string, c *credential, mode s
 		return nil, err
 	}
 	ready, err := receive(ctx, ws)
+	if err == nil && mode == "turn" && unavailable(ready, id) {
+		ws.CloseNow()
+		return nil, errNoTURN
+	}
 	_, invalid := decode32(ready.Nonce)
 	if err != nil || ready.Type != "ready" || ready.ID != id || invalid != nil {
 		ws.CloseNow()
@@ -88,7 +98,7 @@ func (t *transport) dial(ctx context.Context, room string, c *credential, mode s
 		return t.tunnel(ctx, ws, x, true)
 	}
 	defer ws.CloseNow()
-	if ready.Tunnel {
+	if ready.Tunnel || mode == "relay" || (mode == "direct" && len(ready.ICE) != 0) {
 		return nil, errUnauthorized
 	}
 	p, err := t.peer(mode, ready.ICE)
@@ -98,12 +108,23 @@ func (t *transport) dial(ctx context.Context, room string, c *credential, mode s
 	defer p.release()
 	offer, err := p.describe(ctx, true)
 	if err != nil {
+		if mode == "turn" && ctx.Err() != nil {
+			return nil, errICE
+		}
 		return nil, err
 	}
 	if err = send(ctx, ws, frame{Type: "offer", ID: id, Data: x.seal("offer", offer)}); err != nil {
 		return nil, err
 	}
 	answer, err := receive(ctx, ws)
+	if mode == "turn" {
+		if err == nil && unavailable(answer, id) {
+			return nil, errNoTURN
+		}
+		if err != nil && ctx.Err() != nil {
+			return nil, errICE
+		}
+	}
 	if err != nil || answer.Type != "answer" || answer.ID != id {
 		return nil, errFailed
 	}
@@ -115,6 +136,10 @@ func (t *transport) dial(ctx context.Context, room string, c *credential, mode s
 		return nil, err
 	}
 	return p.wait(ctx, t.ctx)
+}
+
+func unavailable(m frame, id string) bool {
+	return m.Type == "unavailable" && m.ID == id && !m.Tunnel && len(m.ICE) == 0 && m.Data == "" && m.Nonce == ""
 }
 
 func (t *transport) listen() {
@@ -191,10 +216,12 @@ func (t *transport) serve() {
 			}
 		}
 		switch m.Type {
+		case "withdraw":
+			delete(requests, m.ID)
 		case "knock":
 			cred := t.lookup(m.Key)
 			_, invalid := decode32(m.Nonce)
-			if cred == nil || invalid != nil || (m.Mode != "direct" && m.Mode != "relay") || len(requests) >= 8 {
+			if cred == nil || invalid != nil || (m.Mode != "direct" && m.Mode != "relay" && (m.Mode != "turn" || t.cfg.skipTURN)) || len(requests) >= 8 {
 				if send(ctx, ws, frame{Type: "reject", ID: m.ID}) != nil {
 					return
 				}
@@ -209,7 +236,7 @@ func (t *transport) serve() {
 			req, ok := requests[m.ID]
 			delete(requests, m.ID)
 			req.cred = t.lookup(req.key)
-			if !ok || req.cred == nil || (m.Type == "attach" && req.mode != "relay") {
+			if !ok || req.cred == nil || (m.Type == "attach") != (req.mode == "relay") {
 				continue
 			}
 			select {
@@ -237,6 +264,9 @@ func (t *transport) answer(parent context.Context, ws *websocket.Conn, m frame, 
 	}
 	sdp, err := x.open("offer", m.Data)
 	if err != nil {
+		// Reject immediately. An invalid proof must never look like a slow
+		// relay candidate gathering attempt to the initiator.
+		_ = send(ctx, ws, frame{Type: "reject", ID: x.id})
 		return
 	}
 	p, err := t.peer(x.mode, m.ICE)

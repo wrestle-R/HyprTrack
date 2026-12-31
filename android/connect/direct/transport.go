@@ -21,6 +21,7 @@ import (
 var SignalURL string
 
 var ErrUnconfigured = errors.New("direct: signaling unavailable")
+var errNoTURN = errors.New("direct: relay unavailable")
 var errFailed = errors.New("direct: connection failed")
 
 type config struct {
@@ -28,6 +29,8 @@ type config struct {
 	// These hooks are supplied only by the loopback integration test.
 	loopback      bool
 	blockDirect   bool
+	skipTURN      bool
+	turnTimeout   time.Duration
 	directTimeout time.Duration
 }
 
@@ -146,8 +149,23 @@ func (t *transport) DialAuthorized(ctx context.Context, endpoint, secret string)
 		return nil, net.ErrClosed
 	}
 
-	// No TURN allocation or credential request on the direct path. Only an
-	// authenticated ICE failure can trigger a second, relay-only negotiation.
+	// Each attempt gets fresh signing and exchange nonces. Never retry rejected
+	// credentials, malformed replies or a failed end-to-end proof on another route.
+	if !t.cfg.skipTURN {
+		budget := t.cfg.turnTimeout
+		if budget == 0 {
+			budget = 12 * time.Second
+		}
+		turnCtx, end := context.WithTimeout(ctx, budget)
+		conn, err := t.dial(turnCtx, endpoint, cred, "turn")
+		end()
+		if ctx.Err() != nil && err != nil {
+			return nil, ctx.Err()
+		}
+		if !errors.Is(err, errNoTURN) && !errors.Is(err, errICE) {
+			return conn, err
+		}
+	}
 	directCtx, end := context.WithTimeout(ctx, t.cfg.directTimeout)
 	conn, err := t.dial(directCtx, endpoint, cred, "direct")
 	end()

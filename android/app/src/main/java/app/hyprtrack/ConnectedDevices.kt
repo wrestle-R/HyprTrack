@@ -33,7 +33,7 @@ private val explanations = mapOf(
     "local" to "Use the same private Wi-Fi or hotspot. No internet or external signaling.",
     "tailscale" to "Sign in to Tailscale on both devices. Only HyprTrack uses this connection. Local Wi-Fi comes first.",
     "direct" to if (BuildConfig.DIRECT_CONFIGURED)
-        "Try Wi-Fi first, then WebRTC. The signaling provider can see connection timing and IP addresses. Relayed reports stay encrypted."
+        "Try Wi-Fi, then encrypted WebRTC through Cloudflare or directly. An encrypted WebSocket is the last fallback. Cloudflare sees connection times and IP addresses."
     else "Unavailable in this build. The internet signaling service hasn’t been configured."
 )
 

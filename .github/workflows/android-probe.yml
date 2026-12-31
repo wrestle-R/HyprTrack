@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       path:
-        description: Allow direct ICE or require encrypted Worker fallback
+        description: Allow automatic selection, require TURN or force encrypted WebSocket
         type: choice
-        options: [auto, relay]
+        options: [auto, turn, relay]
         default: auto
 permissions:
   contents: read
