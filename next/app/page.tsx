@@ -10,7 +10,7 @@ export const metadata: Metadata = { alternates:{canonical:"/"} };
 export default function Home() {
   return <main id="main">
     <section className="hero shell" aria-labelledby="hero-title">
-      <div className="hero-copy"><p className="eyebrow">Your day, in view.</p><h1 id="hero-title">Time leaves<br />a <em>trace.</em></h1><p className="hero-description">A quiet record of where your day goes.<br className="desktop-break" /> For Linux and Mac. Kept on your machine.</p><div className="hero-actions"><a className="text-link" href="#download">Install with curl</a><a href="#features" className="text-link">See how it works</a></div><p className="hero-platform mono">v{VERSION} · Linux · Mac · Free</p></div>
+      <div className="hero-copy"><p className="eyebrow">Your day, in view.</p><h1 id="hero-title">Time leaves<br />a <em>trace.</em></h1><p className="hero-description">A quiet record of where your day goes.<br className="desktop-break" /> For Linux and Mac. Stored locally.</p><div className="hero-actions"><a className="text-link" href="#download">Install with curl</a><a href="#features" className="text-link">See how it works</a></div><p className="hero-platform mono">v{VERSION} · Linux · Mac · Free</p></div>
       <DayDial />
       <div className="principles"><div><span className="mono">01</span><span>Local by default.</span></div><div><span className="mono">02</span><span>Six ways to see it.</span></div><div><span className="mono">03</span><span>Open source, always.</span></div></div>
     </section>
