@@ -20,12 +20,14 @@ for i in {1..40}; do
 done
 adb shell -T 'run-as app.hyprtrack sh -c "mkdir -p cache && cat > cache/probe.png"' < "$tmp/scan.png"
 rm "$tmp/scan.png"
+probe=DirectProbe
 case "$PROBE_PATH" in
+    dashboard) route=local; probe=DashboardProbe ;;
     local) route=local ;;
     auto|peer|turn|relay) route=direct ;;
     *) exit 2 ;;
 esac
-adb shell am instrument -w -e disposable true -e route "$route" -e class app.hyprtrack.DirectProbe app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner > "$tmp/out" &
+adb shell am instrument -w -e disposable true -e route "$route" -e class "app.hyprtrack.$probe" app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner > "$tmp/out" &
 phone=$!
 for name in identity measurements; do
     for i in {1..110}; do
@@ -35,7 +37,13 @@ for name in identity measurements; do
             if [[ "$name" == identity ]] && grep -q '^{' "$tmp/result"; then
                 mv "$tmp/result" "$tmp/identity"
                 break
-            elif [[ "$name" == measurements ]] && grep -q '^setup_ms=.*pss_kib=[0-9]' "$tmp/result"; then
+            elif [[ "$name" == measurements ]] && {
+                if [[ "$PROBE_PATH" == dashboard ]]; then
+                    grep -Eq '^dashboard=verified( [a-z_]+=[0-9]+)*$' "$tmp/result"
+                else
+                    grep -Eq '^setup_ms=[0-9]+( [a-z0-9_]+=[0-9]+)*$' "$tmp/result" && grep -q ' pss_kib=' "$tmp/result"
+                fi
+            }; then
                 mv "$tmp/result" "$tmp/complete"
                 break
             fi
@@ -44,8 +52,14 @@ for name in identity measurements; do
     done
 done
 wait "$phone"
-cat "$tmp/out"
-grep -q '^OK (1 test)' "$tmp/out"
+# Only log the result and test-code locations. Identity, QR data and any
+# untrusted peer text must stay on the ephemeral runner even on failure.
+if ! grep -Fq 'OK (1 test)' "$tmp/out"; then
+    grep -Eo '(DashboardProbe|DirectProbe)\.kt:[0-9]+' "$tmp/out" | head -20 || true
+    echo "The $probe check failed" >&2
+    exit 1
+fi
+echo 'OK (1 test)'
 wait "$host"
 cat "$tmp/complete"
 echo

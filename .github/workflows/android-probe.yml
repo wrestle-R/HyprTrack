@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       path:
-        description: Test a Linux peer over LAN, automatic routing, peer WebRTC, TURN or WebSocket, or run both Tailscale peers on Android
+        description: Test an Android dashboard or transport against Linux, or run embedded Tailscale on Android
         type: choice
-        options: [auto, local, peer, turn, relay, mesh]
+        options: [auto, local, dashboard, peer, turn, relay, mesh]
         default: auto
 permissions:
   contents: read
@@ -35,17 +35,32 @@ jobs:
           cache: gradle
           cache-dependency-path: "android/**/*.gradle.kts"
       - uses: android-actions/setup-android@v4
+      # Use the exact bindings built by Android CI for this source and
+      # origin. The isolated mesh probe has a different test-only adapter.
+      - uses: actions/cache/restore@v4
+        if: inputs.path != 'mesh'
+        id: bindings
+        with:
+          path: android/app/libs/connect.aar
+          key: connect-v1-${{ hashFiles('android/connect/**/*.go','android/connect/**/*.mod','android/connect/**/*.sum','android/ci/native.sh') }}-${{ vars.HYPRTRACK_SIGNAL_URL }}
       - name: Prepare isolated test builds
         working-directory: android
+        env:
+          BINDINGS_CACHED: ${{ steps.bindings.outputs.cache-hit }}
         run: |
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          if [[ "$BINDINGS_CACHED" != true ]]; then
+            sdkmanager 'ndk;28.2.13676358'
+            export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          fi
           if [[ "$PROBE_PATH" == mesh ]]; then
             exec bash ci/meshprobe/prepare.sh
           fi
           test "$HYPRTRACK_SIGNAL_URL" = https://hyprtrack-connect.vidyoyo.workers.dev
-          ci/native.sh
-          cp ci/probe/DirectProbe.kt app/src/androidTest/java/app/hyprtrack/
+          if [[ "$BINDINGS_CACHED" != true ]]; then ci/native.sh; fi
+          probe=DirectProbe
+          if [[ "$PROBE_PATH" == dashboard ]]; then probe=DashboardProbe; fi
+          cp "ci/probe/$probe.kt" app/src/androidTest/java/app/hyprtrack/
           ./gradlew assembleDebug assembleDebugAndroidTest
       - name: Enable emulator hardware acceleration
         run: |

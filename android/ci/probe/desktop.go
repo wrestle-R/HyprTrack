@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync/atomic"
 	"time"
 
 	qr "github.com/skip2/go-qrcode"
@@ -21,12 +22,25 @@ import (
 	"github.com/wrestle-R/HyprTrack/connect/reports"
 )
 
-type desktop struct{ path string }
+type desktop struct {
+	path      string
+	intervals atomic.Bool
+}
 
-func (h desktop) Load() []byte          { return nil }
-func (h desktop) Save([]byte)           {}
-func (h desktop) Changed()              {}
-func (h desktop) Query(q string) string { return reports.Query(h.path, q) }
+func (h *desktop) Load() []byte { return nil }
+func (h *desktop) Save([]byte)  {}
+func (h *desktop) Changed()     {}
+func (h *desktop) Query(q string) string {
+	var req struct{ Kind string }
+	if json.Unmarshal([]byte(q), &req) == nil && req.Kind == "intervals" {
+		h.intervals.Store(true)
+	}
+	return reports.Query(h.path, q)
+}
+
+func localOnly() bool {
+	return os.Getenv("PROBE_PATH") == "local" || os.Getenv("PROBE_PATH") == "dashboard"
+}
 
 // The public probes must actually use the selected service.
 type offline struct{}
@@ -49,7 +63,7 @@ func (emulatorLAN) AuthURL() string                                { return "" }
 func (emulatorLAN) Dial(context.Context, string) (net.Conn, error) { return nil, net.ErrClosed }
 
 func localTransport(ctx context.Context, _ engine.Options) (engine.Transport, error) {
-	if os.Getenv("PROBE_PATH") != "local" {
+	if !localOnly() {
 		return offline{}, nil
 	}
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -118,7 +132,7 @@ func main() {
 		panic("manual probe only")
 	}
 	mode := "direct"
-	if os.Getenv("PROBE_PATH") == "local" {
+	if localOnly() {
 		mode = "local"
 	} else {
 		direct.SignalURL = os.Getenv("HYPRTRACK_SIGNAL_URL")
@@ -133,10 +147,23 @@ func main() {
 		_, err = db.Exec(string(b))
 		check(err)
 	}
-	_, err = db.Exec("INSERT INTO activity_samples(sampled_at,ended_at,app_class,window_title,window_full) VALUES('2025-01-05T08:00:00Z','2025-01-05T08:23:00Z','editor','never transmit','never transmit')")
-	check(err)
-	check(db.Close())
-	node := engine.New(desktop{path}, "Linux fixture", true, map[string]engine.Factory{
+	// The transport benchmark always uses a fixed UTC date. The UI test
+	// shows Yesterday in the actual phone's time zone, including on DST days.
+	dashboard := os.Getenv("PROBE_PATH") == "dashboard"
+	seed := func(date, zone, app string) {
+		loc, err := time.LoadLocation(zone)
+		check(err)
+		start, err := time.ParseInLocation("2006-01-02 15:04", date+" 08:00", loc)
+		check(err)
+		_, err = db.Exec("INSERT INTO activity_samples(sampled_at,ended_at,app_class,window_title,window_full) VALUES(?,?,?,'never transmit','never transmit')", start.Format(time.RFC3339), start.Add(23*time.Minute).Format(time.RFC3339), app)
+		check(err)
+		check(db.Close())
+	}
+	if !dashboard {
+		seed("2025-01-05", "UTC", "editor")
+	}
+	host := &desktop{path: path}
+	node := engine.New(host, "Linux fixture", true, map[string]engine.Factory{
 		"local": localTransport,
 		"direct": func(ctx context.Context, o engine.Options) (engine.Transport, error) {
 			t, err := direct.Start(ctx, o)
@@ -166,6 +193,9 @@ func main() {
 		data, err := os.ReadFile(filepath.Join(dir, "identity"))
 		return err == nil && json.Unmarshal(data, &expected) == nil && regexp.MustCompile("^[A-Za-z0-9_-]{43}$").MatchString(expected.ID)
 	})
+	if dashboard {
+		seed(expected.Date, expected.Zone, "DeskEditor")
+	}
 	wait("pinned Android handshake", 55*time.Second, func() bool {
 		var s struct{ Pending []struct{ ID string } }
 		return json.Unmarshal([]byte(command("status", "", "")), &s) == nil && len(s.Pending) == 1 && s.Pending[0].ID == expected.ID
@@ -195,6 +225,9 @@ func main() {
 		_, err := os.Stat(filepath.Join(dir, "complete"))
 		return err == nil
 	})
+	if dashboard && !host.intervals.Load() {
+		panic("Combined did not request the desktop intervals")
+	}
 	if command("revoke", expected.ID, "") != "{}" {
 		panic("revoke failed")
 	}
