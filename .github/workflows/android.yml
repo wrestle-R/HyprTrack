@@ -81,18 +81,29 @@ jobs:
           fi
       - name: Prepare an upgrade with the disposable runner's debug certificate
         run: |
+          set -euo pipefail
           sdk="$ANDROID_HOME/build-tools/36.0.0"
+          # Ask AGP where it generated this runner's debug store. The path
+          # varies with the Android SDK's preferences directory.
+          report=$(./gradlew --console=plain :app:signingReport)
+          store=$(awk '/^Variant:/ { debug = ($2 == "debug") }
+            debug && /^Store: / { sub(/^Store: /, ""); print; exit }' <<<"$report")
+          test -f "$store" && [[ "$store" == */debug.keystore ]] || {
+            echo "Gradle did not report a standard debug store"; exit 1
+          }
           cd app/build/outputs/apk
           mkdir ci-only
           # Keep release/ untouched. The Android SDK's standard debug key never leaves this job.
-          "$sdk/apksigner" sign --ks "${ANDROID_USER_HOME:-$HOME/.android}/debug.keystore" \
+          "$sdk/apksigner" sign --ks "$store" \
             --ks-key-alias androiddebugkey --ks-pass pass:android --v4-signing-enabled false \
             --out ci-only/upgrade-test.apk release/app-release-unsigned.apk
           cert() {
             "$sdk/apksigner" verify --print-certs "$1" | grep -F 'Signer #1 certificate SHA-256 digest:'
           }
           original=$(cert debug/app-debug.apk)
-          test -n "$original" && test "$original" = "$(cert ci-only/upgrade-test.apk)"
+          test -n "$original"
+          test "$original" = "$(cert ci-only/upgrade-test.apk)"
+          test "$original" = "$(cert androidTest/debug/app-debug-androidTest.apk)"
           "$sdk/zipalign" -c -P 16 4 ci-only/upgrade-test.apk
       - uses: actions/upload-artifact@v4
         if: always()
