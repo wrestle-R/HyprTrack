@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -45,6 +46,7 @@ class WidgetHostTest {
     private val dark = WidgetLook("amoled", plain = true, opacity = 80)
     private val readings = MutableStateFlow(sample(17))
     private val providerChanges = mutableSetOf<Int>() // Accessed on the host's main thread.
+    private val resets = mutableMapOf<Int, String>()
 
     @Before fun disposableOnly() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposable") == "true")
@@ -193,6 +195,22 @@ class WidgetHostTest {
         val provider = kind.component(app)
         val originalSetting = app.packageManager.getComponentEnabledSetting(provider)
         val host = object : AppWidgetHost(app, 0x485457) {
+            override fun onCreateView(
+                context: Context, id: Int, info: AppWidgetProviderInfo
+            ): AppWidgetHostView = object : AppWidgetHostView(context) {
+                override fun updateAppWidget(views: RemoteViews?) {
+                    super.updateAppWidget(views)
+                    // Observe each applied layout on the host thread. A refresh
+                    // can restore one copy before the other receives its reset.
+                    val title = findViewById<android.view.View>(R.id.widget_title) ?: return
+                    val marker = title.contentDescription?.toString() ?: return
+                    if (marker in listOf("reset-0", "reset-1", "reset-2") && findViewById<ImageView>(R.id.widget_face) == null) {
+                        resets[appWidgetId] = marker
+                        Log.i("HTWidgetHost", "Cleared id=$appWidgetId marker=$marker")
+                    }
+                }
+            }
+
             override fun onProviderChanged(id: Int, info: AppWidgetProviderInfo?) {
                 Log.i("HTWidgetHost", "Provider changed id=$id same=${info?.provider == kind.component(app)}")
                 super.onProviderChanged(id, info)
@@ -253,11 +271,12 @@ class WidgetHostTest {
         // Consecutive refreshes exercise an existing session. Every request
         // must restore both faces before the next replacement starts.
         repeat(3) { cycle ->
-            manager.updateAppWidget(copies, RemoteViews(app.packageName, R.layout.summary))
+            val marker = "reset-$cycle"
+            manager.updateAppWidget(copies, RemoteViews(app.packageName, R.layout.summary).apply {
+                setContentDescription(R.id.widget_title, marker)
+            })
             ui.waitUntil(10_000) {
-                ui.runOnUiThread {
-                    listOf(first, second).all { it.findViewById<android.view.View>(R.id.widget_title) != null }
-                }
+                ui.runOnUiThread { copies.all { resets[it] == marker } }
             }
             Log.i("HTWidgetHost", "Requesting both copies again with unchanged readings, cycle=$cycle")
             app.sendBroadcast(Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
