@@ -53,16 +53,17 @@ func rpc(kind, first, last, zone string, cursor int) string {
 }
 
 type response struct {
-	V         int
-	Now       int64
-	Days      []day
-	Detail    bool
-	More      bool
-	Next      int
-	Zone      string
-	Labels    map[string]string
-	Intervals [][]any
-	Error     string
+	WrappedTotals bool
+	V             int
+	Now           int64
+	Days          []day
+	Detail        bool
+	More          bool
+	Next          int
+	Zone          string
+	Labels        map[string]string
+	Intervals     [][]any
+	Error         string
 }
 
 func report(t *testing.T, path, raw string) response {

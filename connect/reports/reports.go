@@ -105,8 +105,9 @@ func (q *request) parse(raw string, now int64) ([]period, *time.Location) {
 	}
 	n := int(last.Sub(first)/(24*time.Hour)) + 1
 	switch q.Kind {
-	case "day", "summary", "year":
-		if q.Cursor >= n || q.Kind == "day" && n != 1 || q.Kind == "summary" && n > 31 {
+	case "day", "summary", "year", "wrapped":
+		if q.Cursor >= n || q.Kind == "day" && n != 1 || q.Kind == "summary" && n > maxDaysPerPage ||
+			q.Kind == "wrapped" && (q.Cursor == 0 || n <= maxDaysPerPage) {
 			return nil, nil
 		}
 		first = first.AddDate(0, 0, q.Cursor)

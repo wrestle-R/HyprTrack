@@ -33,8 +33,25 @@ SELECT EXISTS (
  SELECT 1 FROM network_daily_coverage WHERE day=?3 AND observed_seconds>0
 )`
 
-func (s *snapshot) network(days []period, totals []day) error {
-	samples, err := s.prepare(trafficSQL)
+func (d *day) addBytes(rx, tx int64) error {
+	if rx < 0 || tx < 0 || rx > math.MaxInt64-d.RX || tx > math.MaxInt64-d.TX {
+		return errLimit
+	}
+	d.RX += rx
+	d.TX += tx
+	d.Network = true
+	return nil
+}
+
+func (s *snapshot) network(days []period, totals []day, totalsOnly bool) error {
+	var samples *sql.Stmt
+	var wrapped *wrappedTraffic
+	var err error
+	if totalsOnly {
+		wrapped, err = s.prepareWrappedTraffic()
+	} else {
+		samples, err = s.prepare(trafficSQL)
+	}
 	if err != nil {
 		return err
 	}
@@ -62,16 +79,15 @@ func (s *snapshot) network(days []period, totals []day) error {
 			}
 			count += n
 			groups++
-			if count > 250000 || groups > 4096 || rx < 0 || tx < 0 ||
-				rx > math.MaxInt64-d.RX || tx > math.MaxInt64-d.TX {
+			if count > 250000 || groups > 4096 {
 				return errLimit
+			}
+			if err := d.addBytes(rx, tx); err != nil || totalsOnly {
+				return err
 			}
 			app = appID(app)
 			t := d.Traffic[app]
 			d.Traffic[app] = [2]int64{t[0] + rx, t[1] + tx}
-			d.RX += rx
-			d.TX += tx
-			d.Network = true
 			if _, ok := d.names[app]; !ok && label != "" {
 				d.names[app] = label
 			}
@@ -80,7 +96,11 @@ func (s *snapshot) network(days []period, totals []day) error {
 		// Samples use integral Unix seconds. Include second zero at the
 		// start and exclude any sample at the following midnight.
 		start, end := time.UnixMilli(p.start).Unix(), time.UnixMilli(p.end-1).Unix()+1
-		if err := s.each(samples, add, start, end); err != nil {
+		if totalsOnly {
+			if err := wrapped.read(s.ctx, d, start, end); err != nil {
+				return err
+			}
+		} else if err := s.each(samples, add, start, end); err != nil {
 			return err
 		}
 		var date any
