@@ -10,6 +10,9 @@ from windows_traffic import ProcessTraffic
 
 if len(sys.argv) > 2:
     sys.stdout = sys.stderr = open("trace.log", "w", buffering=1)
+    import subprocess
+    groups = subprocess.check_output(["whoami", "/groups"])
+    print("Performance Log Users membership:", b"S-1-5-32-559" in groups)
 path = Path(sys.argv[1]).resolve()
 if len(sys.argv) > 2 and sys.argv[2] == "denied":
     try:

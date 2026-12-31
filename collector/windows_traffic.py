@@ -25,7 +25,7 @@ def group(rows):
 class ProcessTraffic:
     def __init__(self, path=None):
         library = ctypes.CDLL(str(path or Path(__file__).with_name("hyprtrack_traffic.dll")))
-        library.ht_start.argtypes = []
+        library.ht_start.argtypes = [ctypes.POINTER(ctypes.c_uint32)]
         library.ht_start.restype = ctypes.c_uint32
         library.ht_drain.argtypes = [ctypes.POINTER(_Row), ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
         library.ht_drain.restype = ctypes.c_int
@@ -33,9 +33,12 @@ class ProcessTraffic:
         library.ht_stop.restype = None
         self.rows = (_Row * 4097)()
         self.library = library
-        error = library.ht_start()
+        stage = ctypes.c_uint32()
+        error = library.ht_start(ctypes.byref(stage))
         if error:
-            raise ctypes.WinError(error)
+            failure = ctypes.WinError(error)
+            failure.add_note(f"Windows network trace startup stage {stage.value}")
+            raise failure
 
     def read(self):
         partial = ctypes.c_uint32()

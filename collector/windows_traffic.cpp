@@ -127,7 +127,8 @@ extern "C" __declspec(dllexport) void ht_stop() {
     losses = 0;
 }
 
-extern "C" __declspec(dllexport) ULONG ht_start() {
+extern "C" __declspec(dllexport) ULONG ht_start(ULONG* stage) {
+    *stage = 1;
     if (session) return ERROR_ALREADY_EXISTS;
     DWORD desktop;
     if (!ProcessIdToSessionId(GetCurrentProcessId(), &desktop)) return GetLastError();
@@ -147,10 +148,12 @@ extern "C" __declspec(dllexport) ULONG ht_start() {
     source.LoggerName = name;
     source.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
     source.EventRecordCallback = record;
+    *stage = 2;
     reader = OpenTraceW(&source);
     if (reader == INVALID_PROCESSTRACE_HANDLE) {
         status = GetLastError();
     } else {
+        *stage = 3;
         status = EnableTraceEx2(session, &network, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
                                 TRACE_LEVEL_INFORMATION, 0, 0, 0, nullptr);
     }
