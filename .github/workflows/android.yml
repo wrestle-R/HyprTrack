@@ -7,6 +7,7 @@ on:
       - '*.gradle.kts'
       - 'gradle.properties'
       - 'ci/emulator-tests.sh'
+      - 'ci/sign.sh'
       - '.github/workflows/android.yml'
   pull_request:
     paths:
@@ -15,6 +16,7 @@ on:
       - '*.gradle.kts'
       - 'gradle.properties'
       - 'ci/emulator-tests.sh'
+      - 'ci/sign.sh'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 permissions:
@@ -54,6 +56,7 @@ jobs:
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ci/native.sh
       - run: ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
       - run: ./gradlew assembleRelease lintDebug lintRelease
+      - run: bash -n ci/sign.sh && bash -n ci/emulator-tests.sh
       - name: Check the optimized APK permission boundary
         run: |
           apk=app/build/outputs/apk/release/app-release-unsigned.apk

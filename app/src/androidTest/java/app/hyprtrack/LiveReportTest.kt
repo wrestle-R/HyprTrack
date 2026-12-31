@@ -80,6 +80,11 @@ class LiveReportTest {
                 val q = operation("query", phoneId).put("request",body)
                 val baseline = rpc(q)
                 check(baseline.getJSONArray("days").getJSONObject(0).getLong("ms") == local.total)
+                val tagged = JSONObject(body).put("tag","")
+                val firstPage = rpc(operation("query",phoneId).put("request",tagged.toString()))
+                tagged.put("tag",firstPage.getString("tag"))
+                val repeatPage = rpc(operation("query",phoneId).put("request",tagged.toString()))
+                check(repeatPage.getBoolean("unchanged") && !repeatPage.has("days") && repeatPage.toString().length < 100)
                 val cpu = Process.getElapsedCpuTime()
                 val times = List(21) {
                     val start = SystemClock.elapsedRealtimeNanos()

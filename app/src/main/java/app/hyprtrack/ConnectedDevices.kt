@@ -133,14 +133,24 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
                 HorizontalDivider()
                 Gap()
                 Title(peer.name, 19)
-                Note(when {
+                val system = when (peer.platform) {
+                    "darwin" -> "macOS"
+                    "linux" -> "Linux"
+                    "windows" -> "Windows"
+                    else -> "Desktop"
+                }
+                Note(system + " · " + when {
                     peer.paused -> "Disconnected by you"
                     peer.online -> "Connected · " + (methods[peer.route] ?: peer.route) + " · " + peer.latency + " ms"
                     status.mode == "off" -> "Paired · Sync off"
                     else -> "Offline · Waiting for the desktop"
                 }, color = if (peer.online) accent else hint)
+                if (!peer.online && peer.lastConnected > 0) {
+                    val stamp = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                    Note("Last connected " + stamp.format(java.util.Date(peer.lastConnected)))
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(enabled = !busy, onClick = {
+                    TextButton(enabled = !busy && status.mode != "off", onClick = {
                         change(operation(if (peer.online) "disconnect" else "reconnect", peer.id))
                     }) { Text(if (peer.online) "Disconnect" else "Reconnect") }
                     TextButton(onClick = { rename = peer }) { Text("Rename") }

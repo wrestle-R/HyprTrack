@@ -80,7 +80,7 @@ internal class PairStorage(directory: File, private val alias: String = "hyprtra
 }
 
 internal data class Peer(val id: String, val name: String, val online: Boolean, val paused: Boolean,
-    val route: String, val latency: Long)
+    val route: String, val latency: Long, val platform: String, val lastConnected: Long)
 internal data class LinkState(val mode: String = "off", val devices: List<Peer> = emptyList(),
     val auth: String = "", val error: Boolean = false, val generation: Long = 0)
 
@@ -193,7 +193,7 @@ internal object Connect : DefaultLifecycleObserver {
         val peers = List(devices.length()) { i ->
             val d = devices.getJSONObject(i)
             Peer(d.getString("id"), d.getString("name"), d.optBoolean("online"),
-                d.optBoolean("paused"), d.optString("route"), d.optLong("latency"))
+                d.optBoolean("paused"), d.optString("route"), d.optLong("latency"), d.optString("platform"), d.optLong("lastConnected"))
         }
         if (visible) state.value = LinkState(snapshot.getString("mode"), peers,
             snapshot.optString("authURL"), generation = generation)

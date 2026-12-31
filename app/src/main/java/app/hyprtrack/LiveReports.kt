@@ -48,7 +48,7 @@ private fun JSONObject.desktopDay(date: LocalDate, zone: ZoneId): Day {
     return day
 }
 
-private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, phone: List<Day>?): Live {
+private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, phone: List<Day>?, pages: MutableMap<String, JSONObject>): Live {
     val zone = ZoneId.systemDefault()
     val count = ChronoUnit.DAYS.between(from, through).toInt() + 1
     require(count in 1..366)
@@ -56,11 +56,16 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
     suspend fun fetch(kind: String, cursor: Int): JSONObject {
         val request = JSONObject().put("kind", kind).put("v", 1).put("zone", zone.id)
             .put("from", from.toString()).put("through", through.toString()).put("cursor", cursor)
+        val key = request.toString()
+        val previous = pages[key]
+        request.put("tag", previous?.optString("tag").orEmpty())
         val sent = System.currentTimeMillis()
         val answer = Connect.query(id, request)
         val received = System.currentTimeMillis()
         if (received < sent || received - sent > 5000 ||
             answer.getLong("now") !in (sent - 2000)..(received + 2000)) reliableClock = false
+        if (answer.optBoolean("unchanged")) return checkNotNull(previous)
+        if (answer.has("tag") && (pages.size < 16 || previous != null)) pages[key] = answer
         return answer
     }
     val labels = mutableMapOf<String, String>()
@@ -167,7 +172,7 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
             }
         }
         if (!active && selected != null) return@Column
-        key(from, through, selected?.id, both, if (selected == null) 0 else status.generation, attempt) {
+        key(from, through, selected?.id, selected?.lastConnected, both, if (selected == null) 0 else status.generation, attempt) {
             var phone by remember { mutableStateOf<List<Day>?>(null) }
             var failed by remember { mutableStateOf(false) }
             if (active && (selected == null || both)) LaunchedEffect(Unit) {
@@ -178,11 +183,13 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
             val rows = phone
             var live by remember { mutableStateOf<Live?>(null) }
             if (selected != null && (!both || rows != null)) {
+                val pages = remember { java.util.concurrent.ConcurrentHashMap<String, JSONObject>() }
+                DisposableEffect(pages) { onDispose { pages.clear() } }
                 LaunchedEffect(rows, s.updated) {
                     try {
-                        live = withContext(Dispatchers.IO) { loadPeer(selected.id, from, through, rows) }
+                        live = withContext(Dispatchers.IO) { loadPeer(selected.id, from, through, rows, pages) }
                     } catch (e: CancellationException) { throw e }
-                      catch (_: Exception) { live = null; failed = true }
+                      catch (_: Exception) { pages.clear(); live = null; failed = true }
                 }
             }
             val result = live

@@ -6,6 +6,19 @@ import java.time.temporal.ChronoUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
+// A validator covers the entire bounded page except its wall clock. A peer
+// can reuse a matching result only while the same report is visible.
+private fun JSONObject.tagged(request: JSONObject): String {
+    if (!request.has("tag")) return toString()
+    val clock = remove("now")
+    val hash = java.security.MessageDigest.getInstance("SHA-256").digest(toString().toByteArray())
+    val tag = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(hash)
+    if (request.optString("tag") == tag) {
+        return JSONObject().put("v",1).put("now",clock).put("unchanged",true).toString()
+    }
+    return put("now",clock).put("tag",tag).toString()
+}
+
 private const val PAGE_BYTES = 96 * 1024
 
 private fun sameDay(date: LocalDate, a: ZoneId, b: ZoneId) =
@@ -108,7 +121,7 @@ internal suspend fun Tracker.phoneReport(q: JSONObject): String {
                 spans.put(pair)
             }
             val text = response().put("detail", complete).put("intervals", spans).put("labels", labels)
-                .put("more", length < samples.size).put("next", cursor + length).toString()
+                .put("more", length < samples.size).put("next", cursor + length).tagged(q)
             if (text.toByteArray().size <= PAGE_BYTES) return text
             require(length > 1)
             length /= 2
@@ -131,7 +144,7 @@ internal suspend fun Tracker.phoneReport(q: JSONObject): String {
             days.put((rows[date] ?: Day(date, detailed = false)).wire(s, labels))
         }
         val text = response().put("days", days).put("labels", labels)
-            .put("more", cursor + count < span).put("next", cursor + count).toString()
+            .put("more", cursor + count < span).put("next", cursor + count).tagged(q)
         if (text.toByteArray().size <= PAGE_BYTES) return text
         count /= 2
     }
