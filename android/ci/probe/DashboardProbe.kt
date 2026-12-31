@@ -179,7 +179,18 @@ class DashboardProbe {
             secure(true)
             reveal(hasText(editor) and hasText("23m"))
 
+            // A range outside the protocol budget must drop the previous
+            // report immediately and offer local access without a retry loop.
+            val longer = "${date.minusDays(366)}/$date"
+            check(app.prefs.edit().putString("range", longer).commit())
+            await("connected range guidance") { present(hasText("Connected reports cover up to 366 days", substring = true)) }
+            ui.onNodeWithText(editor).assertDoesNotExist()
+            ui.onNodeWithText("Try again").assertDoesNotExist()
             tab("This phone").assertIsDisplayed().performClick().assertIsSelected()
+            await("local custom range") { present(hasText("Custom")) && present(hasText("Screen time")) }
+            secure(false)
+            check(app.prefs.edit().putString("range", "Yesterday").commit())
+            await("original date") { present(hasText("Yesterday")) && present(hasTextExactly(localTime)) }
             overview("reselected phone", localTime)
             ui.onNodeWithText(editor).assertDoesNotExist()
             secure(false)

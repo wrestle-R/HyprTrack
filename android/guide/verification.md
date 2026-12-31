@@ -32,6 +32,8 @@ On an Android 15 x86_64 emulator the first signed candidate upgraded 1.0 in plac
 
 The [report tests](https://github.com/wrestle-R/HyprTrack/actions/runs/53010681936) passed on a compact Android 10 phone, Android 13 tablet and Android 16 phone. They check shared minutes, partial network coverage, app names that match across devices, the large-text selector, returning from the launcher and dropping an active report after revocation.
 
+The [live dashboard test](https://github.com/wrestle-R/HyprTrack/actions/runs/53026017442) used the Android app’s regular device selector and a Linux peer with its own SQLite fixture. The phone showed 3h 28m, the computer 23m and Combined 3h 33m. The 18m on both screens counted once. The test verified that Android enabled screen capture protection while viewing remote data. Linux revoked access while the report was visible. The app returned to the original phone history, released capture protection and removed the remote app label from the screen. A search for that label in local files, databases, preferences and decrypted pairing settings found no match.
+
 The widget suite renders all seven designs from local fixtures and checks the launcher host, screen-reader labels and two copies with independent settings. A separate Android 15 Pixel Launcher session exercised all 16 combinations of 1–4 rows and columns on Screen time, canceling an edit, changing a goal, and starting and finishing a Focus session. The reminder arrived about 50 seconds late during one run. Alarms are inexact.
 
 ### Android to Linux
@@ -46,6 +48,8 @@ The [connection workflow](../../.github/workflows/android-probe.yml) decodes a g
 | [Encrypted WebSocket](https://github.com/wrestle-R/HyprTrack/actions/runs/53009012482) | 17.22 s | 27.13 / 35.35 ms | 86.21 ms | 62.98 ms | 42 ms |
 
 Each row used an Android 16 emulator and its Linux host on a fresh GitHub runner. Day timings cover 21 warm requests for a 321-byte report. Combined timings cover one read and one unchanged refresh, including the Android overlap calculation. Pairing excludes camera use and a human approval delay. The local route uses the [emulator’s host alias](https://developer.android.com/studio/run/emulator-networking-address) to reach a loopback listener. Public routes disable that listener. The peer test refuses both relays. The WebSocket case deliberately makes direct ICE candidates unusable. Results can change with radio conditions, network topology and relay location.
+
+A [second local run](https://github.com/wrestle-R/HyprTrack/actions/runs/53021300430) paired in 1.20 seconds. Day median and p95 were 7.51 and 13.91 ms. The first combined read took 17.82 ms and the unchanged refresh 7.66 ms. The reply sizes stayed at 532 and 88 bytes.
 
 ### Embedded Tailscale
 

@@ -13,7 +13,7 @@ The desktop companion can run at login. The main dashboard can close. An approve
 
 ## Read a combined day
 
-On **Today**, the big number counts each minute once. If you used a laptop for 8 hours, a phone for 3 hours and both for 1 of those hours, the total is 10 hours. The smaller device totals still show all 8 and 3 hours. Tap a bar to see how much of that hour was phone only, both or desktop only. **Reset** brings back the full breakdown. Change the date range for a longer view.
+On **Today**, the big number counts each minute once. If you used a laptop for 8 hours, a phone for 3 hours and both for 1 of those hours, the total is 10 hours. The smaller device totals still show all 8 and 3 hours. Tap a bar to see how much of that hour was phone only, both or desktop only. **Reset** brings back the full breakdown. Change the date range for a longer view. Connected reports cover up to 366 days at a time. For longer ranges, select **This phone** or compare one year at a time.
 
 **Insights** splits your time into **Together**, **Phone only** and **Desktop only**. Tap a bar or drag across the chart to read an hour or a day. Each app’s percentage refers to screen time on the device named beside it. If either device lacks the intervals needed to check overlap, you’ll see device totals without a combined estimate.
 
