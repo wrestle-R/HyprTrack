@@ -25,6 +25,136 @@ class LiveReportTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.tracker
 
+    private val january = LocalDate.of(2026, 1, 1)
+    private val utc = ZoneId.of("UTC")
+
+    private fun yearPage(q: JSONObject, offerAt: Int? = 0): JSONObject {
+        val cursor = q.getInt("cursor")
+        val count = LocalDate.parse(q.getString("through")).dayOfYear
+        val next = minOf(cursor + 16, count)
+        val compact = q.getString("kind") == "wrapped"
+        val days = JSONArray()
+        for (i in cursor until next) {
+            val rx = when (i) { 0 -> 30L; 16 -> 5_000_000_000L; else -> 0L }
+            val tx = if (i == 32) 20L else 0L
+            val traffic = JSONObject()
+            if (!compact && rx + tx > 0) traffic.put("writer", JSONArray().put(rx).put(tx))
+            days.put(JSONObject().put("date", january.plusDays(i.toLong()).toString())
+                .put("ms", MINUTE).put("hours", JSONArray(List(24) { if (it == 0) MINUTE else 0L }))
+                .put("apps", JSONObject().put("writer", MINUTE)).put("longest", MINUTE)
+                .put("available", true).put("detail", true).put("switches", 0)
+                .put("traffic", traffic).put("rx", rx).put("tx", tx).put("network", rx + tx > 0 || i == 17))
+        }
+        val page = JSONObject().put("v", 1).put("now", System.currentTimeMillis()).put("zone", utc.id)
+            .put("days", days).put("more", next < count).put("next", next)
+            .put("labels", JSONObject().put("writer", if (compact) "writer" else "Writing desk"))
+        if (compact || cursor == offerAt && next < count) page.put("wrappedTotals", true)
+        return page
+    }
+
+    @Test fun onlyWrappedUsesAdvertisedYearTotalsAndKeepsCombinedDays() = runBlocking {
+        val phone = List(34) { i ->
+            val date = january.plusDays(i.toLong())
+            val start = date.start(utc)
+            val traffic = if (i == 16 || i == 18) mapOf("notes" to Transfer(7, 3)) else emptyMap()
+            Day(date, traffic = traffic, networks = if (traffic.isEmpty()) 0 else 1, zoneId = utc.id)
+                .withSessions(listOf(AppSession("notes", start, start + MINUTE)))
+        }
+        val calls = mutableListOf<Pair<String, Int>>()
+        val pages = mutableMapOf<String, JSONObject>()
+        suspend fun read(wrapped: Boolean, count: Int = 34, offerAt: Int? = 0, cached: Boolean = false): LiveReport {
+            calls.clear()
+            if (!cached) pages.clear()
+            val through = phone[count - 1].date
+            return loadPeer(january, through, phone.takeIf { count == 34 }, pages, utc, wrapped) { q ->
+                val kind = q.getString("kind")
+                val cursor = q.getInt("cursor")
+                assertEquals(1, q.getInt("v"))
+                assertEquals(utc.id, q.getString("zone"))
+                if (kind == "intervals") {
+                    val first = LocalDate.parse(q.getString("from"))
+                    assertEquals(0, cursor)
+                    assertEquals(first.plusDays(16).toString(), q.getString("through"))
+                    val spans = JSONArray()
+                    repeat(17) {
+                        val start = first.plusDays(it.toLong()).start(utc)
+                        spans.put(JSONArray().put(start).put(start + MINUTE))
+                    }
+                    return@loadPeer JSONObject().put("v", 1).put("now", System.currentTimeMillis()).put("detail", true)
+                        .put("intervals", spans).put("more", false).put("next", 17)
+                }
+                calls += kind to cursor
+                assertEquals(january.toString(), q.getString("from"))
+                assertEquals(through.toString(), q.getString("through"))
+                val tag = "$kind-$cursor"
+                assertEquals(if (cached) tag else "", q.getString("tag"))
+                if (cached) JSONObject().put("v", 1).put("now", System.currentTimeMillis()).put("unchanged", true)
+                else yearPage(q, offerAt).put("tag", tag)
+            }
+        }
+        read(wrapped = true, count = 1)
+        assertEquals(listOf("day" to 0), calls)
+        read(wrapped = true, count = 31)
+        assertEquals(listOf("summary" to 0, "summary" to 16), calls)
+        val full = read(wrapped = false)
+        val year = listOf("year" to 0, "year" to 16, "year" to 32)
+        assertEquals(year, calls)
+        assertEquals(Transfer(5_000_000_000L, 0), full.desktop[16].traffic["desktop:writer"])
+        assertEquals(full, read(wrapped = true, offerAt = null))
+        assertEquals(year, calls)
+        assertEquals(full, read(wrapped = true, offerAt = 16))
+        assertEquals(year, calls)
+        val compact = read(wrapped = true)
+        assertEquals(listOf("year" to 0, "wrapped" to 16, "wrapped" to 32), calls)
+        assertEquals(compact, read(wrapped = true, cached = true))
+        assertEquals(full.labels, compact.labels)
+        assertEquals("Writing desk", compact.labels["desktop:writer"])
+        assertEquals(full.desktop.first(), compact.desktop.first())
+        assertEquals(4, compact.desktop[17].networks)
+        assertEquals(0, compact.desktop[18].networks)
+        assertTrue(compact.desktop.slice(17..18).all { it.traffic.isEmpty() })
+        assertEquals(Transfer(5_000_000_030L, 20), Report(compact.desktop).bytes)
+        assertEquals(Overlap(34 * MINUTE, 34 * MINUTE, 34 * MINUTE, 34 * MINUTE), compact.overlap)
+        assertEquals(full.series, compact.series)
+        val story = YearStory(Report(compact.days), 2026, compact.labels, overlap = compact.overlap, series = compact.series)
+        assertEquals(Transfer(5_000_000_044L, 26), story.report.bytes)
+        assertEquals(4, story.networkDays)
+        assertEquals(Report(full.days).apps, story.report.apps)
+        fun transfers(report: LiveReport) = report.days.map { it.traffic.values.fold(Transfer(), Transfer::plus) }
+        assertEquals(transfers(full), transfers(compact))
+    }
+
+    @Test fun malformedWrappedPagesFailWithoutRetryingYear() = runBlocking {
+        suspend fun reject(change: (JSONObject, JSONObject) -> Unit) {
+            val calls = mutableListOf<Pair<String, Int>>()
+            val failure = runCatching {
+                loadPeer(january, january.plusDays(33), null, mutableMapOf(), utc, wrapped = true) { q ->
+                    calls += q.getString("kind") to q.getInt("cursor")
+                    val page = yearPage(q)
+                    if (q.getInt("cursor") == 16) change(page, page.getJSONArray("days").getJSONObject(0))
+                    page
+                }
+            }.exceptionOrNull()
+            assertEquals(listOf("year" to 0, "wrapped" to 16), calls)
+            assertTrue(failure is IllegalArgumentException || failure is org.json.JSONException)
+        }
+        reject { page, _ -> page.remove("wrappedTotals") }
+        reject { page, _ -> page.put("wrappedTotals", false) }
+        reject { page, _ -> page.put("wrappedTotals", "true") }
+        reject { page, _ -> page.put("v", 2) }
+        reject { page, _ -> page.put("zone", "Asia/Kolkata") }
+        reject { page, _ -> page.put("next", 31) }
+        reject { _, day -> day.put("network", false) }
+        reject { _, day -> day.remove("available") }
+        reject { _, day -> day.remove("hours") }
+        reject { _, day -> day.remove("tx") }
+        reject { _, day -> day.put("rx", -1) }
+        reject { _, day -> day.put("tx", (1L shl 49) + 1) }
+        reject { _, day -> day.put("rx", 0.5) }
+        reject { _, day -> day.getJSONObject("traffic").put("writer", JSONArray().put(1).put(2)) }
+        reject { _, day -> day.put("ms", MINUTE + 1) }
+    }
+
     @Test fun longRangeChecksEachWindowAcrossMidnightAndTheClockChange() {
         val zone = ZoneId.of("America/New_York")
         val from = LocalDate.of(2026, 10, 16)

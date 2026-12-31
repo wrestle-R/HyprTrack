@@ -45,6 +45,8 @@ Android encrypts the device settings with a Keystore-backed AES-GCM key in app-p
 
 **Combined screen time** merges absolute activity intervals and counts the union once. Android checks each day against the two summaries in the phone’s time zone. For periods over 31 days, the phone requests intervals in groups of at most 20 days to [avoid repeatedly scanning a whole year](../../connect/reports/benchmark.md). If history was summarized, the reported intervals disagree with the totals, or the clocks differ materially, the dashboard withholds the combined duration and overlap. Screen time measures recorded activity. It can include periods when a screen was left on. Two devices with a shared clock error cannot establish absolute accuracy.
 
+**Wrapped** uses the first page of a long report to check whether the desktop can send just daily download and upload totals on later pages. Screen time and app rankings stay intact. Older companions send the full report throughout. Dataflow always requests the per-app network breakdown.
+
 The phone drops remote reports when the screen leaves composition or the connection ends. A disconnected desktop view falls back to local history. The companion clears its phone report on disconnect. Network failure detection takes time. A deliberate Wrapped export is the exception to live-only viewing. Widgets, automatic exports and local storage never use remote reports.
 
 ## Refreshes

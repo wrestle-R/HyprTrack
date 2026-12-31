@@ -21,6 +21,7 @@ import org.json.JSONObject
 
 // Protocol v1 accepts at most one leap year (both dates inclusive).
 private const val CONNECT_RANGE_DAYS = 366
+private const val MAX_TRANSFER_BYTES = 1L shl 49
 
 val LocalOverlap = compositionLocalOf<Overlap?> { null }
 internal val LocalCombinedSeries = compositionLocalOf<List<Overlap>?> { null }
@@ -30,7 +31,14 @@ internal data class LiveReport(
     val desktop: List<Day> = days, val series: List<Overlap>? = null, val phone: List<Day>? = null
 )
 
-private fun JSONObject.desktopDay(date: LocalDate, zone: ZoneId): Day {
+// JSONObject.getLong also accepts strings and truncates fractions.
+private fun JSONObject.boundedCount(key: String, limit: Long): Long {
+    val value = opt(key)
+    require(value is Int || value is Long)
+    return getLong(key).also { require(it in 0..limit) }
+}
+
+private fun JSONObject.desktopDay(date: LocalDate, zone: ZoneId, compact: Boolean): Day {
     require(getString("date") == date.toString())
     val apps = getJSONObject("apps")
     val traffic = getJSONObject("traffic")
@@ -38,26 +46,36 @@ private fun JSONObject.desktopDay(date: LocalDate, zone: ZoneId): Day {
     require(apps.length() <= 13 && traffic.length() <= 11 && hours.length() == 24)
     val limit = date.plusDays(1).start(zone) - date.start(zone)
     fun bounded(ms: Long) = ms.also { require(it in 0..limit) }
+    val network = optBoolean("network")
+    val transfers = if (compact) {
+        require(traffic.length() == 0 && opt("network") is Boolean)
+        require(opt("available") is Boolean && opt("detail") is Boolean)
+        val total = Transfer(boundedCount("rx", MAX_TRANSFER_BYTES), boundedCount("tx", MAX_TRANSFER_BYTES))
+        require(network || total.total == 0L)
+        // Wrapped counts bytes by day. Keep measured zero distinct from missing coverage.
+        if (total.total == 0L) emptyMap() else mapOf("desktop:#other" to total)
+    } else traffic.keys().asSequence().associate {
+        val bytes = traffic.getJSONArray(it)
+        val rx = bytes.getLong(0)
+        val tx = bytes.getLong(1)
+        require(rx in 0..MAX_TRANSFER_BYTES && tx in 0..MAX_TRANSFER_BYTES)
+        desktopId(it) to Transfer(rx, tx)
+    }
     val day = Day(date,
         apps = apps.keys().asSequence().associate { desktopId(it) to bounded(apps.getLong(it)) },
         hours = List(24) { bounded(hours.getLong(it)) },
-        longest = bounded(getLong("longest")), switches = optInt("switches").coerceAtLeast(0),
+        longest = bounded(getLong("longest")),
+        switches = if (compact) boundedCount("switches", Int.MAX_VALUE.toLong()).toInt()
+            else optInt("switches").coerceAtLeast(0),
         detailed = optBoolean("detail") && optBoolean("available",true), zoneId = zone.id,
-        networks = if (optBoolean("network")) 4 else 0,
-        traffic = traffic.keys().asSequence().associate {
-            val bytes = traffic.getJSONArray(it)
-            val rx = bytes.getLong(0)
-            val tx = bytes.getLong(1)
-            require(rx in 0..(1L shl 49) && tx in 0..(1L shl 49))
-            desktopId(it) to Transfer(rx, tx)
-        })
+        networks = if (network) 4 else 0, traffic = transfers)
     require(day.total == bounded(getLong("ms")))
     return day
 }
 
 internal suspend fun loadPeer(
     from: LocalDate, through: LocalDate, phone: List<Day>?, pages: MutableMap<String, JSONObject>,
-    zone: ZoneId = ZoneId.systemDefault(), query: suspend (JSONObject) -> JSONObject
+    zone: ZoneId = ZoneId.systemDefault(), wrapped: Boolean = false, query: suspend (JSONObject) -> JSONObject
 ): LiveReport {
     val count = ChronoUnit.DAYS.between(from, through).toInt() + 1
     require(count in 1..CONNECT_RANGE_DAYS)
@@ -82,23 +100,34 @@ internal suspend fun loadPeer(
     }
     val labels = mutableMapOf<String, String>()
     val rows = mutableListOf<Day>()
-    val kind = when (count) { 1 -> "day"; in 2..31 -> "summary"; else -> "year" }
+    var kind = when (count) { 1 -> "day"; in 2..31 -> "summary"; else -> "year" }
     while (rows.size < count) {
-        val page = fetch(kind, rows.size)
+        val cursor = rows.size
+        val compact = kind == "wrapped"
+        val page = fetch(kind, cursor)
         require(page.getString("zone") == zone.id)
+        if (compact) require(page.opt("wrappedTotals") == true)
         val days = page.getJSONArray("days")
         require(days.length() in 1..(count - rows.size))
         val names = page.optJSONObject("labels")
         repeat(days.length()) { i ->
-            val row = days.getJSONObject(i).desktopDay(from.plusDays(rows.size.toLong()), zone)
+            val row = days.getJSONObject(i).desktopDay(from.plusDays(rows.size.toLong()), zone, compact)
             rows.add(row)
-            for (app in row.apps.keys + row.traffic.keys) {
+            val ids = if (compact) row.apps.keys else row.apps.keys + row.traffic.keys
+            for (app in ids) {
                 val raw = app.removePrefix("desktop:")
+                // The first page can name an app from traffic that later pages omit.
+                if (compact && app in labels && (names == null || names.optString(raw, raw) == raw)) continue
                 labels[app] = desktopLabel(raw, names)
             }
         }
         require(page.getBoolean("more") == (rows.size < count))
         if (rows.size < count || page.has("next")) require(page.getInt("next") == rows.size)
+        if (wrapped && kind == "year" && cursor == 0 && rows.size < count) {
+            val offer = page.opt("wrappedTotals")
+            require(offer == null || offer is Boolean)
+            if (offer == true) kind = "wrapped"
+        }
     }
     if (phone == null) return LiveReport(rows, labels, null)
     val local = phone.associateBy { it.date }
@@ -229,7 +258,9 @@ internal suspend fun loadPeer(
                     }.onStart { emit(false) }.collectLatest { manual ->
                         try {
                             val report = withContext(Dispatchers.IO) {
-                                loadPeer(from, through, rows, pages) { request -> Connect.query(selected.id, request) }
+                                loadPeer(from, through, rows, pages, wrapped = year != null) { request ->
+                                    Connect.query(selected.id, request)
+                                }
                             }
                             withContext(Dispatchers.Main.immediate) {
                                 live = report
