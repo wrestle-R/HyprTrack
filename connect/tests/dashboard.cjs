@@ -7,7 +7,7 @@ let stage = 'launch'
 async function test() {
   const browser = await chromium.launch({executablePath: process.env.CONNECT_CHROMIUM || undefined})
   try {
-    const page = await browser.newPage({viewport: {width: 1200, height: 860}})
+    const page = await browser.newPage({timezoneId: 'Asia/Kolkata', viewport: {width: 1200, height: 860}})
     page.setDefaultTimeout(6000)
     let errors = 0
     page.on('pageerror', () => errors++)
@@ -15,16 +15,28 @@ async function test() {
     const launch = fs.readFileSync(0, 'utf8')
     const base = new URL(launch).origin
     const requests = []
-    await page.route('**/*', route => {
+    const reports = []
+    let alter
+    await page.route('**/*', async route => {
       const url = new URL(route.request().url())
       if (url.origin !== base) return route.abort()
       requests.push(url.pathname)
+      if (url.pathname === '/api') {
+        const {op, request} = route.request().postDataJSON()
+        if (op === 'query' || op === 'localReport') {
+          const {kind, cursor, tag} = JSON.parse(request)
+          reports.push({op, kind, cursor, tagged: !!tag})
+          if (alter) return alter(route, op, kind)
+        }
+      }
       return route.continue()
     })
     const click = name => page.getByRole('button', {name, exact: true}).click()
     const capture = async name => {
       await page.evaluate(() => document.fonts.ready)
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll('.tick:not([hidden]), .metric small .marked, .app-row strong')]
+        .every(el => el.clientHeight <= parseFloat(getComputedStyle(el).fontSize) * 1.5)), true)
       if (process.env.CONNECT_SHOTS) await page.screenshot({fullPage: true, path: process.env.CONNECT_SHOTS + '/' + name + '.png'})
     }
     await page.goto(launch)
@@ -62,13 +74,208 @@ async function test() {
     await page.emulateMedia({colorScheme: 'dark'})
     await page.setViewportSize({width: 360, height: 740})
     await capture('month')
+    assert.ok(reports.every(r => r.op === 'query' && r.kind !== 'intervals'))
+
+    stage = 'combined day'
+    await page.setViewportSize({width: 1200, height: 860})
+    await page.emulateMedia({colorScheme: 'light'})
+    await page.locator('#range').selectOption('1')
+    await page.locator('#date').fill('2025-01-15')
+    await page.locator('.plot').waitFor()
+    await click('Combined')
+    const totals = async expected => {
+      await page.locator('.metric').first().waitFor()
+      assert.deepEqual(await page.locator('.metric strong').allTextContents(), expected)
+    }
+    const day = ['8 h 40 min', '3 h 5 min', '6 h 30 min', '55 min']
+    await totals(day)
+    assert.equal(await page.locator('#combined').getAttribute('aria-pressed'), 'true')
+    assert.equal(await page.locator('.bucket').count(), 24)
+    assert.equal(await page.locator('.split').getAttribute('aria-label'), 'Phone only 2 h 10 min, Both 55 min, Desktop only 5 h 35 min')
+    assert.equal(await page.locator('.network-total strong').textContent(), '808.0 MiB')
+    assert.match(await page.locator('.app-row').filter({hasText:'Editor'}).textContent(), /Desktop3 h 55 min/)
+    assert.match(await page.locator('.app-row').filter({hasText:'Library'}).textContent(), /Phone1 h 55 min/)
+    assert.equal(await page.locator('#report b').count(), 0)
+    stage = 'selected hour'
+    const current = page.locator('.bucket[aria-pressed=true]')
+    const selected = page.locator('.comparison')
+    await page.locator('.bucket').nth(16).click()
+    assert.match(await current.getAttribute('aria-label'), /16:00 to 17:00/)
+    assert.equal(await selected.locator('h3').textContent(), '16:00 to 17:00')
+    assert.deepEqual(await selected.locator('strong').allTextContents(), ['40 min', '10 min', '15 min', '15 min'])
+    await capture('combined')
+    await page.keyboard.press('ArrowLeft')
+    assert.match(await current.getAttribute('aria-label'), /15:00 to 16:00/)
+    assert.deepEqual(await selected.locator('strong').allTextContents(), ['1 h', '0 min', '0 min', '1 h'])
+    await page.locator('.bucket').nth(9).hover()
+    assert.deepEqual(await selected.locator('strong').allTextContents(), ['1 h', '0 min', '20 min', '40 min'])
+    stage = 'combined pagination'
+    await page.locator('#range').selectOption('7')
+    await totals(['59 h 30 min', '22 h 45 min', '43 h 10 min', '6 h 25 min'])
+    for (const op of ['query', 'localReport']) {
+      for (const kind of ['summary', 'intervals']) {
+        assert.ok(reports.some(r => r.op === op && r.kind === kind && r.cursor > 0))
+      }
+    }
+    await page.locator('.bucket').last().click()
+    assert.deepEqual(await selected.locator('strong').allTextContents(), ['8 h 40 min', '2 h 10 min', '55 min', '5 h 35 min'])
+    await capture('combined-week')
+    await page.locator('#range').selectOption('30')
+    await totals(['255 h', '97 h 30 min', '185 h', '27 h 30 min'])
+    assert.equal(await page.locator('.bucket').count(), 30)
+    await page.emulateMedia({colorScheme: 'dark'})
+    await page.setViewportSize({width: 360, height: 740})
+    await capture('combined-month')
+    await page.setViewportSize({width: 320, height: 740})
+    await capture('combined-month-320')
+    await page.setViewportSize({width: 360, height: 740})
+    await page.locator('#range').selectOption('1')
+    await totals(day)
+    await capture('combined-mobile')
+    for (const width of [320, 680, 768, 1024]) {
+      await page.setViewportSize({width, height: 740})
+      await capture('combined-' + width)
+    }
+    await page.setViewportSize({width: 360, height: 740})
     stage = 'offline cleanup'
     process.stdout.write('offline\n')
     await page.locator('#availability').filter({hasText:'offline'}).waitFor()
+    assert.equal(await page.locator('#combined').isDisabled(), true)
     assert.equal(await page.locator('#report').textContent(), '')
     assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0)
+    reports.length = 0
     process.stdout.write('online\n')
+    await totals(day)
+    assert.ok(reports.every(r => !r.tagged))
+    // Inject bad responses only after exercising real, paired report pages.
+    const changeReply = mutate => async (route, op, kind) => {
+      const response = await route.fetch()
+      const json = await response.json()
+      mutate(json, op, kind)
+      await route.fulfill({response, json})
+    }
+    const retry = async mutate => {
+      alter = undefined
+      await click('Phone')
+      await page.locator('.plot').waitFor()
+      assert.equal(await page.locator('.metric').count(), 0)
+      reports.length = 0
+      alter = mutate && changeReply(mutate)
+      await click('Combined')
+    }
+    stage = 'missing history and network coverage'
+    await retry((reply, op, kind) => {
+      if (op === 'localReport' && kind === 'day') Object.assign(reply.days[0], {ms:0, detail:false, network:false})
+    })
+    await totals(['Unavailable', day[1], 'Unavailable', 'Unavailable'])
+    assert.equal(await page.locator('.network-total strong').textContent(), '110.0 MiB')
+    assert.match(await page.locator('.network').textContent(), /Partial coverage/)
+    assert.ok(!reports.some(r => r.kind === 'intervals'))
+    await capture('combined-missing')
+    stage = 'daily totals without detail'
+    await retry((reply, op, kind) => {
+      if (op === 'query' && kind === 'day') reply.days[0].detail = false
+    })
+    const unknown = ['Unavailable', day[1], day[2], 'Unavailable']
+    await totals(unknown)
+    assert.ok(!reports.some(r => r.kind === 'intervals'))
+    stage = 'missing intervals'
+    await retry((reply, op, kind) => {
+      if (op === 'query' && kind === 'intervals') reply.detail = false
+    })
+    await totals(unknown)
+    assert.equal(await page.locator('.bucket').count(), 0)
+    stage = 'day and interval totals disagree'
+    await retry((reply, op, kind) => {
+      if (op === 'localReport' && kind === 'intervals') reply.intervals[0][1]--
+    })
+    await totals(unknown)
+    assert.match(await page.locator('.explanation').textContent(), /daily totals/)
+    stage = 'non-advancing cursor'
+    await retry((reply, op, kind) => {
+      if (op === 'localReport' && kind === 'intervals') Object.assign(reply, {more:true, next:0})
+    })
+    await page.locator('#availability').filter({hasText:'retry'}).waitFor()
+    assert.equal(await page.locator('#report').textContent(), '')
+    stage = 'overlapping samples on the same device'
+    await retry((reply, op, kind) => {
+      if (op === 'query' && kind === 'intervals') {
+        reply.intervals.push(reply.intervals[0])
+        reply.next++
+      }
+    })
+    await totals(day)
+    stage = 'hidden report cleanup'
+    const hide = value => page.evaluate(hidden => {
+      if (hidden) Object.defineProperty(document, 'hidden', {configurable:true, value:true})
+      else delete document.hidden
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, value)
+    alter = undefined
+    await hide(true)
+    assert.equal(await page.locator('#report').textContent(), '')
+    reports.length = 0
+    await hide(false)
+    await totals(day)
+    assert.ok(reports.every(r => !r.tagged))
+    stage = 'cancel a pending desktop request when hidden'
+    await click('Phone')
     await page.locator('.plot').waitFor()
+    let release
+    const held = new Promise(resolve => { release = resolve })
+    alter = async (route, op, kind) => {
+      if (op === 'localReport' && kind === 'intervals') await held
+      await route.continue()
+    }
+    const pending = page.waitForRequest(request => {
+      if (new URL(request.url()).pathname !== '/api') return false
+      const body = request.postDataJSON()
+      return body.op === 'localReport' && JSON.parse(body.request).kind === 'intervals'
+    })
+    await click('Combined')
+    const inFlight = await pending
+    const cancelled = page.waitForEvent('requestfailed', request => request === inFlight)
+    await hide(true)
+    release()
+    await cancelled
+    assert.equal(await page.locator('#report').textContent(), '')
+    alter = undefined
+    reports.length = 0
+    await hide(false)
+    await totals(day)
+    assert.ok(reports.every(r => !r.tagged))
+    stage = 'fresh clock on unchanged pages'
+    reports.length = 0
+    alter = changeReply((reply, op) => {
+      if (op === 'query' && reply.unchanged) reply.now -= 60000
+    })
+    await page.locator('.explanation').filter({hasText:'clocks'}).waitFor({timeout:22000})
+    await totals(unknown)
+    assert.ok(reports.some(r => r.op === 'localReport' && r.tagged))
+    assert.ok(reports.some(r => r.op === 'query' && r.tagged))
+    assert.ok(!reports.some(r => r.kind === 'intervals'))
+    stage = 'partial range and network coverage'
+    alter = changeReply((reply, op, kind) => {
+      if (op === 'query' && kind === 'summary' && reply.days[0].date === '2025-01-09') {
+        Object.assign(reply.days[0], {available:false, network:false})
+      }
+    })
+    reports.length = 0
+    await page.locator('#range').selectOption('7')
+    await totals(['Unavailable', '19 h 20 min', '43 h 10 min', 'Unavailable'])
+    assert.match(await page.locator('.metric').nth(1).textContent(), /6 of 7 days/)
+    assert.match(await page.locator('.network').textContent(), /6 of 7 days/)
+    assert.ok(!reports.some(r => r.kind === 'intervals'))
+    stage = 'equal range totals with mismatched days'
+    await retry((reply, op, kind) => {
+      if (op === 'query' && kind === 'summary') {
+        reply.days[0].ms += 60000
+        reply.days[1].ms -= 60000
+      }
+    })
+    await totals(['Unavailable', '22 h 45 min', '43 h 10 min', 'Unavailable'])
+    assert.match(await page.locator('.explanation').textContent(), /daily totals/)
+    alter = undefined
     stage = 'device controls'
     await click('Back to devices')
     assert.equal(await page.locator('#report').textContent(), '')

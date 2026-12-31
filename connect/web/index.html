@@ -6,6 +6,7 @@
   <title>HyprTrack Connect</title>
   <link rel="icon" href="/hyprtrack.svg">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/combined.css">
   <script type="module" src="/dashboard.js"></script>
 </head>
 <body>
@@ -84,21 +85,37 @@
       </section>
     </div>
     <section id="view" hidden aria-labelledby="phone">
-      <button id="back">Back to devices</button>
-      <div class="row title">
-        <h2 id="phone" tabindex="-1"></h2>
+      <div class="row report-heading">
+        <div class="title">
+          <button id="back" aria-label="Back to devices" title="Back to devices">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+          </button>
+          <h2 id="phone" tabindex="-1"></h2>
+        </div>
+        <p id="availability" role="status"></p>
+      </div>
+      <fieldset id="controls" aria-label="Activity report">
+        <div class="switch" role="group" aria-label="Devices">
+          <button id="phoneOnly" aria-pressed="true" aria-controls="report">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 19h2"/></svg>
+            Phone
+          </button>
+          <button id="combined" aria-pressed="false" aria-controls="report">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 16h10a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v1m11 10v4m-3 0h7"/><rect x="2" y="9" width="7" height="12" rx="1.5"/></svg>
+            Combined
+          </button>
+        </div>
         <div class="actions">
-          <select id="range" aria-label="Phone report period">
+          <select id="range" aria-label="Report period">
             <option value="1">Day</option>
             <option value="7">7 days</option>
             <option value="30">30 days</option>
           </select>
-          <input id="date" type="date" aria-label="Last day">
+          <input id="date" type="date" min="1970-01-01" aria-label="Last day">
           <button id="today">Today</button>
         </div>
-      </div>
-      <p id="availability" role="status"></p>
-      <div id="report"></div>
+      </fieldset>
+      <div id="report" class="ht-pair"></div>
     </section>
     <dialog id="dialog">
       <form id="edit" autocomplete="off">

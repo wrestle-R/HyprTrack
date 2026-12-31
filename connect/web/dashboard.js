@@ -1,11 +1,14 @@
-import {el, fetchReport, today} from './report.js'
+import {el, renderPhone} from './report.js'
+import {fetchReport, today, zone} from './data.js'
+import {renderCombined} from './combined.js'
 
 const $ = id => document.getElementById(id)
 const modes = {off: 'Off', local: 'Local network only', tailscale: 'Tailscale', direct: 'Direct internet'}
 const expired = 'Open Connect again from HyprTrack Settings to start a private session.'
 let token, state, watch, selected, report, refreshTimer, codeTimer
 // One selected report only. Destroy every page on leave, failure or disconnect.
-const pages = new Map()
+let pages = new Map()
+let combined = false
 let interval = 15000
 let busy = false
 let editing
@@ -65,9 +68,11 @@ function clearReport(message = '') {
   pages.clear()
   interval = 15000
   clearTimeout(refreshTimer)
+  refreshTimer = undefined
   report?.abort()
   report = undefined
   $('report').replaceChildren()
+  $('availability').className = ''
   $('availability').textContent = message
 }
 
@@ -79,22 +84,37 @@ function leavePhone() {
   $('setup').hidden = false
 }
 
+function setView(both) {
+  combined = both
+  $('combined').setAttribute('aria-pressed', String(both))
+  $('phoneOnly').setAttribute('aria-pressed', String(!both))
+  const device = state.devices.find(d => d.id === selected)
+  $('phone').textContent = both ? device.name + ' + ' + state.name : device.name
+}
+
 function openPhone(device) {
   selected = device.id
   $('setup').hidden = true
   $('view').hidden = false
   $('range').value = '1'
-  $('phone').textContent = device.name
+  $('controls').disabled = false
+  setView(false)
   $('phone').focus()
   followToday = true
   refresh(true)
 }
 
 async function refresh(reset = false) {
-  if (reset) clearReport('Reading the phone…')
-  if (document.hidden || !selected || report) return
-  $('date').max = today()
-  if (followToday) $('date').value = today()
+  if (document.hidden || !selected || $('controls').disabled) return
+  const current = today()
+  if (reset || (followToday && $('date').value !== current)) {
+    clearReport(combined ? 'Reading both devices…' : 'Reading the phone…')
+  }
+  if (report) return
+  const count = Number($('range').value)
+  $('date').min = '1970-01-' + String(count).padStart(2, '0')
+  $('date').max = current
+  if (followToday) $('date').value = current
   if (!$('date').value || !$('date').checkValidity()) {
     clearReport('Choose a date up to today.')
     return
@@ -102,18 +122,35 @@ async function refresh(reset = false) {
   const controller = new AbortController()
   report = controller
   try {
-    const {content, changed} = await fetchReport(call, selected, Number($('range').value), $('date').value, controller.signal, pages)
+    const result = await fetchReport(call, selected, count, $('date').value,
+      controller.signal, pages, combined)
     if (controller.signal.aborted || document.hidden) return
-    if (changed || !$('report').hasChildNodes()) $('report').replaceChildren(content)
+    const {phone, changed, next} = result
+    pages = next
+    const target = $('report')
+    if (changed || !target.hasChildNodes()) {
+      const selectedBar = target.querySelector('.bucket[aria-pressed="true"]')
+      const focused = selectedBar && document.activeElement === selectedBar
+      const expanded = target.querySelector('details[open]')
+      target.replaceChildren(combined ? renderCombined(result, selectedBar?.dataset.start) :
+        renderPhone(phone.days, phone.labels))
+      const more = target.querySelector('details')
+      if (expanded && more) more.open = true
+      if (focused) target.querySelector('.bucket[aria-pressed="true"]')?.focus({preventScroll: true})
+    }
     interval = changed ? 15000 : Math.min(120000, interval * 2)
-    $('availability').textContent = 'Live from Android · ' + Intl.DateTimeFormat().resolvedOptions().timeZone +
-      ' · Updated ' + new Date().toLocaleTimeString()
+    $('availability').className = 'online'
+    $('availability').textContent = (combined ? 'Both online' : 'Live from Android') + ' · ' + zone +
+      ' · Updated ' + new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', hourCycle:'h23'})
   } catch (error) {
     if (controller.signal.aborted) return
+    controller.abort()
     pages.clear()
     interval = Math.min(120000, interval * 2)
     $('report').replaceChildren()
+    $('availability').className = ''
     $('availability').textContent = error.message === 'version' ? 'Update HyprTrack on both devices to read this report.' :
+      combined ? 'Couldn’t read both reports. Check that both devices are online. Connect will retry automatically.' :
       'The phone is unavailable. Open HyprTrack on the phone. Connect will retry automatically.'
   } finally {
     if (report === controller) {
@@ -208,11 +245,12 @@ function render(next) {
   const active = next.devices.find(d => d.id === selected)
   if (selected && !active) leavePhone()
   if (selected) {
-    $('phone').textContent = active.name
-    if (modeChanged || !active.online || active.paused || next.mode === 'off') {
-      clearReport('Phone offline. Activity will return when it reconnects.')
-    }
-    if (active.online && !active.paused && next.mode !== 'off' && !report && !$('report').hasChildNodes()) refresh(true)
+    const prior = previous?.devices.find(d => d.id === selected)
+    const reconnected = prior?.lastConnected !== active.lastConnected || prior?.route !== active.route
+    setView(combined)
+    $('controls').disabled = !active.online || active.paused || next.mode === 'off'
+    if ($('controls').disabled) clearReport('Phone offline. Activity will return when it reconnects.')
+    else if (modeChanged || reconnected || (!report && !refreshTimer && !$('report').hasChildNodes())) refresh(true)
   }
   $('setup').hidden = !!selected
 }
@@ -281,12 +319,15 @@ $('edit').onsubmit = event => {
   change(editing)
 }
 $('back').onclick = leavePhone
+$('phoneOnly').onclick = () => { if (combined) { setView(false); refresh(true) } }
+$('combined').onclick = () => { if (!combined) { setView(true); refresh(true) } }
 $('date').onchange = () => {followToday = false; refresh(true)}
 $('today').onclick = () => {followToday = true; refresh(true)}
 $('range').onchange = () => refresh(true)
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     watch?.abort()
+    $('controls').disabled = true
     clearReport()
     hideCode()
   } else monitor()

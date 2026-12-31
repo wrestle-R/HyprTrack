@@ -1,17 +1,11 @@
-// Nothing in this module survives a change of phone, tab visibility or route.
-const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-const dayKey = date => date.toISOString().slice(0, 10)
-export const today = () => new Intl.DateTimeFormat('sv-SE', {
-  timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit'
-}).format(new Date())
-
-function duration(ms) {
+export function duration(ms) {
   const minutes = Math.floor(ms / 60000)
   if (!minutes) return ms > 0 ? '<1 min' : '0 min'
-  return minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + ' h ' + minutes % 60 + ' min'
+  if (minutes < 60) return minutes + ' min'
+  return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '')
 }
 
-function bytes(value) {
+export function bytes(value) {
   const unit = Math.min(4, Math.floor(Math.log(Math.max(1, value)) / Math.log(1024)))
   return (value / 1024 ** unit).toFixed(unit ? 1 : 0) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][unit]
 }
@@ -89,7 +83,7 @@ function ranking(title, days, labels, key) {
   return section
 }
 
-function render(days, labels) {
+export function renderPhone(days, labels) {
   const fragment = document.createDocumentFragment()
   const totals = el('div', '', 'totals')
   const sum = key => days.reduce((n, d) => n + (d[key] || 0), 0)
@@ -121,41 +115,4 @@ function render(days, labels) {
   fragment.append(rankings)
   if (days.length > 1) fragment.append(el('p', 'The phone groups apps outside each day’s top results under Other apps.', 'note'))
   return fragment
-}
-
-export async function fetchReport(call, id, count, through, signal, pages) {
-  const start = new Date(through + 'T00:00:00Z')
-  start.setUTCDate(start.getUTCDate() - count + 1)
-  const from = dayKey(start)
-  const days = []
-  const labels = new Map()
-  let cursor = 0
-  let changed = false
-  const next = new Map()
-  do {
-    const key = [id, from, through, cursor].join('/')
-    const cached = pages.get(key)
-    const request = JSON.stringify({v: 1, kind: count === 1 ? 'day' : 'summary', from, through, zone, cursor, tag: cached?.tag || ''})
-    const reply = await call({op: 'query', id, request}, signal)
-    if (signal.aborted || reply.v !== 1) throw new Error('version')
-    const result = reply.unchanged === true ? cached : reply
-    if (!result) throw new Error()
-    if (result !== cached) changed = true
-    if (result.tag) next.set(key, result)
-    if (result.v !== 1) throw new Error('version')
-    if (!Array.isArray(result.days) || !result.days.length || days.length + result.days.length > count) throw new Error()
-    for (const day of result.days) {
-      if (day.date !== dayKey(start) || !Number.isFinite(day.ms) || day.ms < 0) throw new Error()
-      days.push(day)
-      start.setUTCDate(start.getUTCDate() + 1)
-    }
-    for (const [key, value] of Object.entries(result.labels || {})) labels.set(key, value)
-    if (!result.more) break
-    if (result.next !== days.length || days.length >= count) throw new Error()
-    cursor = result.next
-  } while (!signal.aborted)
-  if (signal.aborted || days.length !== count) throw new Error()
-  pages.clear()
-  for (const [key, value] of next) pages.set(key, value)
-  return {content: render(days, labels), changed}
 }

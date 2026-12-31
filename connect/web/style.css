@@ -71,8 +71,6 @@ details p{margin-top:.75rem}
 dialog{max-width:min(27rem,92vw);border:1px solid var(--line);padding:1.5rem;border-radius:1rem}
 dialog::backdrop{background:#13151b88}
 #name{width:100%;margin-bottom:1rem}
-.title{margin-block:1.5rem}
-#availability{margin-bottom:1rem}
 .totals,.rankings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(11rem,100%),1fr));gap:1rem}
 .totals{padding:1.25rem;border-radius:1rem;background:var(--muted)}
 .totals strong{display:block;font-size:1.65rem;margin-top:.35rem}
@@ -101,6 +99,39 @@ dialog::backdrop{background:#13151b88}
   #code{max-width:22rem;margin:auto}
   .totals{grid-template-columns:repeat(2,minmax(0,1fr));padding:1rem}
   .totals strong{font-size:1.3rem}
-  .title .actions{gap:.4rem}
-  .title :is(select,input,button){padding-inline:.45rem;font-size:.9rem}
+}
+
+/* Live reports */
+#view {
+  --phone:#e07830; --shared:#7863c2; --desktop:#188c81;
+  --highlight:#e8ebf0;
+  font-variant-numeric:tabular-nums;
+}
+@media(prefers-color-scheme:dark){
+  #view{--phone:#ff9e59;--shared:#a18ae8;--desktop:#48c6b5;--highlight:#383b42}
+}
+.report-heading .title{flex-wrap:nowrap;min-width:0}
+#back{display:grid;place-items:center;flex:none;padding:.55rem}
+#view button:not(.bucket) svg{width:1.25rem;height:1.25rem;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#availability{font-size:.92rem;text-wrap:balance}
+#availability.online::before{content:"";display:inline-block;background:currentColor;width:.5rem;height:.5rem;border-radius:50%;margin:0 .4rem .1rem 0}
+#controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.85rem;padding:1.25rem 0}
+.switch{display:flex;gap:.2rem;padding:.2rem;border-radius:.8rem;background:var(--muted)}
+.switch button{display:flex;align-items:center;justify-content:center;gap:.5rem;min-height:2.3rem;background:transparent;border-color:transparent;color:var(--sub)}
+.switch button:enabled:hover{color:var(--ink);border-color:var(--line)}
+.switch button[aria-pressed=true]{background:var(--ink);color:var(--page)}
+.switch button[aria-pressed=true]:enabled:hover{color:var(--page)}
+#controls:disabled{opacity:.65}
+#controls .actions{gap:.5rem}
+#controls .actions>*{height:2.7rem}
+#controls :is(input,select){line-height:1.25}
+main:has(#view:not([hidden])){padding-block:clamp(1.25rem,2.4vw,2rem)}
+@media(max-width:665px){
+  .switch,#controls .actions{width:100%}
+  .switch button,#date{flex:1}
+  #controls .actions>*{padding-inline:.45rem;font-size:.92rem}
+  #controls .actions{gap:.35rem;flex-wrap:nowrap}
+}
+@media(max-width:440px){
+  #availability{font-size:.84rem}
 }
