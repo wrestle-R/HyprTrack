@@ -16,5 +16,18 @@ on_exit() {
     exit "$result"
 }
 trap on_exit EXIT
+# Compare the built-in 3-button navigation mode on the disposable API
+# 37 image. Keep both the launcher and System UI enabled during tests.
+if [[ "${TEST_DISPLAY:-}" == buttons ]]; then
+    [[ "$EXPECTED_API" == 37 && "$(adb shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]]
+    adb shell cmd overlay list | grep navbar || true
+    adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
+    for i in {1..20}; do
+        if [[ "$(adb shell settings get secure navigation_mode | tr -d '\r')" == 0 ]]; then break; fi
+        sleep 1
+    done
+    adb shell cmd overlay list | grep -F '[x] com.android.internal.systemui.navbar.threebutton'
+    [[ "$(adb shell settings get secure navigation_mode | tr -d '\r')" == 0 ]]
+fi
 sha256sum packages/debug/*.apk packages/androidTest/debug/*.apk | tee evidence/build.txt
 timeout -k 10 780 bash -x ci/emulator-tests.sh

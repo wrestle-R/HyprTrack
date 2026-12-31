@@ -21,9 +21,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        display: ${{ fromJSON(inputs.api == '37' && '["allocator","keys"]' || '["standard"]') }}
+        display: ${{ fromJSON(inputs.api == '37' && '["buttons","gles"]' || '["standard"]') }}
     env:
       EXPECTED_API: ${{ inputs.api }}
+      TEST_DISPLAY: ${{ matrix.display }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -60,7 +61,7 @@ jobs:
         uses: android-actions/setup-android@v4
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
-          api-level: ${{ matrix.display == 'allocator' && '37.2' || matrix.display == 'keys' && '37.0' || inputs.api }}
+          api-level: ${{ inputs.api == '37' && '37.2' || inputs.api }}
           target: ${{ inputs.api == '29' && 'default' || inputs.api == '37' && 'google_apis_ps16k' || 'google_apis' }}
           profile: ${{ inputs.api == '29' && 'pixel_2' || inputs.api == '33' && 'pixel_c' || 'pixel_6' }}
           arch: x86_64
@@ -68,7 +69,7 @@ jobs:
           emulator-boot-timeout: 360
           disable-animations: true
           # The 37.0 system image aborted SurfaceFlinger during navigation bar sampling.
-          emulator-options: -no-window -gpu ${{ matrix.display == 'allocator' && 'swiftshader -feature -HasSharedSlotsHostMemoryAllocator' || matrix.display == 'keys' && 'swiftshader -prop qemu.hw.mainkeys=1' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -camera-back none -skin ${{ inputs.api == '29' && '720x1280' || inputs.api == '33' && '1920x1200' || inputs.api == '37' && '1840x2208' || '1080x2400' }} -dpi-device ${{ inputs.api == '29' && '320' || inputs.api == '33' && '240' || '420' }}
+          emulator-options: -no-window -gpu ${{ matrix.display == 'gles' && 'swiftshader -feature -Vulkan' || matrix.display == 'buttons' && 'swiftshader' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -camera-back none -skin ${{ inputs.api == '29' && '720x1280' || inputs.api == '33' && '1920x1200' || inputs.api == '37' && '1840x2208' || '1080x2400' }} -dpi-device ${{ inputs.api == '29' && '320' || inputs.api == '33' && '240' || '420' }}
           script: cd android && bash ci/probe/recheck.sh
       - uses: actions/upload-artifact@v4
         if: always()
