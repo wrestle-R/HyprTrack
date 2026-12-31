@@ -14,6 +14,8 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.core.os.BundleCompat
@@ -58,8 +60,18 @@ fun duration(ms: Long): String {
 fun clock(ms: Long): String = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
     .format(DateTimeFormatter.ofPattern("h:mm a"))
 
+// Android can clear a provider's RemoteViews without changing its options or data.
+// A running Glance session otherwise has no change to publish for that request.
+private val launcherUpdates by lazy { WidgetKind.entries.associateWith { mutableIntStateOf(0) } }
+
 abstract class HomeWidget : GlanceAppWidgetReceiver() {
-    override val glanceAppWidget: GlanceAppWidget get() = UsageWidget(WidgetKind.entries.first { it.provider == javaClass })
+    private val kind = WidgetKind.entries.first { it.provider == javaClass }
+    override val glanceAppWidget: GlanceAppWidget get() = UsageWidget(kind)
+
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        launcherUpdates.getValue(kind).intValue++
+        super.onUpdate(context, appWidgetManager, appWidgetIds)
+    }
 
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
@@ -174,7 +186,10 @@ internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
                 val h = size.height.value.takeIf { it > 0 } ?: 152f
                 app.widgetViews(number, reading, look, settings, icons, w, h, alternatives)
             }
-            AndroidRemoteViews(views, GlanceModifier.fillMaxSize().appWidgetBackground())
+            // Reattach the cached layout on a launcher request without redrawing its bitmap.
+            key(launcherUpdates.getValue(kind).intValue) {
+                AndroidRemoteViews(views, GlanceModifier.fillMaxSize().appWidgetBackground())
+            }
         }
     }
 }
