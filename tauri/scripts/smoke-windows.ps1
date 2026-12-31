@@ -63,17 +63,25 @@ import sqlite3
 import sys
 
 try:
-    with contextlib.closing(sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro")) as db:
+    with contextlib.closing(sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True)) as db:
         coverage = db.execute(
-            "SELECT COALESCE(MAX(ended_at), 0), COALESCE(SUM(ended_at-started_at), 0) FROM network_coverage"
+            "SELECT COALESCE(MAX(ended_at), 0), COALESCE(SUM(ended_at-started_at), 0), COUNT(*) FROM network_coverage"
         ).fetchone()
         activity = db.execute(
-            "SELECT COALESCE(MAX(id), 0) FROM activity_samples WHERE lower(window_title) LIKE '%hyprtrack desktop%'"
-        ).fetchone()[0]
-        print(json.dumps(dict(end=coverage[0], seconds=coverage[1], activity=activity,
-                              integrity=db.execute("PRAGMA integrity_check").fetchall() == [("ok",)])))
-except sqlite3.OperationalError:
-    print('{"end":0,"seconds":0,"activity":0,"integrity":false}')
+            "SELECT COALESCE(MAX(id), 0), COUNT(*) FROM activity_samples "
+            "WHERE lower(app_class) = 'hyprtrack-desktop' AND lower(trim(window_title)) = 'hyprtrack desktop app'"
+        ).fetchone()
+        total = db.execute("SELECT COUNT(*) FROM activity_samples").fetchone()[0]
+        status = db.execute("SELECT COUNT(*), COALESCE(MAX(updated_at), 0) FROM network_status").fetchone()
+        print(json.dumps(dict(end=coverage[0], seconds=coverage[1], coverage=coverage[2],
+                              activity=activity[0], dashboard_rows=activity[1], activity_rows=total,
+                              network_status_rows=status[0], network_status_updated_at=status[1],
+                              integrity=db.execute("PRAGMA integrity_check").fetchall() == [("ok",)],
+                              sqlite_error=0)))
+except sqlite3.Error as error:
+    print(json.dumps(dict(end=0, seconds=0, coverage=0, activity=0, dashboard_rows=0,
+                          activity_rows=0, network_status_rows=0, network_status_updated_at=0,
+                          integrity=False, sqlite_error=getattr(error, "sqlite_errorcode", -1))))
 '@ | python - $db
     if ($LASTEXITCODE -ne 0) { throw 'Could not query smoke database' }
     $result | ConvertFrom-Json
@@ -136,11 +144,20 @@ print(int(bool(focus and focus[1].casefold() == "hyprtrack-desktop")))
     if ((Get-RunCommand) -ne $savedCommand) {
         throw 'Repeated enable changed the Run value'
     }
-    Wait-For 'fresh network coverage and foreground activity when available' {
-        $state = Get-DatabaseState
-        $state.integrity -and $state.seconds -gt $before.seconds -and
-            $state.end -gt $before.end -and (!$foreground -or $state.activity -gt $before.activity)
-    } 120
+    try {
+        Wait-For 'fresh network coverage and foreground activity when available' {
+            $state = Get-DatabaseState
+            if ($foreground -and $state.activity -le $before.activity) {
+                $null = $shell.AppActivate([int] $dashboard.Id)
+            }
+            $state.integrity -and $state.seconds -gt $before.seconds -and
+                $state.end -gt $before.end -and (!$foreground -or $state.activity -gt $before.activity)
+        } 120
+    } catch {
+        $snapshot = Get-DatabaseState | ConvertTo-Json -Compress
+        Write-Host "Recorder database snapshot $snapshot"
+        throw
+    }
     $first = Get-DatabaseState
     Write-Host 'Recorder opt-in, repeated enable and live network coverage passed'
     if ($foreground) { Write-Host 'Live foreground dashboard activity passed' }
