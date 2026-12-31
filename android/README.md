@@ -16,6 +16,6 @@ Tap a bar to inspect an hour. Open **Activity** to set an app reminder. **Datafl
 
 Open **Settings → Widgets** to preview a [home screen widget](guide/design.md#home-screen-widgets). You can give two copies different layouts and colors.
 
-To add a laptop later, open **Settings → Connected devices** and scan the QR code from the [desktop companion](guide/connect.md). The regular desktop installer doesn’t include it yet.
+To add a laptop later, open **Settings → Connected devices** and scan the QR code from the [desktop companion](guide/connect.md). The regular desktop installer doesn’t include it yet. When the laptop is online, tap **Combined** above the report to see [where your time overlaps](guide/connect.md#read-a-combined-day).
 
 [Permissions and storage](guide/design.md) · [Pairing and privacy](guide/connect.md) · [Tests and performance](guide/verification.md) · [Build and signing](guide/build.md)

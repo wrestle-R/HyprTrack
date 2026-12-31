@@ -33,6 +33,14 @@ Choose the same mode on the phone and desktop. Select **Pair a phone**, then ope
 
 **Disconnect** pauses a pairing until **Reconnect**. **Revoke** removes access and requires a new scan. An awake computer can answer paired requests while locked and after both windows close. Sleep pauses access. Connect never blocks sleep.
 
+## Compare the two screens
+
+In the companion, choose **View activity** on an online phone, then **Combined**. On desktop builds with the optional native integration you can also select **Combined** in **Overview**. The regular release still uses the standalone companion. With sharing off or no phone online, the desktop continues to work on its own.
+
+The first total counts minutes when either screen was active. Select a bar for the time on just the phone, just the desktop and both together. Choose a week or a month to inspect a day. Dates use this computer’s time zone. Missing readings, compacted details or mismatched clocks can prevent a reliable combined total. The device totals stay separate in that case.
+
+Only an authenticated local dashboard with an approved, connected phone can request a comparison. The companion reads the desktop database in a read-only transaction. Closing the report drops the comparison and disconnecting removes the phone’s results.
+
 ## Start at login
 
 Use **Start Connect at login** or the commands `hyprtrack-connect enable-login` and `hyprtrack-connect disable-login`. The opt-in entry runs `serve` without opening the browser. It never changes the selected mode. Turning off login leaves the current service running. Choose **Off** to stop sharing now.
@@ -54,6 +62,7 @@ Pairings and connection settings are encrypted in `HyprTrackConnect/devices.enc`
 ## Run isolated checks
 
 ```sh
+node --test tests/combined-data.mjs
 go vet ./...
 go test -race ./...
 python3 tests/cli-smoke.py dist/linux-amd64/hyprtrack-connect
