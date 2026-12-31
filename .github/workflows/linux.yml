@@ -68,7 +68,12 @@ jobs:
       - name: Test a real KWin session and a nested niri session
         run: |
           docker run --rm -v "$PWD/collector:/src/collector:ro" -w /src archlinux:base bash -ec '
-            pacman -Syu --noconfirm --needed python python-gobject dbus kwin kdialog qt6-wayland mesa niri xorg-server-xvfb xorg-xauth ttf-dejavu
+            pacman -Syu --noconfirm --needed python python-gobject dbus libcap kwin kdialog qt6-wayland mesa niri xorg-server-xvfb xorg-xauth ttf-dejavu
+            # Docker blocks execution when KWin requests CAP_SYS_NICE.
+            # The virtual compositor can run at normal priority.
+            kwin=$(command -v kwin_wayland)
+            caps=$(getcap "$kwin")
+            if [[ -n $caps ]]; then setcap -r "$kwin"; fi
             useradd -m tester
             runuser -u tester -- dbus-run-session -- bash collector/integration/plasma.sh
             runuser -u tester -- xvfb-run -a dbus-run-session -- bash collector/integration/niri.sh
