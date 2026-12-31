@@ -117,7 +117,22 @@ test("per-pair budget survives fresh sockets and leaves a second pair usable", {
 
 test("fallback needs a fresh host proof and bounds unacknowledged ciphertext", { timeout: 5000 }, async () => {
   const { host, room, owner } = await listen();
-  const guest = await connect(room, identity(), "relay");
+  const who = identity();
+  const early = await connect(room, who, "relay");
+  early.send(early.auth);
+  assert.equal((await host.read()).mode, "relay");
+  host.send({ type: "approve", id: early.id, nonce: random() });
+  assert.equal((await early.read()).type, "closed");
+  const direct = await connect(room, who, "direct");
+  direct.send(direct.auth);
+  assert.equal((await host.read()).mode, "direct");
+  host.send({ type: "approve", id: direct.id, nonce: random() });
+  assert.equal((await direct.read()).type, "ready");
+  direct.send({ type: "offer", id: direct.id, data: random() });
+  assert.equal((await host.read()).type, "offer");
+  host.send({ type: "answer", id: direct.id, data: random() });
+  assert.equal((await direct.read()).type, "answer");
+  const guest = await connect(room, who, "relay");
   guest.send(guest.auth);
   assert.equal((await host.read()).mode, "relay");
   host.send({ type: "approve", id: guest.id, nonce: random() });
@@ -169,4 +184,11 @@ test("an idle signing challenge expires on the Worker clock", { timeout: 20000 }
   assert.equal((await stale.read()).type, "expired");
   stale.ws.close();
   assert.ok(Date.now() - begin >= 9900);
+});
+
+test("a signed listener cannot flood the room with control messages", { timeout: 5000 }, async () => {
+  const { host } = await listen();
+  const unknown = random();
+  for (let i = 0; i < 121; i++) host.send({ type: "reject", id: unknown });
+  assert.equal((await host.read()).type, "closed");
 });

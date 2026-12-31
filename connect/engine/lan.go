@@ -40,11 +40,25 @@ func (nw network) contains(ip netip.Addr) bool {
 func (nw network) ip() net.IP { return net.IP(nw.subnet.Addr().AsSlice()) }
 
 type binding struct {
-	tcp  net.Listener
-	mdns *net.UDPConn
+	tcp    net.Listener
+	mdns   *net.UDPConn
+	cancel context.CancelFunc
+}
+
+// Closing a TCP listener leaves accepted sockets alive. Tie each stream
+// to its interface so a removed address triggers rediscovery immediately.
+type lanStream struct {
+	net.Conn
+	stop func() bool
+}
+
+func (s *lanStream) Close() error {
+	s.stop()
+	return s.Conn.Close()
 }
 
 func (b binding) close() {
+	b.cancel()
 	b.tcp.Close()
 	if b.mdns != nil {
 		b.mdns.Close()
@@ -113,20 +127,21 @@ func (l *lan) refresh() {
 		if err != nil {
 			continue
 		}
-		b := binding{tcp: listener}
+		ctx, cancel := context.WithCancel(l.ctx)
+		b := binding{tcp: listener, cancel: cancel}
 		if l.group != nil {
 			b.mdns = respond(nw, l.opts.ID, uint16(listener.Addr().(*net.TCPAddr).Port), l.group)
 		}
 		l.bindings[nw] = b
 		changed = true
-		go l.accept(nw, listener)
+		go l.accept(ctx, nw, listener)
 	}
 	if changed {
 		l.opts.Changed()
 	}
 }
 
-func (l *lan) accept(nw network, listener *net.TCPListener) {
+func (l *lan) accept(ctx context.Context, nw network, listener *net.TCPListener) {
 	for {
 		c, err := listener.AcceptTCP()
 		if err != nil {
@@ -137,10 +152,11 @@ func (l *lan) accept(nw network, listener *net.TCPListener) {
 			c.Close()
 			continue
 		}
+		stream := &lanStream{Conn: c, stop: context.AfterFunc(ctx, func() { c.Close() })}
 		select {
-		case l.incoming <- c:
-		case <-l.ctx.Done():
-			c.Close()
+		case l.incoming <- stream:
+		case <-ctx.Done():
+			stream.Close()
 			return
 		}
 	}

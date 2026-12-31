@@ -108,6 +108,13 @@ export class Room {
           }
           return this.knock(ws, s, m);
         case "host":
+          // Limit control traffic even from a self-registered room owner.
+          if (!s.reset || s.reset <= Date.now()) {
+            s.reset = Date.now() + 60000;
+            s.frames = 0;
+          }
+          if (++s.frames > 120) return drop(ws);
+          ws.serializeAttachment(s);
           return await this.route(ws, s, m);
         case "offer": {
           const host = this.host();
@@ -141,10 +148,18 @@ export class Room {
   // can approve a derived pair key. Unknown keys cannot consume the table.
   permit(host, state, key, relay) {
     const now = Date.now();
-    const limits = Object.fromEntries(Object.entries(state.limits).filter(([, b]) => now < b[0]));
+    // A completed direct exchange opens one short fallback window. This
+    // verifies an attempt, not why an ICE check failed on the client.
+    const limits = Object.fromEntries(Object.entries(state.limits).filter(([, b]) => now < Math.max(b[0], b[3])));
     if (!limits[key] && Object.keys(limits).length >= 18) return false;
-    const bucket = limits[key] ??= [now + 60000, 0, 0];
-    if (++bucket[1] > 8 || (relay && ++bucket[2] > 2)) return false;
+    // Window end, approvals, relay approvals, fallback expiry.
+    const bucket = limits[key] ??= [now + 60000, 0, 0, 0];
+    if (now >= bucket[0]) bucket.splice(0, 3, now + 60000, 0, 0);
+    if (++bucket[1] > 8) return false;
+    if (relay) {
+      if (bucket[3] <= now || ++bucket[2] > 2) return false;
+      bucket[3] = 0;
+    }
     host.serializeAttachment({ ...state, limits });
     return true;
   }
@@ -207,6 +222,10 @@ export class Room {
       return send(ws, { type: "ready", id: s.id, nonce: m.nonce, ice });
     }
     if (m.type === "answer" && s.phase === "answer" && payload(m.data)) {
+      if (s.mode === "direct" && h.limits[s.key]) {
+        h.limits[s.key][3] = Date.now() + 40000;
+        host.serializeAttachment(h);
+      }
       ws.serializeAttachment({ ...s, phase: "done" });
       send(ws, { type: "answer", id: s.id, data: m.data });
       return ws.close(1000);

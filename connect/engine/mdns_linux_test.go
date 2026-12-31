@@ -40,14 +40,20 @@ func TestMDNSRediscoveryOnAddressChange(t *testing.T) {
 	}}
 	h := &testHost{}
 	d := openNode(t, h, true, factories)
-	p := openNode(t, &testHost{}, false, factories)
+	phone := &testHost{}
+	p := openNode(t, phone, false, factories)
 	ok(t, d, command{Op: "mode", Mode: "local"})
 	ok(t, p, command{Op: "mode", Mode: "local"})
 	approve(t, d, p, inviteQR(t, d))
 	old, oldID := desktop.Endpoint(), d.id
+	moved.Store(true)
+	desktop.refresh()
+	await(t, func() bool {
+		var s settings
+		return decode(phone.Load(), &s) && s.Peers[oldID].Addresses["local"] == desktop.Endpoint()
+	})
 	d.Close()
 	await(t, func() bool { return !online(t, p, oldID) })
-	moved.Store(true)
 	d = openNode(t, h, true, factories)
 	if d.id != oldID || desktop.Endpoint() == old {
 		t.Fatal("expected a new listener for the same identity")
