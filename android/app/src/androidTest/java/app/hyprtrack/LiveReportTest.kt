@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -23,6 +24,39 @@ import org.junit.Test
 class LiveReportTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.tracker
+
+    @Test fun incompletePagesAndClockDriftKeepOnlyDeviceTotals() {
+        val zone = ZoneId.of("UTC")
+        val date = LocalDate.of(2026, 1, 3)
+        val start = date.start(zone)
+        val local = Day(date, zoneId = zone.id).withSessions(listOf(
+            AppSession("study", start, start + 15 * MINUTE)
+        ))
+        val hours = List(24) { if (it == 0) 20 * MINUTE else 0L }
+        val row = JSONObject().put("date", date.toString()).put("ms", 20 * MINUTE).put("hours", JSONArray(hours))
+            .put("apps", JSONObject().put("read", 20 * MINUTE)).put("longest", 10 * MINUTE)
+            .put("detail", true).put("traffic", JSONObject()).put("network", false)
+        fun fetch(jump: Long = 0, last: Int = 2, repeatPage: Boolean = false) = runBlocking {
+            loadPeer(date, date, listOf(local), mutableMapOf(), zone) { q ->
+                val reply = JSONObject().put("v", 1).put("now", System.currentTimeMillis() + jump)
+                if (q.getString("kind") == "day") {
+                    reply.put("days", JSONArray().put(row)).put("more", false).put("zone", zone.id)
+                } else {
+                    check(q.getString("kind") == "intervals" && jump == 0L)
+                    val page = q.getInt("cursor")
+                    check(page in 0..1)
+                    val at = if (page == 0 || repeatPage) start else start + 20 * MINUTE
+                    reply.put("detail", true).put("more", page == 0).put("next", if (page == 0) 1 else last)
+                        .put("intervals", JSONArray().put(JSONArray().put(at).put(at + 10 * MINUTE)))
+                }
+            }
+        }
+        assertEquals(Overlap(15 * MINUTE, 20 * MINUTE, 10 * MINUTE, 25 * MINUTE), fetch().overlap)
+        for (report in listOf(fetch(jump = 10000), fetch(last = 1), fetch(repeatPage = true))) {
+            assertEquals(Overlap(15 * MINUTE, 20 * MINUTE, null, null), report.overlap)
+            assertNull(report.series)
+        }
+    }
 
     @Test fun activeConnectionAndDisposal() {
         check(InstrumentationRegistry.getArguments().getString("disposable") == "true")
@@ -64,7 +98,7 @@ class LiveReportTest {
                         .put("intervals", JSONArray().put(JSONArray().put(a).put(b).put(key))).toString()
                 }
                 return if (query.getString("kind") == "intervals")
-                    reply.put("detail",true).put("intervals", JSONArray().put(
+                    reply.put("detail",true).put("next",1).put("intervals", JSONArray().put(
                         JSONArray().put(first.start).put(first.start + time))).toString()
                 else reply.put("zone",ZoneId.systemDefault().id).put("labels", JSONObject().put(marker, label.get()))
                     .put("days",JSONArray().put(row)).toString()

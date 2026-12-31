@@ -88,8 +88,42 @@ class DirectProbe {
             val session = requireNotNull(timeline.day?.sessions).single()
             check(session.id == "desktop:editor" && session.duration == 23 * MINUTE)
             check(timeline.day?.hours?.get(8) == 23 * MINUTE)
+
+            // Linux recorded 08:00–08:23. Exercise the production dashboard
+            // decoder and interval reducer with a partially overlapping phone.
+            val zone = ZoneId.of("UTC")
+            val start = day.date.start(zone) + 8 * 60 * MINUTE
+            val phone = day.withSessions(listOf(
+                AppSession("study", start - 5 * MINUTE, start + 11 * MINUTE),
+                AppSession("read", start + 60 * MINUTE, start + 66 * MINUTE)
+            ))
+            val pages = mutableMapOf<String, JSONObject>()
+            val sizes = mutableListOf<Int>()
+            val combined = runBlocking(Dispatchers.IO) {
+                List(2) { attempt ->
+                    var received = 0
+                    val before = SystemClock.elapsedRealtimeNanos()
+                    val report = loadPeer(day.date, day.date, listOf(phone), pages, zone) { q ->
+                        val response = cmd(operation("query", server).put("request", q.toString()))
+                        check("never transmit" !in response.toString())
+                        check(response.optBoolean("unchanged") == (attempt > 0))
+                        received += response.toString().toByteArray().size
+                        response
+                    }
+                    val us = (SystemClock.elapsedRealtimeNanos() - before) / 1000
+                    check(report.overlap == Overlap(22 * MINUTE, 23 * MINUTE, 11 * MINUTE, 34 * MINUTE))
+                    check(report.series?.get(8) == Overlap(11 * MINUTE, 23 * MINUTE, 11 * MINUTE, 23 * MINUTE))
+                    check(pages.size == 2)
+                    sizes.add(received)
+                    us
+                }
+            }
+            pages.clear()
+            check(sizes[1] in 1 until sizes[0] && sizes[1] < 1024)
             metrics.writeText("setup_ms=$elapsed n=21 bytes=$bytes median_us=" + samples[10] +
-                " p95_us=" + samples[19] + " cpu_ms=$used pss_kib=$pss")
+                " p95_us=" + samples[19] + " cpu_ms=$used pss_kib=$pss" +
+                " combined_us=${combined[0]} combined_bytes=${sizes[0]}" +
+                " repeat_us=${combined[1]} repeat_bytes=${sizes[1]}")
             ui.waitUntil(30000) { !status().getJSONArray("devices").getJSONObject(0).getBoolean("online") }
             check(cmd(query).has("error"))
         } finally {
