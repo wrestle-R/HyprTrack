@@ -22,6 +22,8 @@ jobs:
       - run: ./tauri/scripts/build-traffic.ps1 -Directory "$env:RUNNER_TEMP/traffic"
       - run: python tauri/scripts/smoke-traffic.py "$env:RUNNER_TEMP/traffic/hyprtrack_traffic.dll"
 
+      - run: ./tauri/scripts/test-traffic-access.ps1 -Directory "$env:RUNNER_TEMP/traffic"
+
   desktop:
     if: ${{ !startsWith(github.ref_name, 'traffic-') }}
     name: Desktop (Windows x64)
