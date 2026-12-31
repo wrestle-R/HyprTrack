@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.JsonReader
+import android.util.Log
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -183,10 +184,15 @@ class DashboardProbe {
         } finally {
             settings.fill(0)
         }
-        val dirs = listOf(app.filesDir, app.cacheDir, app.noBackupFilesDir,
-            app.dataDir.resolve("databases"), app.dataDir.resolve("shared_prefs"))
+        val dirs = listOf(app, app.createDeviceProtectedStorageContext()).flatMap { context ->
+            listOf("files", "cache", "no_backup", "databases", "shared_prefs").map { context.dataDir.resolve(it) }
+        } + listOfNotNull(app.getExternalFilesDir(null), app.externalCacheDir)
         for (dir in dirs) for (file in dir.walk().filter { it.isFile }) {
-            check(file.useLines(Charsets.ISO_8859_1) { lines -> lines.none { editor in it } }) {
+            // The ASCII marker can occur in UTF-8, or interleaved with zero
+            // bytes in either byte order of a UTF-16 preference or database.
+            check(file.useLines(Charsets.ISO_8859_1) { lines ->
+                lines.none { line -> editor in line.filterNot { it == '\u0000' } }
+            }) {
                 "Remote app label persisted on the phone"
             }
         }
@@ -220,6 +226,7 @@ class DashboardProbe {
         check(original.total == phone * MINUTE)
         val localTime = duration(phone * MINUTE)
         try {
+            Log.i("HTPrivacy", "Begin pairing check")
             pairFromSettings(app, qr) {
                 identity.publish(JSONObject().put("id", phoneId(storage)).put("date", date.toString())
                     .put("zone", ZoneId.systemDefault().id).toString())
@@ -275,6 +282,7 @@ class DashboardProbe {
             reveal(hasText(note))
             ui.onNodeWithText("1 session").assertExists()
             ui.onNodeWithText("23m").assertExists()
+            checkLocalStorage(app, storage)
             tab("Hide comparison").performScrollTo().performClick()
             ui.onNodeWithText(note).assertDoesNotExist()
             runBlocking { app.setFocusEnabled(false).join() }
@@ -300,6 +308,7 @@ class DashboardProbe {
                 "Phone history changed after revocation"
             }
             checkLocalStorage(app, storage)
+            Log.i("HTPrivacy", "Finished revocation check")
         } finally {
             identity.delete()
             runBlocking { app.disconnectAll() }

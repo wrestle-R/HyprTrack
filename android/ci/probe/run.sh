@@ -61,5 +61,17 @@ if ! grep -Fq 'OK (1 test)' "$tmp/out"; then
 fi
 echo 'OK (1 test)'
 wait "$host"
+if [[ "$PROBE_PATH" == dashboard ]]; then
+    # Only the disposable app's UID. Consume logcat in memory and fail closed
+    # if either endpoint of the measured interval has left the log buffer.
+    uid=$(adb shell run-as app.hyprtrack id -u | tr -d '\r')
+    [[ "$uid" =~ ^[0-9]+$ && "$uid" -ge 10000 ]]
+    adb logcat -d --uid="$uid" -v brief | awk '
+        /HTPrivacy.*Begin pairing check/ { started=1 }
+        /HTPrivacy.*Finished revocation check/ && started { finished=1 }
+        /DeskEditor|never transmit/ { leaked=1 }
+        END { if (!finished || leaked) exit 1 }'
+    echo 'Verified app logs and storage through revocation, one day of desktop sessions, no window titles in replies'
+fi
 cat "$tmp/complete"
 echo

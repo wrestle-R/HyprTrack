@@ -40,6 +40,8 @@ The [Settings pairing test](https://github.com/wrestle-R/HyprTrack/actions/runs/
 
 ### Android to Linux
 
+Choose **Android to Linux → dashboard** to test the pairing screen. The test checks a known desktop app name against the phone’s own history, files, caches and decrypted pairing settings twice, once with the comparison open and again after revocation. It checks the app’s Android log buffer in memory between two markers. Missing markers fail the run. The Linux peer checks that a request for one day of sessions stays within that day and that its response omits the window title. Only the test result and aggregate timings go into the job log.
+
 The [connection workflow](../../.github/workflows/android-probe.yml) decodes a generated desktop QR image, checks the Android peer’s identity, reads reports both ways, then revokes access. A 22-minute phone history and 23-minute desktop history shared 11 minutes. Both reads returned **34 minutes combined**. The first two replies totaled 532 bytes of JSON. Rechecking unchanged data took 88 bytes. These figures exclude requests, protocol headers and encryption overhead.
 
 | Route | Pairing | Day median / p95 | First combined | Unchanged | Android CPU for 21 day queries |

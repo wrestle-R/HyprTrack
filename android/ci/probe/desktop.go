@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -25,17 +26,30 @@ import (
 type desktop struct {
 	path      string
 	intervals atomic.Bool
+	timelines atomic.Int32
 }
 
 func (h *desktop) Load() []byte { return nil }
 func (h *desktop) Save([]byte)  {}
 func (h *desktop) Changed()     {}
 func (h *desktop) Query(q string) string {
-	var req struct{ Kind string }
-	if json.Unmarshal([]byte(q), &req) == nil && req.Kind == "intervals" {
-		h.intervals.Store(true)
+	var req struct{ Kind, From, Through string }
+	if json.Unmarshal([]byte(q), &req) == nil {
+		switch req.Kind {
+		case "intervals":
+			h.intervals.Store(true)
+		case "timeline":
+			if req.From == "" || req.From != req.Through {
+				panic("requested unnecessary session history")
+			}
+			h.timelines.Add(1)
+		}
 	}
-	return reports.Query(h.path, q)
+	result := reports.Query(h.path, q)
+	if strings.Contains(result, "never transmit") {
+		panic("a window title reached the response")
+	}
+	return result
 }
 
 func localOnly() bool {
@@ -227,6 +241,9 @@ func main() {
 	})
 	if dashboard && !host.intervals.Load() {
 		panic("Combined did not request the desktop intervals")
+	}
+	if dashboard && host.timelines.Load() != 1 {
+		panic("expected a single one-day timeline for the session comparison")
 	}
 	if command("revoke", expected.ID, "") != "{}" {
 		panic("revoke failed")
