@@ -215,7 +215,7 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
                     else -> report
                 }
             }
-            AppDetail(effective, source, period, id, categories[id], remote, wide) { detail = null }
+            AppDetail(effective, source, period, id, categories[id], remote, wide, page == FLOW) { detail = null }
         }
         return
     }

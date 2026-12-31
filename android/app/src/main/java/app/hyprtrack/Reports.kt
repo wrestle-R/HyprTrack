@@ -219,6 +219,12 @@ internal fun percent(part: Long, total: Long): String {
     }
     val modes = listOf("Together", "Phone only", "Desktop only")
     var mode by remember { mutableStateOf(modes.first()) }
+    val colors = deviceColors()
+    val color = when (mode) {
+        "Phone only" -> colors.phone
+        "Desktop only" -> colors.desktop
+        else -> colors.both
+    }
     Title("Time by device", 21)
     Gap(4)
     Note(range.label)
@@ -241,10 +247,10 @@ internal fun percent(part: Long, total: Long): String {
                 }
             }
         }
-        SeriesChart(readings, "$mode by " + if (range.count == 1) "hour" else "day")
+        SeriesChart(readings, "$mode by " + if (range.count == 1) "hour" else "day", color = color)
+        Rule()
+        PairOfMetrics(mode, duration(readings.sumOf { it.amount ?: 0L }), "Combined", duration(total.combined))
     }
-    Rule()
-    PairOfMetrics("Together", duration(shared), "Combined", duration(total.combined))
 }
 
 @Composable internal fun Insights(

@@ -106,4 +106,24 @@ class CombinedDataflowTest {
         ui.onNodeWithText("Partial total").assertDoesNotExist()
         ui.onNodeWithText("Phone").assertDoesNotExist()
     }
+
+    @Test fun openingAnAppFromDataflowShowsTransfersFirstAndKeepsTheReportReadOnly() {
+        val id = "desktop:web"
+        val days = listOf(Day(date, apps = mapOf(id to 4 * MINUTE),
+            networks = 4, traffic = mapOf(id to Transfer(800, 201))))
+        val state = State(days = days, today = date, labels = mapOf(id to "Browser"))
+        ui.setContent {
+            HyprTheme {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+                    AppDetail(state, Report(days), ReportRange(date, date), id, null,
+                        remote = true, wide = false, networkFirst = true) {}
+                }
+            }
+        }
+        ui.onNodeWithText("Data usage").assertIsDisplayed()
+        ui.onNodeWithText(formatBytes(1001)).assertIsDisplayed()
+        ui.onNodeWithText("Desktop · Read only").assertIsDisplayed()
+        ui.onNodeWithText("Daily average").assertDoesNotExist()
+        ui.onNodeWithText("Add limit").assertDoesNotExist()
+    }
 }

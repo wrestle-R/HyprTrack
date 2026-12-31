@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
@@ -77,7 +78,7 @@ internal data class Reading(val label: String, val tick: String, val amount: Lon
 
 @Composable internal fun SeriesChart(
     points: List<Reading>, title: String = "Select an interval", format: (Long) -> String = ::duration,
-    selectedIndex: Int? = null, onInspect: (Int) -> Unit = {}
+    selectedIndex: Int? = null, color: Color = accent, onInspect: (Int) -> Unit = {}
 ) {
     if (points.isEmpty() || points.none { it.amount != null }) {
         Note("No readings for this period.")
@@ -102,7 +103,6 @@ internal data class Reading(val label: String, val tick: String, val amount: Lon
     val reading = slice[chosen]
     val high = (slice[peak].amount ?: 0L).coerceAtLeast(1L)
     val summary = "${reading.label} · ${reading.amount?.let(format) ?: "No reading"}"
-    val color = accent
     val grid = divider
     val outline = ink
     Canvas(Modifier.fillMaxWidth().height(136.dp).inspect(slice.size, 1, chosen, title, summary) {
@@ -139,7 +139,7 @@ internal data class Reading(val label: String, val tick: String, val amount: Lon
         for (i in ticks) Text(slice[i].tick, color = hint, fontSize = 12.sp)
     }
     Gap(8)
-    Note(if (cursor < 0 && (reading.amount ?: 0L) > 0) "Peak · $summary" else summary, color = accent)
+    Note(if (cursor < 0 && (reading.amount ?: 0L) > 0) "Peak · $summary" else summary, color = color)
     reading.detail?.let { Note(it) }
 }
 
