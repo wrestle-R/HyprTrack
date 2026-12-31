@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { REPO } from "@/lib/site";
-import { Arrow, Mark } from "./icons";
+import { Mark } from "./icons";
 
 export function SiteHeader() {
   const pathname = usePathname();
@@ -58,7 +58,7 @@ export function SiteHeader() {
       <button className="icon-button theme-toggle" onClick={toggleTheme} aria-label={dark ? "Switch to light mode" : "Switch to dark mode"} title={dark ? "Light mode" : "Dark mode"}>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">{dark ? <><circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="1.5" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></> : <path d="M20.8 13.1A9 9 0 0 1 10.9 3.2 9 9 0 1 0 20.8 13.1Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />}</svg>
       </button>
-      <a className="text-link header-download" href="/#download" onClick={() => setOpen(false)}>Install <Arrow /></a>
+      <a className="text-link header-download" href="/#download" onClick={() => setOpen(false)}>Install</a>
       <button ref={menuButton} className="icon-button menu-toggle" aria-expanded={open} aria-controls="main-navigation" aria-label={open ? "Close menu" : "Open menu"} onClick={() => setOpen(!open)}>
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">{open ? <path d="m6 6 12 12M6 18 18 6" stroke="currentColor" strokeWidth="1.5" /> : <path d="M4 8h16M4 16h16" stroke="currentColor" strokeWidth="1.5" />}</svg>
       </button>

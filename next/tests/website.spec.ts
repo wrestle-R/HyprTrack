@@ -13,6 +13,8 @@ test("home and every handbook chapter render without browser errors", async ({pa
     await expect(page.locator("h1")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),path).toBe(true);
     await expect(page.locator('a[href$=".AppImage"]')).toHaveCount(0);
+    await expect(page.locator("a svg.arrow, .text-link svg")).toHaveCount(0);
+    await expect(page.getByRole("link").filter({hasText:"↗"})).toHaveCount(0);
     await expect(page.locator('a.header-download')).toHaveAttribute("href","/#download");
     if (path.startsWith("/docs/")) {
       const sections = await page.locator(".doc-section h2 > span").allTextContents();
@@ -219,5 +221,41 @@ test("the install link leads to a readable script and old handbook URLs still wo
     const res = await request.get("/docs/"+oldName,{maxRedirects:0});
     expect(res.status()).toBe(308);
     expect(res.headers().location).toContain("/docs/"+name);
+  }
+});
+
+test("releases show the command, requirements and individual Linux files", async ({page, request, context}) => {
+  await context.grantPermissions(["clipboard-read","clipboard-write"]);
+  await page.goto("/releases");
+  const latest = page.getByRole("article").first();
+  await expect(latest.getByText(INSTALL, {exact:true})).toBeVisible();
+  await expect(latest.getByText(/glibc/)).toBeVisible();
+  await latest.getByRole("button", {name:/Copy/}).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(INSTALL);
+  for (const [label, path, file] of [
+    ["AppImage", "/appimage", "HyprTrack.Desktop_2.4.0_amd64.AppImage"],
+    ["DEB", "/deb", "HyprTrack.Desktop_2.4.0_amd64.deb"],
+    ["RPM", "/rpm", "HyprTrack.Desktop-2.4.0-1.x86_64.rpm"],
+    ["Checksums", "/checksums", "SHA256SUMS"],
+  ]) {
+    const link = latest.getByRole("link", {name:label, exact:true});
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute("href",path);
+    const response = await request.get(path, {maxRedirects:0});
+    expect(response.status()).toBe(307);
+    expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/v2.4.0/" + file);
+  }
+  for (const [name, target] of [
+    ["Install with curl", "/#download"],
+    ["Release files", "https://github.com/wrestle-R/HyprTrack/releases/tag/v2.4.0"],
+    ["Update safely", "/docs/updating"],
+  ]) {
+    const link = latest.getByRole("link",{name,exact:true});
+    await expect(link).toHaveAttribute("href",target);
+    await expect(link).toHaveCSS("border-bottom-width","1px");
+    await page.keyboard.press("Tab");
+    await link.focus();
+    await expect(link).toBeFocused();
+    await expect(link).toHaveCSS("outline-style","solid");
   }
 });

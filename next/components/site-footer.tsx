@@ -7,6 +7,6 @@ export function SiteFooter() {
     <Link className="brand" href="/"><Mark /><span>HyprTrack.</span></Link>
     <p>Made for Linux.<br />Open to everyone.</p>
     <nav aria-label="Footer navigation"><Link href="/docs">Docs</Link><Link href="/releases">Releases</Link><a href={REPO}>GitHub</a><Link href="/docs/privacy">Your data</Link></nav>
-    <a href={`${REPO}/blob/main/LICENSE`} className="mono footer-license">MIT License ↗</a>
+    <a href={`${REPO}/blob/main/LICENSE`} className="mono footer-license">MIT License</a>
   </footer>;
 }

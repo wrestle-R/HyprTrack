@@ -3,7 +3,6 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Arrow } from "./icons";
 import dark from "@/public/images/dark_screenshot.png";
 import light from "@/public/images/light_screenshot.png";
 import focus from "@/public/images/pomodoro_screenshot.png";
@@ -30,7 +29,7 @@ export function ProductExplorer() {
   },[]);
   return <div className="product-explorer">
     <div className="product-frame" id="product-panel" role="tabpanel" aria-labelledby={`product-tab-${index}`}>
-      <div className="product-chrome"><span><i /><i /><i /></span><span className="mono">HyprTrack Desktop / v2.1.0</span><span className="window-mark">↗</span></div>
+      <div className="product-chrome"><span><i /><i /><i /></span><span className="mono">HyprTrack Desktop / v2.1.0</span></div>
       {views.map((view, i) => <div key={view.title} hidden={index !== i}>
         {(["light", "dark"] as const).map(mode => <Image key={mode} src={mode === "light" ? view.lightImage : view.darkImage} alt={`HyprTrack ${mode} ${view.alt}`} sizes="(max-width: 900px) 95vw, 76vw" loading="eager" placeholder="blur" className={`product-image theme-preview-${mode}`} />)}
       </div>)}
@@ -42,8 +41,8 @@ export function ProductExplorer() {
         e.preventDefault();
         const next = e.key === "Home" ? 0 : e.key === "End" ? 2 : (index + (["ArrowDown","ArrowRight"].includes(e.key) ? 1 : 2)) % 3;
         setIndex(next); buttons.current[next]?.focus();
-      }}>{views.map((view,i) => <button key={view.title} ref={el => { buttons.current[i] = el; }} id={`product-tab-${i}`} role="tab" aria-selected={index === i} aria-controls="product-panel" tabIndex={index === i ? 0 : -1} onClick={() => setIndex(i)} className={index === i ? "selected" : ""}><span className="mono">0{i+1}</span><span>{view.title}</span><Arrow /></button>)}</div>
-      <p aria-live="polite">{views[index].description}</p><Link href="/docs/start" className="text-link">Take a closer look <Arrow /></Link>
+      }}>{views.map((view,i) => <button key={view.title} ref={el => { buttons.current[i] = el; }} id={`product-tab-${i}`} role="tab" aria-selected={index === i} aria-controls="product-panel" tabIndex={index === i ? 0 : -1} onClick={() => setIndex(i)} className={index === i ? "selected" : ""}><span className="mono">0{i+1}</span><span>{view.title}</span></button>)}</div>
+      <p aria-live="polite">{views[index].description}</p><Link href="/docs/start" className="text-link">Take a closer look</Link>
     </div>
   </div>;
 }

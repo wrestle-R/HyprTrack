@@ -46,7 +46,7 @@ export function DocContent({slug}:{slug:string}) {
         <p>Check the <a href="/install.sh">installer</a>, then run this from a desktop terminal as your own user. It verifies the v{VERSION} AppImage checksum and installs it at <code>~/.local/bin/hyprtrack-desktop.AppImage</code>.</p>
         <CodeBlock code={INSTALL} label="Install / Linux" />
         <p>The last flag starts recording now and at future logins. It adds a login entry or a marked block to your compositor config. Leave off <code>-s -- --autostart</code> for the dashboard alone.</p>
-        <a className="text-link" href={RELEASE}>AppImage, DEB, RPM and checksums ↗</a>
+        <a className="text-link" href={RELEASE}>AppImage, DEB, RPM and checksums</a>
       </Section>
       <Section number="03" title="Check your first session" id="recording">
         <p>Switch apps, then refresh Overview. If you installed without autostart, run the recorder in a terminal first.</p>

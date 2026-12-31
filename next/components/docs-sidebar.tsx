@@ -18,6 +18,6 @@ export function DocsSidebar() {
       <label className="sr-only" htmlFor="docs-search">Find a chapter</label><input id="docs-search" type="search" className="docs-search" placeholder="Find a chapter…" value={query} onChange={e => setQuery(e.target.value)} />
       <nav className="docs-links" aria-label="Documentation chapters">{filtered.map(doc => <Link key={doc.slug} href={`/docs/${doc.slug}`} aria-current={pathname === `/docs/${doc.slug}` ? "page" : undefined} onClick={() => { setOpen(false); setQuery(""); }}>{doc.title}</Link>)}</nav>
       {!filtered.length && <p className="docs-no-results" role="status">No matching chapter. Try “collector” or “focus”.</p>}
-    </div><Link href="/releases" className="mono docs-sidebar-version">Handbook for v{VERSION} ↗</Link>
+    </div><Link href="/releases" className="mono docs-sidebar-version">Handbook for v{VERSION}</Link>
   </div></aside>;
 }
