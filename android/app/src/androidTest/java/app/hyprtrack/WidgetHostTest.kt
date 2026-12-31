@@ -8,6 +8,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
@@ -17,6 +18,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.util.SizeF
 import android.widget.ImageView
+import android.widget.RemoteViews
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -42,6 +44,7 @@ class WidgetHostTest {
     private val light = WidgetLook("light")
     private val dark = WidgetLook("amoled", plain = true, opacity = 80)
     private val readings = MutableStateFlow(sample(17))
+    private val providerChanges = mutableSetOf<Int>() // Accessed on the host's main thread.
 
     @Before fun disposableOnly() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposable") == "true")
@@ -187,10 +190,13 @@ class WidgetHostTest {
     @Test fun twoCopiesKeepTheirLooksAcrossEditsResizeRefreshAndLock() {
         val previous = app.state.value
         val allowed = app.hasUsageAccess()
+        val provider = kind.component(app)
+        val originalSetting = app.packageManager.getComponentEnabledSetting(provider)
         val host = object : AppWidgetHost(app, 0x485457) {
             override fun onProviderChanged(id: Int, info: AppWidgetProviderInfo?) {
                 Log.i("HTWidgetHost", "Provider changed id=$id same=${info?.provider == kind.component(app)}")
                 super.onProviderChanged(id, info)
+                if (info?.provider == provider) providerChanges.add(id)
             }
         }
         try {
@@ -213,6 +219,9 @@ class WidgetHostTest {
                 }
             }
         } finally {
+            if (app.packageManager.getComponentEnabledSetting(provider) != originalSetting) {
+                app.packageManager.setComponentEnabledSetting(provider, originalSetting, PackageManager.DONT_KILL_APP)
+            }
             app.state.value = previous
             if (allowed) usageAccess(true)
             app.reschedule()
@@ -238,6 +247,23 @@ class WidgetHostTest {
         }
         assertTrue(simple.sameAs(second.face(272, 120, dark, 17)))
 
+        // When the provider changes Android can discard a previously delivered
+        // layout. Its next update must restore both copies even with no new usage.
+        val copies = intArrayOf(one, two)
+        manager.updateAppWidget(copies, RemoteViews(app.packageName, R.layout.summary))
+        ui.waitUntil(10_000) {
+            ui.runOnUiThread {
+                listOf(first, second).all { it.findViewById<android.view.View>(R.id.widget_title) != null }
+            }
+        }
+        Log.i("HTWidgetHost", "Requesting both copies again with unchanged readings")
+        app.sendBroadcast(Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+            .setComponent(kind.component(app))
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, copies))
+        assertTrue(wide.sameAs(first.face(272, 120, light, 17)))
+        assertTrue(simple.sameAs(second.face(272, 120, dark, 17)))
+        Log.i("HTMetrics", "widget_republished=2")
+
         manager.updateAppWidgetOptions(one, options(120, 120))
         first.face(120, 120, light, 17)
         manager.updateAppWidgetOptions(one, options(120, 240))
@@ -251,8 +277,27 @@ class WidgetHostTest {
             val glance = GlanceAppWidgetManager(app)
             for (id in listOf(one, two)) UsageWidget(kind).update(app, glance.getGlanceIdBy(id))
         }
-        assertFalse(simple.sameAs(second.face(272, 120, dark, 23)))
+        val updated = second.face(272, 120, dark, 23)
+        assertFalse(simple.sameAs(updated))
         assertTrue(hidden.sameAs(first.face(120, 240, light, null)))
+        if (Build.VERSION.SDK_INT == 32) {
+            // 12L clears cached views for a package change. Both overrides keep
+            // the provider enabled. Let Android request the replacement itself.
+            val provider = kind.component(app)
+            val setting = when (app.packageManager.getComponentEnabledSetting(provider)) {
+                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+                else -> error("Top apps provider disabled")
+            }
+            ui.runOnUiThread {
+                providerChanges.clear()
+                app.packageManager.setComponentEnabledSetting(provider, setting, PackageManager.DONT_KILL_APP)
+            }
+            ui.waitUntil(15_000) { ui.runOnUiThread { one in providerChanges && two in providerChanges } }
+            assertTrue(hidden.sameAs(first.face(120, 240, light, null)))
+            assertTrue(updated.sameAs(second.face(272, 120, dark, 23)))
+            Log.i("HTMetrics", "widget_provider_reset=2 hidden=1")
+        }
         manager.updateAppWidgetOptions(one, options(120, 240))
         assertFalse(tall.sameAs(first.face(120, 240, light, 23)))
     }
