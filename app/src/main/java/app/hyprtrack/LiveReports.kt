@@ -141,7 +141,7 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
     var both by remember { mutableStateOf(false) }
     val selected = peers.firstOrNull { it.id == selection }
     var attempt by remember { mutableIntStateOf(0) }
-    val window = (LocalContext.current as? android.app.Activity)?.window
+    val window = androidx.activity.compose.LocalActivity.current?.window
     if (selected != null && window != null) DisposableEffect(window) {
         val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
         val alreadySecure = window.attributes.flags and flag != 0
