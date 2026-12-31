@@ -10,6 +10,8 @@ The emulator suite changes permissions, seeds and clears test history, writes an
 
 After the reboot test, the runner installs the optimized test copy over the debug app without clearing storage. A framework-only test checks that the dashboard appears, the settings and history file survive, Usage Access and the scheduled job remain in place and the Wrapped file provider and native Connect library load. This exercises the shrinker and packaging. The separate signed upgrade on Android 15 checks the distribution certificate.
 
+The [Battery Saver](https://developer.android.com/topic/performance/power/test-power) and [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby) test runs only on a disposable emulator. It checks the reported power modes, backgrounds the activity, lets the foreground refresh interval expire and resumes the app. A passing test requires an automatic new import, the original focus deadline and a persisted job. It does not measure energy use or promise that Android will run a job during sleep.
+
 ## What the measurements cover
 
 A forced refresh imports Android’s activity events and requests the available network counters. Six consecutive forced refreshes are a stress test. They include the debug app, Compose work and the test runner in one process. A normal background job runs much less often. Memory below uses proportional set size (PSS), which assigns each process a proportional share of shared pages. Database sizes exclude temporary journal files and the operating system’s activity logs.

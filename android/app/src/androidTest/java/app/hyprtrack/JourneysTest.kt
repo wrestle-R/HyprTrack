@@ -13,6 +13,7 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Debug
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.widget.FrameLayout
@@ -48,11 +49,10 @@ class JourneysTest {
         Assume.assumeTrue(app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
     }
 
-    private fun command(input: String) {
+    private fun command(input: String): String =
         ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand(input)).use {
-            it.readBytes()
+            it.readBytes().toString(Charsets.UTF_8).trim()
         }
-    }
 
     private fun usageAccess(allow: Boolean) {
         command("appops set ${app.packageName} GET_USAGE_STATS ${if (allow) "allow" else "deny"}")
@@ -656,6 +656,55 @@ class JourneysTest {
             // Keep the evidence directory for the runner, never the demo records.
             runBlocking { app.erase(reset = true).join() }
         }
+    }
+
+    @Test fun recoverFromBatterySaverAndDoze() {
+        check(command("getprop ro.boot.qemu") == "1") { "Disposable emulator only" }
+        reset()
+        usageAccess(true)
+        runBlocking {
+            app.refresh(force = true)
+            app.setFocusEnabled(true).join()
+            app.startFocus(25).join()
+        }
+        val power = app.getSystemService(PowerManager::class.java)
+        val timer = requireNotNull(app.timer())
+        val lowPower = command("settings get global low_power")
+        val deepDisabled = command("dumpsys deviceidle enabled deep") == "0"
+        check(lowPower in setOf("null", "0", "1"))
+        try {
+            command("dumpsys battery unplug")
+            command("settings put global low_power 1")
+            ui.waitUntil(10_000) { power.isPowerSaveMode }
+            ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            ui.waitUntil(10_000) { !Connect.visible }
+            if (deepDisabled) command("dumpsys deviceidle enable deep")
+            command("dumpsys deviceidle force-idle")
+            ui.waitUntil(10_000) { power.isDeviceIdleMode }
+            // Let the real 15-second foreground import guard expire without
+            // changing the clock, editing the ledger or manually firing a job.
+            SystemClock.sleep(16_000)
+            assertTrue(power.isDeviceIdleMode)
+            assertTrue(scheduler.getPendingJob(104)!!.isPersisted)
+            assertEquals(timer, app.timer())
+        } finally {
+            command("dumpsys deviceidle unforce")
+            if (deepDisabled) command("dumpsys deviceidle disable deep")
+            command("dumpsys battery reset")
+            if (lowPower == "null") command("settings delete global low_power")
+            else command("settings put global low_power $lowPower")
+        }
+        ui.waitUntil(10_000) { !power.isDeviceIdleMode && power.isPowerSaveMode == (lowPower == "1") }
+        val beforeResume = app.state.value.updated
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        ui.waitUntil(20_000) {
+            val state = app.state.value
+            state.allowed && !state.refreshing && state.updated > beforeResume
+        }
+        assertEquals(timer, app.timer())
+        assertTrue(app.remaining(timer) in 1L until timer.duration)
+        assertTrue(scheduler.getPendingJob(104)!!.isPersisted)
+        runBlocking { app.cancelFocus().join(); app.setFocusEnabled(false).join() }
     }
 
     @Test fun measureRefreshesAndPrepareReboot() {

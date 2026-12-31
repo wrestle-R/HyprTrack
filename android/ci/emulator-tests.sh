@@ -48,6 +48,7 @@ mkdir -p evidence/screens
 adb exec-out run-as app.hyprtrack tar -cf - files/evidence | tar -xf - -C evidence/screens --strip-components=2 || failed=1
 test -s evidence/screens/06-today.png || failed=1
 run_test LiveReportTest || failed=1
+run_test 'JourneysTest#recoverFromBatterySaverAndDoze'
 run_test "JourneysTest#measureRefreshesAndPrepareReboot"
 adb logcat -d -s HTMetrics:I |tee evidence/usage.txt
 grep -q 'refresh_count=6' evidence/usage.txt
