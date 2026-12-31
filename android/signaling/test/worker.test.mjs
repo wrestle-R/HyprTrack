@@ -2,7 +2,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, generateKeyPairSync, sign } from "node:crypto";
 import { Room } from "../worker.mjs";
-import { runtime } from "./runtime.mjs";
+import { runtime, brokerRuntime } from "./runtime.mjs";
 
 const worker = runtime();
 after(() => worker.dispose());
@@ -13,8 +13,8 @@ function identity() {
 }
 
 const random = () => randomBytes(32).toString("base64url");
-function upgrade(room, key, extra = {}) {
-  return worker.dispatchFetch("http://127.0.0.1/v1", {
+function upgrade(room, key, extra = {}, service = worker) {
+  return service.dispatchFetch("http://127.0.0.1/v1", {
     headers: {
       Upgrade: "websocket", "CF-Connecting-IP": "127.0.0.1",
       "X-Room": room, "X-Key": key, ...extra,
@@ -22,8 +22,8 @@ function upgrade(room, key, extra = {}) {
   });
 }
 
-async function connect(room, who, mode, nonce = random()) {
-  const res = await upgrade(room, who.key);
+async function connect(room, who, mode, nonce = random(), service = worker) {
+  const res = await upgrade(room, who.key, {}, service);
   assert.equal(res.status, 101);
   const ws = res.webSocket;
   const queue = [];
@@ -33,13 +33,13 @@ async function connect(room, who, mode, nonce = random()) {
   ws.addEventListener("close", () => deliver({ type: "closed" }));
   ws.accept();
   const read = () => queue.length ? Promise.resolve(queue.shift()) : new Promise(resolve => pending.push(resolve));
-  const { id, type } = await read();
+  const { id, type, turn } = await read();
   assert.equal(type, "challenge");
   const transcript = ["hyprtrack/v1", room, who.key, id, nonce, mode].join("\n");
   const signature = sign(null, Buffer.from(transcript), who.privateKey).toString("base64url");
   const auth = { type: "auth", signature, nonce, mode };
   const send = m => ws.send(JSON.stringify(m));
-  return { ws, read, id, auth, send };
+  return { ws, read, id, auth, send, turn };
 }
 
 async function listen() {
@@ -159,6 +159,18 @@ test("fallback needs a fresh host proof and bounds unacknowledged ciphertext", {
   host.ws.close();
 });
 
+test("emergency disable stops issuance even when TURN secrets are present", async t => {
+  const room = new Room(null, { TURN_DISABLED: "1", TURN_KEY_ID: randomBytes(16).toString("hex"), TURN_KEY_API_TOKEN: random() });
+  const broker = t.mock.method(Room, "credentials", async () => []);
+  assert.equal(await room.issueRelay(), null);
+  assert.equal(broker.mock.callCount(), 0);
+});
+
+test("the local TURN broker refuses mixed loopback and external URLs", () => {
+  const urls = ["turn:127.0.0.1:3478?transport=udp", "turn:example.invalid:3478?transport=udp"];
+  assert.throws(() => runtime({ urls }), /loopback only/);
+});
+
 test("broker requests short leases with the TURN secret only on the provider request", async () => {
   const token = random();
   const expected = { urls: ["turns:turn.cloudflare.com:443?transport=tcp"], username: random(), credential: random() };
@@ -166,7 +178,7 @@ test("broker requests short leases with the TURN secret only on the provider req
   const result = await Room.credentials(env, async (url, init) => {
     assert.equal(url, `https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`);
     assert.equal(init.headers.Authorization, "Bearer " + token);
-    assert.equal(init.redirect, "error");
+    assert.equal(init.redirect, "manual");
     assert.deepEqual(JSON.parse(init.body), { ttl: 300 });
     return Response.json({ iceServers: [
       { urls: ["stun:stun.cloudflare.com:3478"] },
@@ -191,4 +203,45 @@ test("a signed listener cannot flood the room with control messages", { timeout:
   const unknown = random();
   for (let i = 0; i < 121; i++) host.send({ type: "reject", id: unknown });
   assert.equal((await host.read()).type, "closed");
+});
+
+test("new signed rooms cannot reset the shared TURN budget", { timeout: 8000 }, async t => {
+  const ice = { urls: ["turn:127.0.0.1:3478?transport=udp"], username: random(), credential: random() };
+  const service = runtime(ice);
+  t.after(() => service.dispose());
+  for (let i = 0; i < 4; i++) {
+    const owner = identity();
+    const host = await connect(owner.key, owner, "host", random(), service);
+    host.send({ ...host.auth, turn: true });
+    assert.equal((await host.read()).type, "listening");
+    const guest = await connect(owner.key, identity(), "turn", random(), service);
+    assert.equal(guest.turn, true);
+    guest.send(guest.auth);
+    assert.equal((await host.read()).mode, "turn");
+    host.send({ type: "approve", id: guest.id, nonce: random() });
+    const reply = await guest.read();
+    assert.equal(reply.type, i === 3 ? "unavailable" : "ready");
+    if (i !== 3) assert.deepEqual(reply.ice, [ice]);
+    else assert.deepEqual(await host.read(), { type: "withdraw", id: guest.id });
+    host.ws.close();
+    guest.ws.close();
+    if (i === 2) await service.unsafeEvictDurableObject("", "Room", { name: "turn-budget-v1" });
+  }
+});
+
+test("workerd sends the provider request and refuses redirects", async t => {
+  let requests = 0;
+  const broker = brokerRuntime(req => {
+    requests++;
+    assert.equal(req.method, "POST");
+    assert.equal(new URL(req.url).origin, "https://rtc.live.cloudflare.com");
+    if (requests === 2) return Response.redirect("https://example.invalid/", 307);
+    return Response.json({ iceServers: [{
+      urls: ["turns:turn.cloudflare.com:443?transport=tcp"], username: random(), credential: random(),
+    }] }, { status: 201 });
+  });
+  t.after(() => broker.dispose());
+  assert.equal((await broker.dispatchFetch("http://localhost")).status, 204);
+  assert.equal((await broker.dispatchFetch("http://localhost")).status, 503);
+  assert.equal(requests, 2);
 });

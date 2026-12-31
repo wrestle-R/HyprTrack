@@ -34,6 +34,7 @@ type monitor struct {
 	net.PacketConn
 	bytes   atomic.Int64
 	exposed atomic.Bool
+	denied  atomic.Bool
 }
 
 func (m *monitor) ReadFrom(b []byte) (int, net.Addr, error) {
@@ -46,7 +47,7 @@ func (m *monitor) ReadFrom(b []byte) (int, net.Addr, error) {
 }
 
 // Keep even TURN allocation sockets and permissions bound to loopback.
-func localRelay(t *testing.T) (*monitor, webrtc.ICEServer) {
+func localRelay(t *testing.T, denyPeers bool) (*monitor, webrtc.ICEServer) {
 	t.Helper()
 	udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
@@ -68,7 +69,13 @@ func localRelay(t *testing.T) (*monitor, webrtc.ICEServer) {
 		PacketConnConfigs: []turn.PacketConnConfig{{
 			PacketConn:            m,
 			RelayAddressGenerator: &turn.RelayAddressGeneratorStatic{RelayAddress: net.ParseIP("127.0.0.1"), Address: "127.0.0.1"},
-			PermissionHandler:     func(_ net.Addr, ip net.IP) bool { return ip.IsLoopback() },
+			PermissionHandler: func(_ net.Addr, ip net.IP) bool {
+				if denyPeers {
+					m.denied.Store(true)
+					return false
+				}
+				return ip.IsLoopback()
+			},
 		}},
 	})
 	if err != nil {
@@ -81,9 +88,17 @@ func localRelay(t *testing.T) (*monitor, webrtc.ICEServer) {
 
 func worker(t *testing.T, server *webrtc.ICEServer) string {
 	t.Helper()
+	return testWorker(t, server, "")
+}
+
+func testWorker(t *testing.T, server *webrtc.ICEServer, failure string) string {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, "node", "test/server.mjs")
+	if failure != "" {
+		cmd.Args = append(cmd.Args, failure)
+	}
 	cmd.Dir = "../../signaling"
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -153,6 +168,11 @@ func connectPair(t *testing.T, h, g *transport, secret string) (net.Conn, net.Co
 	if err != nil {
 		t.Fatal("dial:", err)
 	}
+	return acceptPair(t, ctx, h, client)
+}
+
+func acceptPair(t *testing.T, ctx context.Context, h *transport, client net.Conn) (net.Conn, net.Conn) {
+	t.Helper()
 	t.Cleanup(func() { client.Close() })
 	accept := make(chan net.Conn, 1)
 	go func() { server, _ := h.Accept(); accept <- server }()
@@ -236,26 +256,18 @@ func TestDataChannels(t *testing.T) {
 			name = "fallback"
 		}
 		t.Run(name, func(t *testing.T) {
-			observed, ice := localRelay(t)
-			cfg := config{loopback: true, url: worker(t, &ice), blockDirect: relay, directTimeout: 2 * time.Second}
+			observed, ice := localRelay(t, false)
+			cfg := config{loopback: true, url: worker(t, &ice), skipTURN: !relay, blockDirect: relay, directTimeout: 2 * time.Second}
 			h, g, secret := startPair(t, cfg)
 			if _, err := g.DialAuthorized(t.Context(), h.Endpoint(), nonce()); err == nil {
 				t.Fatal("unpaired guest connected")
 			}
 			client, server := connectPair(t, h, g, secret)
-			for _, conn := range []net.Conn{client, server} {
-				pair, err := conn.(*stream).pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
-				if err != nil || pair == nil {
-					t.Fatal("missing ICE pair")
-				}
-				want := webrtc.ICECandidateTypeHost
-				if relay {
-					want = webrtc.ICECandidateTypeRelay
-				}
-				if pair.Local.Typ != want || pair.Remote.Typ != want {
-					t.Fatalf("unexpected ICE route %s / %s", pair.Local.Typ, pair.Remote.Typ)
-				}
+			want := webrtc.ICECandidateTypeHost
+			if relay {
+				want = webrtc.ICECandidateTypeRelay
 			}
+			checkICEPair(t, want, client, server)
 			h.SetSecrets(nil)
 			if _, err := g.DialAuthorized(t.Context(), h.Endpoint(), secret); err == nil {
 				t.Fatal("revoked guest connected")
@@ -292,6 +304,65 @@ func TestDataChannels(t *testing.T) {
 	}
 }
 
+func checkICEPair(t *testing.T, want webrtc.ICECandidateType, peers ...net.Conn) {
+	t.Helper()
+	for _, conn := range peers {
+		s, ok := conn.(*stream)
+		if !ok {
+			t.Fatalf("expected WebRTC, got %T", conn)
+		}
+		pair, err := s.pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+		if err != nil || pair == nil {
+			t.Fatal("missing ICE pair")
+		}
+		if pair.Local.Typ != want || pair.Remote.Typ != want {
+			t.Fatalf("unexpected ICE route %s / %s", pair.Local.Typ, pair.Remote.Typ)
+		}
+	}
+}
+
+// Exercise the same authorization, quota and retry path used in production.
+// Only the provider (loopback TURN) and ICE candidate addresses differ.
+func TestLocalTURNFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		denyTURN, blockDirect bool
+	}{
+		{"TURN", false, false},
+		{"DirectAfterDeniedTURN", true, false},
+		{"WebSocketAfterBothFail", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			observed, ice := localRelay(t, tc.denyTURN)
+			cfg := config{loopback: true, url: worker(t, &ice), blockDirect: tc.blockDirect, directTimeout: 2 * time.Second}
+			if tc.denyTURN {
+				cfg.turnTimeout = 3 * time.Second
+			}
+			h, g, secret := startPair(t, cfg)
+			client, server := connectPair(t, h, g, secret)
+			if observed.denied.Load() != tc.denyTURN || observed.bytes.Load() == 0 {
+				t.Fatal("expected an actual local TURN attempt with the configured permissions")
+			}
+			switch {
+			case tc.blockDirect:
+				for _, conn := range []net.Conn{client, server} {
+					if _, ok := conn.(*tunnel); !ok {
+						t.Fatalf("expected WebSocket tunnel, got %T", conn)
+					}
+				}
+			case tc.denyTURN:
+				checkICEPair(t, webrtc.ICECandidateTypeHost, client, server)
+			default:
+				checkICEPair(t, webrtc.ICECandidateTypeRelay, client, server)
+			}
+			exerciseTLS(t, client, server)
+			if observed.exposed.Load() || (!tc.denyTURN && observed.bytes.Load() < 100000) {
+				t.Fatal("unexpected TURN payload")
+			}
+		})
+	}
+}
+
 func TestFreeWorkerRelay(t *testing.T) {
 	cfg := config{loopback: true, url: worker(t, nil), blockDirect: true, directTimeout: time.Second}
 	h, g, secret := startPair(t, cfg)
@@ -303,5 +374,30 @@ func TestFreeWorkerRelay(t *testing.T) {
 	h.Close()
 	if _, err := h.Accept(); !errors.Is(err, net.ErrClosed) {
 		t.Fatal("accept did not close")
+	}
+}
+
+func TestCredentialServiceFailure(t *testing.T) {
+	for _, failure := range []string{"both", "host"} {
+		t.Run(failure, func(t *testing.T) {
+			_, ice := localRelay(t, false)
+			cfg := config{loopback: true, url: testWorker(t, &ice, failure), directTimeout: 2 * time.Second}
+			h, g, secret := startPair(t, cfg)
+			client, server := connectPair(t, h, g, secret)
+			checkICEPair(t, webrtc.ICECandidateTypeHost, client, server)
+			exerciseTLS(t, client, server)
+		})
+	}
+}
+
+func TestNewGuestOlderListener(t *testing.T) {
+	observed, ice := localRelay(t, false)
+	h, g, secret := startPair(t, config{loopback: true, url: worker(t, &ice), skipTURN: true, directTimeout: 2 * time.Second})
+	g.cfg.skipTURN = false
+	client, server := connectPair(t, h, g, secret)
+	checkICEPair(t, webrtc.ICECandidateTypeHost, client, server)
+	exerciseTLS(t, client, server)
+	if observed.bytes.Load() != 0 {
+		t.Fatal("TURN used without host opt-in")
 	}
 }

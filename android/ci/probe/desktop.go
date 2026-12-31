@@ -42,14 +42,27 @@ type transport struct{ engine.AuthorizedTransport }
 func (t transport) Accept() (net.Conn, error) {
 	c, err := t.AuthorizedTransport.Accept()
 	if err == nil {
+		path := os.Getenv("PROBE_PATH")
+		turn := false
+		if s, ok := c.(interface{ ViaTURN() bool }); ok {
+			turn = s.ViaTURN()
+		}
+		if path == "turn" && !turn {
+			c.Close()
+			return nil, errors.New("selected ICE pair was not relayed")
+		}
 		switch c.LocalAddr().Network() {
 		case "pipe":
 			fmt.Println("Encrypted Worker relay accepted")
 		case "webrtc":
-			if os.Getenv("PROBE_PATH") == "relay" {
+			if path == "relay" {
 				panic("relay was required")
 			}
-			fmt.Println("WebRTC DataChannel accepted")
+			if turn {
+				fmt.Println("TURN WebRTC accepted (relay/relay)")
+			} else {
+				fmt.Println("Direct WebRTC accepted")
+			}
 		default:
 			c.Close()
 			return nil, errors.New("unexpected stream")

@@ -34,7 +34,7 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/today_widget"/>
         </receiver>
-        <receiver android:name=".FocusWidget" android:enabled="false" android:label="@string/focus_widget" android:exported="false">
+        <receiver android:name=".FocusWidget" android:enabled="@bool/focus_provider_enabled" android:label="@string/focus_widget" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/focus_widget"/>
         </receiver>

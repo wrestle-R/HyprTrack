@@ -5,7 +5,7 @@ import { runtime } from "./runtime.mjs";
 
 const lines = createInterface({ input: process.stdin });
 for await (const line of lines) {
-  const mf = runtime(JSON.parse(line));
+  const mf = runtime(JSON.parse(line), process.argv[2] ?? "");
   process.stdout.write((await mf.ready).origin + "\n");
   await new Promise(resolve => lines.once("close", resolve));
   await mf.dispose();

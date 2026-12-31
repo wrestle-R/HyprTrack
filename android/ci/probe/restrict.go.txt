@@ -12,6 +12,6 @@ import (
 func ProbeStart(ctx context.Context, opts engine.Options) (engine.Transport, error) {
 	return start(ctx, opts, config{
 		url:      "wss://hyprtrack-connect.vidyoyo.workers.dev/v1",
-		loopback: true, blockDirect: true, directTimeout: 15 * time.Second,
+		loopback: true, skipTURN: true, blockDirect: true, directTimeout: 15 * time.Second,
 	})
 }

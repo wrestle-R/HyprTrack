@@ -10,6 +10,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/pion/webrtc/v4"
 )
 
 // Explicit opt-in only. Run synthetic peers against the deployed signaling
@@ -24,7 +26,7 @@ func TestDeployedSignaling(t *testing.T) {
 		block bool
 	}{{"DataChannel", false}, {"Relay", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			exerciseEngine(t, config{url: "wss://hyprtrack-connect.vidyoyo.workers.dev/v1", loopback: true, blockDirect: tc.block, directTimeout: 3 * time.Second})
+			exerciseEngine(t, config{url: "wss://hyprtrack-connect.vidyoyo.workers.dev/v1", loopback: true, skipTURN: true, blockDirect: tc.block, directTimeout: 3 * time.Second})
 		})
 	}
 }
@@ -37,7 +39,7 @@ func TestPublicPathTimings(t *testing.T) {
 	}
 	for _, blocked := range []bool{false, true} {
 		start := time.Now()
-		h, g, secret := startPair(t, config{url: "wss://hyprtrack-connect.vidyoyo.workers.dev/v1", loopback: true, blockDirect: blocked, directTimeout: 3 * time.Second})
+		h, g, secret := startPair(t, config{url: "wss://hyprtrack-connect.vidyoyo.workers.dev/v1", loopback: true, skipTURN: true, blockDirect: blocked, directTimeout: 3 * time.Second})
 		client, server := connectPair(t, h, g, secret)
 		_, tunnelled := client.(*tunnel)
 		if tunnelled != blocked {
@@ -95,4 +97,19 @@ func TestPublicPathTimings(t *testing.T) {
 		h.Close()
 		g.Close()
 	}
+}
+
+// One paired synthetic stream only, with no fallback allowed to pass as TURN.
+func TestDeployedTURN(t *testing.T) {
+	if os.Getenv("HYPRTRACK_TEST_PUBLIC_TURN") != "1" {
+		t.Skip("requires explicit opt-in")
+	}
+	began := time.Now()
+	h, g, secret := startPair(t, config{url: "wss://hyprtrack-connect.vidyoyo.workers.dev/v1", directTimeout: 15 * time.Second})
+	client, server := connectPair(t, h, g, secret)
+	defer client.Close()
+	defer server.Close()
+	checkICEPair(t, webrtc.ICECandidateTypeRelay, client, server)
+	exerciseTLS(t, client, server)
+	t.Logf("verified both selected relay pairs and mutually authenticated TLS echo in %s", time.Since(began))
 }

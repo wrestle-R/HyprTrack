@@ -30,7 +30,7 @@ func (cfg config) ice(mode string, servers []webrtc.ICEServer) (webrtc.Configura
 		}
 		return c, nil
 	}
-	if mode != "relay" || len(servers) != 1 {
+	if mode != "turn" || len(servers) != 1 {
 		return c, errFailed
 	}
 	s := servers[0]
@@ -72,7 +72,7 @@ func (t *transport) peer(mode string, servers []webrtc.ICEServer) (*peer, error)
 		settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 		settings.SetIncludeLoopbackCandidate(true)
 		settings.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
-		settings.SetRemoteIPFilter(func(ip net.IP) bool { return ip.IsLoopback() && (!t.cfg.blockDirect || mode == "relay") })
+		settings.SetRemoteIPFilter(func(ip net.IP) bool { return ip.IsLoopback() && (!t.cfg.blockDirect || mode == "turn") })
 	}
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(settings), webrtc.WithMediaEngine(&webrtc.MediaEngine{}))
 	pc, err := api.NewPeerConnection(cfg)

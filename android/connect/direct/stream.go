@@ -25,6 +25,13 @@ type stream struct {
 	rest        []byte
 }
 
+// ViaTURN reports the selected ICE pair, not just the requested policy.
+func (s *stream) ViaTURN() bool {
+	pair, err := s.pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+	return err == nil && pair != nil && pair.Local.Typ == webrtc.ICECandidateTypeRelay &&
+		pair.Remote.Typ == webrtc.ICECandidateTypeRelay
+}
+
 func (s *stream) Read(b []byte) (int, error) {
 	if len(b) == 0 {
 		return 0, nil

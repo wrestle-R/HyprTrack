@@ -116,7 +116,8 @@ fun updateWidgets(context: Context, snapshot: State) {
     val app = context.tracker
     val focus = ComponentName(app, FocusWidget::class.java)
     val enabled = if (snapshot.focusEnabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT // disabled in the manifest
+        else if (app.resources.getBoolean(R.bool.focus_provider_enabled)) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
     val pm = app.packageManager
     if (pm.getComponentEnabledSetting(focus) != enabled) {
         pm.setComponentEnabledSetting(focus, enabled, PackageManager.DONT_KILL_APP)

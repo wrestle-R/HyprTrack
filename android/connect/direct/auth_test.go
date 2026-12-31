@@ -85,14 +85,31 @@ func TestSealedSignaling(t *testing.T) {
 func TestRejectUntrustedRelay(t *testing.T) {
 	var cfg config
 	server := webrtc.ICEServer{URLs: []string{"turn:127.0.0.1:1234?transport=udp"}, Username: nonce(), Credential: nonce()}
-	if _, err := cfg.ice("relay", []webrtc.ICEServer{server}); err == nil {
+	if _, err := cfg.ice("turn", []webrtc.ICEServer{server}); err == nil {
 		t.Fatal("loopback relay accepted")
 	}
 	server.URLs = []string{"turns:turn.cloudflare.com:443?transport=tcp"}
-	if c, err := cfg.ice("relay", []webrtc.ICEServer{server}); err != nil || c.ICETransportPolicy != webrtc.ICETransportPolicyRelay {
+	if c, err := cfg.ice("turn", []webrtc.ICEServer{server}); err != nil || c.ICETransportPolicy != webrtc.ICETransportPolicyRelay {
 		t.Fatal("expected approved relay")
 	}
 	if c, err := cfg.ice("direct", []webrtc.ICEServer{server}); err != nil || !strings.HasPrefix(c.ICEServers[0].URLs[0], "stun:") {
 		t.Fatal("unexpected direct allocation")
+	}
+}
+
+func TestRefusalIsBoundToTheCurrentOffer(t *testing.T) {
+	id := nonce()
+	if !unavailable(frame{Type: "unavailable", ID: id}, id) {
+		t.Fatal("provider refusal not recognized")
+	}
+	for _, m := range []frame{
+		{Type: "reject", ID: id},
+		{Type: "unavailable", ID: nonce()},
+		{Type: "unavailable", ID: id, Data: nonce()},
+		{Type: "unavailable", ID: id, Tunnel: true},
+	} {
+		if unavailable(m, id) {
+			t.Fatal("unrelated or malformed frame permitted a retry")
+		}
 	}
 }

@@ -64,7 +64,13 @@ class ConnectTest {
             val invite = server.commandJson(operation("invite")).getString("qr")
             val qr = QRCodeWriter().encode(invite,BarcodeFormat.QR_CODE,640,640)
             val pixels = IntArray(640 * 640) { if (qr[it%640, it/640]) -16777216 else -1 }
-            val scan = MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(640,640,pixels)))).text
+            // This fixture is an exact, unrotated raster. Avoid camera finder heuristics
+            // that can misidentify patterns in a high-density random invitation.
+            val scan = com.google.zxing.qrcode.QRCodeReader().decode(
+                BinaryBitmap(HybridBinarizer(RGBLuminanceSource(640,640,pixels))),
+                mapOf(DecodeHintType.PURE_BARCODE to true)
+            ).text
+            assertEquals(invite, scan)
             assertEquals(id, checkedInvite(scan).getString("id"))
             assertTrue(runCatching { checkedInvite(scan,System.currentTimeMillis()+180000) }.isFailure)
             val pairing = operation("pair").put("qr",scan)
