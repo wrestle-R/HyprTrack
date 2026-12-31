@@ -8,8 +8,8 @@ on:
         required: true
       api:
         type: choice
-        options: ['29', '30', '31', '32', '33', '34', '35', '36', '37', additional]
-        description: One Android API or the five versions outside the push matrix
+        options: ['29', '30', '31', '32', '33', '34', '35', '36', '37', additional, app-edits]
+        description: One API, five additional APIs or Android 11–12L app edits only
         required: true
 permissions:
   actions: read
@@ -21,8 +21,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON(inputs.api == 'additional' && '[30,31,32,34,35]' || format('[{0}]', inputs.api)) }}
+        api: ${{ fromJSON(inputs.api == 'additional' && '[30,31,32,34,35]' || inputs.api == 'app-edits' && '[30,31,32]' || format('[{0}]', inputs.api)) }}
     env:
+      TRACE_EDITS: ${{ inputs.api == 'app-edits' }}
       EXPECTED_API: ${{ matrix.api }}
     steps:
       - uses: actions/checkout@v5
