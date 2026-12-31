@@ -45,6 +45,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
 import java.io.File
+import java.time.LocalDate
 
 @Composable fun WrappedLink(open: ()->Unit) {
     val context = LocalContext.current
@@ -147,13 +148,15 @@ private suspend fun share(context:Context, image:Bitmap) {
     Column(Modifier.fillMaxSize().background(base).safeDrawingPadding()) {
         DeviceYear(s,year) { effective,report,remote ->
             val overlap = LocalOverlap.current.takeIf { remote }
-            val story = remember(report,year,effective.labels,effective.focusEnabled,version,remote,overlap) {
+            val series = LocalCombinedSeries.current.takeIf { overlap != null }
+            val through = minOf(effective.today, LocalDate.of(year,12,31))
+            val story = remember(report,year,effective.labels,effective.focusEnabled,version,remote,overlap,series,through) {
                 val classes = buildMap {
                     for ((id,_) in report.apps) {
                         app.prefs.getString("class:$id",null)?.let { put(id,it) }
                     }
                 }
-                YearStory(report,year,effective.labels,effective.focusEnabled,classes,overlap,remote)
+                YearStory(report,year,effective.labels,effective.focusEnabled,classes,overlap,remote,series,through)
             }
             // Changing device or losing the connection disposes every chart and
             // bitmap. Only control state is saveable, never the annual report.
@@ -325,7 +328,7 @@ private suspend fun share(context:Context, image:Bitmap) {
                     liveRegion=LiveRegionMode.Polite
                     if (playable) onLongClick("Read story") { reading=true; true }
                     if (chapter.barCount>0) {
-                        val current=selection ?: if (chapter==Chapter.CLOCK) story.report.peak else story.peakMonth
+                        val current=selection ?: if (chapter==Chapter.CLOCK) story.peakHour else story.peakMonth
                         val label=if (chapter==Chapter.CLOCK) "hour" else "month"
                         customActions=buildList {
                             if(current>0) add(CustomAccessibilityAction("Previous $label") { inspect(current-1);true })

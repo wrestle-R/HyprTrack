@@ -31,7 +31,9 @@ shutil.copy("app/src/androidTest/java/app/hyprtrack/SyntheticHistory.kt", code)
 replace(code / "MainActivity.kt", "while (true) {", """
             if (!tracker.prefs.getBoolean("synthetic", false)) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    SyntheticHistory.seed(tracker, 60, wellbeing = true)
+                    // Include a full year even when the walkthrough crosses New Year's Day.
+                    tracker.prefs.edit().putString("retention", Retention.ALL.name).commit()
+                    SyntheticHistory.seed(tracker, 367, wellbeing = true)
                     tracker.prefs.edit().putBoolean("synthetic", true)
                         .putBoolean("setupComplete", true).putString("theme", "original").commit()
                 }
@@ -49,6 +51,9 @@ replace(code / "Tracker.kt", "val next = State(allowed = hasUsageAccess(),",
 shutil.copy("ci/WalkthroughReport.kt", code)
 replace(code / "LiveReports.kt", "DeviceRange(s,from,through,null,content)",
         "WalkthroughReport(s,from,through,content)")
+replace(code / "LiveReports.kt",
+        "DeviceRange(s, LocalDate.of(year,1,1), minOf(s.today, LocalDate.of(year,12,31)),year)",
+        "WalkthroughReport(s, LocalDate.of(year,1,1), minOf(s.today, LocalDate.of(year,12,31)))")
 replace(code / "DesktopTimeline.kt", "    return key(source.peer, date) {", """
     if (source.peer == "walkthrough") return TimelineDetail(mergeDesktopDay(desktop, local, true), desktop = desktop)
     return key(source.peer, date) {""")
