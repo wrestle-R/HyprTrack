@@ -10,23 +10,19 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
-import android.os.Bundle;
 import android.os.Process;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 
+import androidx.test.platform.app.InstrumentationRegistry;
+import org.junit.Test;
+
 /**
  * Run after replacing the debug app with the optimized APK on a disposable emulator.
- * Use only platform APIs. R8 can rename or remove anything from the debug app's
- * classpath, including the Compose test hooks used in the other journeys.
+ * Only use platform APIs to interact with the target. R8 can rename or remove
+ * anything from its classpath, including the Compose test hooks.
  */
-public final class OptimizedUpgrade extends Instrumentation {
-    @Override public void onCreate(Bundle args) {
-        super.onCreate(args);
-        require(args != null && "true".equals(args.getString("disposable")), "Expected CI fixture");
-        start();
-    }
-
+public final class OptimizedUpgrade {
     private static void require(boolean ok, String reason) {
         if (!ok) throw new AssertionError(reason);
     }
@@ -40,8 +36,10 @@ public final class OptimizedUpgrade extends Instrumentation {
         return false;
     }
 
-    @Override public void onStart() {
-        Context app = getTargetContext();
+    @Test public void dashboardAfterUpgrade() {
+        require("true".equals(InstrumentationRegistry.getArguments().getString("disposable")), "Expected CI fixture");
+        Instrumentation runner = InstrumentationRegistry.getInstrumentation();
+        Context app = runner.getTargetContext();
         String pkg = app.getPackageName();
         require("app.hyprtrack".equals(pkg), "Wrong package");
         require((app.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0, "Still debug");
@@ -55,15 +53,15 @@ public final class OptimizedUpgrade extends Instrumentation {
         require(app.getPackageManager().resolveContentProvider(pkg + ".snapshot", 0) != null,
                 "Wrapped sharing unavailable");
 
-        UiAutomation reader = getUiAutomation();
+        UiAutomation reader = runner.getUiAutomation();
         Intent home = app.getPackageManager().getLaunchIntentForPackage(pkg);
         require(home != null, "No launcher activity");
-        Activity activity = startActivitySync(home);
+        Activity activity = runner.startActivitySync(home);
         long deadline = SystemClock.elapsedRealtime() + 20_000;
         boolean visible = false;
         while (SystemClock.elapsedRealtime() < deadline) {
             AccessibilityNodeInfo root = reader.getRootInActiveWindow();
-            if (root != null && pkg.contentEquals(root.getPackageName()) &&
+            if (root != null && root.getPackageName() != null && pkg.contentEquals(root.getPackageName()) &&
                     shows(root, "Dataflow") && shows(root, "Settings")) {
                 visible = true;
                 break;
@@ -81,8 +79,6 @@ public final class OptimizedUpgrade extends Instrumentation {
         } catch (ClassNotFoundException missing) {
             throw new AssertionError("Connect binding missing", missing);
         }
-        Bundle result = new Bundle();
-        result.putString("upgrade", "passed");
-        finish(Activity.RESULT_OK, result);
+        runner.runOnMainSync(activity::finish);
     }
 }

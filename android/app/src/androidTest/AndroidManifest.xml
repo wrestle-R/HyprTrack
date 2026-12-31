@@ -1,5 +1,0 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- A second runner in the test APK only. It has no dependency on the target's unshrunk classes. -->
-    <instrumentation android:name="app.hyprtrack.OptimizedUpgrade"
-        android:targetPackage="app.hyprtrack" />
-</manifest>

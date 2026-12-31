@@ -659,7 +659,9 @@ class JourneysTest {
     }
 
     @Test fun recoverFromBatterySaverAndDoze() {
-        check(command("getprop ro.boot.qemu") == "1") { "Disposable emulator only" }
+        check(command("getprop ro.boot.qemu") == "1" || command("getprop ro.kernel.qemu") == "1") {
+            "Disposable emulator only"
+        }
         reset()
         usageAccess(true)
         runBlocking {

@@ -1,5 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Older system images identify the emulator with ro.kernel.qemu. Check
+# before installing anything or changing any of the disposable device's state.
+if [[ "${GITHUB_ACTIONS:-}" != true || "$(adb get-serialno)" != emulator-* ]]; then
+    echo "The Android suite requires a disposable Actions emulator" >&2
+    exit 1
+fi
+if [[ "$(adb shell getprop ro.boot.qemu | tr -d '\r')" != 1 &&
+      "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" != 1 ]]; then
+    echo "Android did not identify itself as an emulator" >&2
+    exit 1
+fi
 adb install packages/debug/app-debug.apk
 adb install packages/androidTest/debug/app-debug-androidTest.apk
 mkdir -p evidence
@@ -89,11 +100,7 @@ run_test 'JourneysTest#afterReboot'
 # Keep the reboot fixture and app permissions. Diagnostic replays of older
 # builds predate the CI-only optimized APK and run their original debug suite.
 if [[ "${GITHUB_WORKFLOW:-}" = "Android" || -f packages/ci-only/upgrade-test.apk ]]; then
-    [[ "${GITHUB_ACTIONS:-}" = true && "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1 ]]
     adb install -r packages/ci-only/upgrade-test.apk
-    timeout -k 10 90 adb shell am instrument -w -e disposable true \
-        app.hyprtrack.test/app.hyprtrack.OptimizedUpgrade | tee evidence/optimized-upgrade.txt
-    grep -Fq 'INSTRUMENTATION_RESULT: upgrade=passed' evidence/optimized-upgrade.txt
-    grep -Fq 'INSTRUMENTATION_CODE: -1' evidence/optimized-upgrade.txt
+    run_test OptimizedUpgrade
 fi
 exit "$failed"
