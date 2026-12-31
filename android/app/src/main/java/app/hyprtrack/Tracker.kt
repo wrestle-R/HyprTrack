@@ -20,6 +20,9 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
@@ -83,6 +86,11 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
     val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val state = MutableStateFlow(State())
+    // Only the visible remote report subscribes. Reuse the foreground refresh
+    // cycle without persisting a timestamp or starting a second timer.
+    private val refreshEvents = MutableSharedFlow<Boolean>(
+        extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    internal val reportRefreshes = refreshEvents.asSharedFlow()
     val boot by lazy { android.provider.Settings.Global.getInt(contentResolver, "boot_count", -1) }
     private val serial = Mutex()
     private var periodicScheduled: Boolean? = null
@@ -385,6 +393,8 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
                 }
                 publish(issue)
             } catch (e: CancellationException) { throw e } catch (_: Exception) { failed() }
+            // A missing permission or failed phone import must not block a desktop read.
+            if (!restore) refreshEvents.tryEmit(force)
         }
     }
 }

@@ -17,6 +17,7 @@ import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
 import java.time.ZoneId
+import java.time.LocalDate
 
 // Copied into the instrumented build only by the manual Worker check.
 class DirectProbe {
@@ -76,6 +77,17 @@ class DirectProbe {
             }.sorted()
             val used = Process.getElapsedCpuTime() - cpu
             val pss = Debug.getPss()
+            val day = Day(LocalDate.parse("2025-01-05"), zoneId = "UTC")
+            val timeline = runBlocking(Dispatchers.IO) {
+                readTimeline(day) { q ->
+                    val response = cmd(operation("query",server).put("request",q.toString()))
+                    check("never transmit" !in response.toString())
+                    response
+                }
+            }
+            val session = requireNotNull(timeline.day?.sessions).single()
+            check(session.id == "desktop:editor" && session.duration == 23 * MINUTE)
+            check(timeline.day?.hours?.get(8) == 23 * MINUTE)
             metrics.writeText("setup_ms=$elapsed n=21 bytes=$bytes median_us=" + samples[10] +
                 " p95_us=" + samples[19] + " cpu_ms=$used pss_kib=$pss")
             ui.waitUntil(30000) { !status().getJSONArray("devices").getJSONObject(0).getBoolean("online") }

@@ -9,6 +9,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import mobile.Host
 import mobile.Mobile
@@ -36,6 +38,9 @@ class LiveReportTest {
         val first = requireNotNull(local.sessions).first()
         val time = first.duration + 3 * MINUTE
         val marker = "SyntheticRemoteOnly"
+        val label = AtomicReference(marker)
+        val timelineReads = AtomicInteger()
+        val sessionMarker = "OnlyInTheTimeline"
         val hours = MutableList(24) { 0L }.apply { this[7] = time }
         val row = JSONObject().put("date",today.toString()).put("ms",time).put("hours", JSONArray(hours))
             .put("apps",JSONObject().put(marker,time)).put("longest",time).put("detail",true)
@@ -46,10 +51,23 @@ class LiveReportTest {
             override fun changed() {}
             override fun query(request: String): String {
                 val reply = JSONObject().put("v",1).put("now",System.currentTimeMillis()).put("more",false)
-                return if (JSONObject(request).getString("kind") == "intervals")
+                val query = JSONObject(request)
+                if (query.getString("kind") == "timeline") {
+                    check(query.getString("from") == today.toString() && query.getString("through") == today.toString())
+                    timelineReads.incrementAndGet()
+                    val cursor = query.getInt("cursor")
+                    check(cursor == 0 || cursor == 1)
+                    val a = if (cursor == 0) first.start else first.end
+                    val b = if (cursor == 0) first.end else first.start + time
+                    val key = if (cursor == 0) marker else sessionMarker
+                    return reply.put("detail",true).put("next",cursor+1).put("more",cursor == 0)
+                        .put("intervals", JSONArray().put(JSONArray().put(a).put(b).put(key))).toString()
+                }
+                return if (query.getString("kind") == "intervals")
                     reply.put("detail",true).put("intervals", JSONArray().put(
                         JSONArray().put(first.start).put(first.start + time))).toString()
-                else reply.put("zone",ZoneId.systemDefault().id).put("days",JSONArray().put(row)).toString()
+                else reply.put("zone",ZoneId.systemDefault().id).put("labels", JSONObject().put(marker, label.get()))
+                    .put("days",JSONArray().put(row)).toString()
             }
         }
         val server = Mobile.open(memory, "Test laptop", true)
@@ -97,18 +115,45 @@ class LiveReportTest {
             }
             select("Test laptop")
             ui.waitUntil(15000) { shown(marker) }
+            // The phone has no Usage Access. A desktop refresh still needs to
+            // reach the peer even though the local import timestamp cannot move.
+            val stamp = app.state.value.updated
+            val newLabel = marker + "AfterRefresh"
+            label.set(newLabel)
+            ui.waitUntil(15000) { ui.onAllNodesWithContentDescription("Refresh report").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithContentDescription("Refresh report").performClick()
+            ui.waitUntil(15000) { shown(newLabel) && !shown(marker) }
+            assertFalse(app.hasUsageAccess())
+            assertEquals(stamp, app.state.value.updated)
+            assertEquals(0, timelineReads.get())
+            ui.onNodeWithTag("tab-$APPS").performClick()
+            select("Timeline")
+            ui.waitUntil(15000) { timelineReads.get() >= 2 }
+            val list = ui.onNode(hasScrollToIndexAction() and
+                SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
+            list.performScrollToIndex(1)
+            ui.waitUntil(15000) {
+                ui.onAllNodesWithContentDescription("Filter sessions by hour").fetchSemanticsNodes().isNotEmpty()
+            }
+            list.performScrollToNode(hasText(sessionMarker))
+            select(sessionMarker)
+            ui.waitUntil(15000) { shown("Total usage") }
+            ui.onNodeWithContentDescription("Back to report").performClick()
+            ui.onNodeWithTag("tab-$TODAY").performClick()
             select("All devices")
             ui.waitUntil(15000) { shown("Combined screen time") }
             ui.onNodeWithText(duration(local.total + 3 * MINUTE)).assertExists()
             rpc(operation("revoke","*"))
-            ui.waitUntil(15000) { !shown(marker) && shown("Desktop disconnected. Showing this phone.") }
+            ui.waitUntil(15000) { !shown(newLabel) && !shown(marker) && shown("Desktop disconnected. Showing this phone.") }
             assertTrue(app.state.value.days.none { marker in it.apps })
             val settings = PairStorage(app.noBackupFilesDir).read()
             assertFalse(String(settings).contains(marker))
+            assertFalse(String(settings).contains(sessionMarker))
             val dirs = listOf(app.filesDir, app.cacheDir, app.noBackupFilesDir,
                 app.dataDir.resolve("shared_prefs"), app.dataDir.resolve("databases"))
             for (dir in dirs) for (file in dir.walk().filter { it.isFile && it.length() <= 8*1024*1024 }) {
-                assertFalse("Remote label retained in " + file.name, file.readBytes().toString(Charsets.ISO_8859_1).contains(marker))
+                val contents = file.readBytes().toString(Charsets.ISO_8859_1)
+                assertFalse("Remote label retained in " + file.name, contents.contains(marker) || contents.contains(sessionMarker))
             }
         } finally {
             server.close()

@@ -17,6 +17,7 @@ run_test HistoryTest
 run_test LedgerV2Test
 run_test WrappedPosterTest
 run_test ConnectTest
+run_test DesktopTimelineTest
 failed=0
 for name in firstVisitAndFocus importedReportAndLimits settingsAndRetention sampleSnapshotsAndWidgetLayouts limitsOnlyRemindOnce focusCompletionInBackground wrappedStoryAndReplay syntheticScreenshots;do
     run_test "JourneysTest#$name" || failed=1

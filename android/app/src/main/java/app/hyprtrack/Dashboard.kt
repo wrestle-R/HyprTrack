@@ -176,8 +176,6 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
 ) {
     val app = LocalContext.current.tracker
     val version = prefVersion()
-    val report = remember(days) { Report(days.sortedBy { it.date }) }
-    val categories = rememberCategories(report, remote, version)
     val activity = remember(range) { ActivityFilters(app.prefs) }
     val flowFilters = remember(range) { FlowFilters(app.prefs) }
     val list = key(range) { rememberLazyListState() }
@@ -185,10 +183,33 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
     var detail by remember { mutableStateOf<String?>(null) }
     val id = detail
     val inspect: (String) -> Unit = { detail = it }
+    val onTimeline = page == APPS && activity.view == "Timeline"
+    val detailDate = when {
+        !remote -> null
+        onTimeline -> activity.date ?: range.through
+        id != null && range.count == 1 && id != "desktop:#other" -> range.from
+        else -> null
+    }
+    val history = detailDate?.let { selectedTimeline(it) }
+    val selectedDay = history?.day
+    val report = remember(days, selectedDay) {
+        val sorted = days.sortedBy { it.date }
+        Report(if (selectedDay == null) sorted else sorted.map { if (it.date == selectedDay.date) selectedDay else it })
+    }
+    val categories = rememberCategories(report, remote, version)
+    val effective = remember(s, history?.labels) {
+        if (history == null || history.labels.isEmpty()) s else s.copy(labels = history.labels + s.labels)
+    }
     BackHandler(id != null) { detail = null }
     if (id != null) {
         key(id, range) {
-            AppDetail(s, report, range, id, categories[id], remote, wide) { detail = null }
+            if (onTimeline && selectedDay != null) {
+                // A selected interval opens its own day, including apps outside the summary ranking.
+                val dayOnly = remember(selectedDay) { Report(listOf(selectedDay)) }
+                AppDetail(effective, dayOnly, ReportRange(selectedDay.date, selectedDay.date), id, categories[id], remote, wide) { detail = null }
+            } else {
+                AppDetail(effective, report, range, id, categories[id], remote, wide) { detail = null }
+            }
         }
         return
     }
@@ -215,7 +236,7 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
                 item { DashboardStats(s, report, range, categories, remote, wide, go) }
             }
             INSIGHTS -> item { key(range) { Insights(s, report, range, previous, priorNote, categories, remote, wide, inspect) } }
-            APPS -> applications(s, report, range, categories, activity, remote, inspect)
+            APPS -> applications(effective, report, range, categories, activity, remote, inspect, history)
             FLOW -> dataflow(s, report, range, past, flowFilters, remote, wide, inspect)
         }
         if (wrapped && !remote && page in listOf(TODAY, INSIGHTS)) item { WrappedLink { go(WRAPPED) } }

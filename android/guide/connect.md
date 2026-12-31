@@ -11,6 +11,12 @@ Skip pairing during setup if you just want to track this phone. Nothing signs in
 
 The desktop companion can run at login. The main dashboard can close. An approved phone can still request reports while the computer is locked or its lid is closed if it stays awake. Sleep stops access. Connect does not keep the computer awake. Android only serves phone analytics while HyprTrack is visible. **Disconnect** pauses a pairing. **Revoke** requires a new QR code. **Off** shuts down connections and retains encrypted pairing settings.
 
+## Inspect an hour or a session
+
+Select the computer in **Activity**, then open **Timeline**. HyprTrack requests sessions for that date only. In a combined view each entry says Phone or Desktop. Tap a session to see that app's activity for the day. If a device has already summarized a date, its individual sessions are unavailable.
+
+Desktop reports refresh while visible even if you skipped Android Usage Access. Tap **Refresh report** to recheck an older date. Session lists and app names stay in memory and disappear when you disconnect or leave the report.
+
 ## Away from home
 
 * **Embedded Tailscale** uses [tsnet](https://tailscale.com/docs/features/tsnet) for this app's traffic. Select the method on both devices, sign in through the browser and approve the nodes on the same tailnet. The tailnet must permit phone access to the desktop on TCP 47159. Reopen HyprTrack after signing in. Use a new QR code if you re-enroll the desktop. Tailscale sees the node identities and connection metadata. Removing an enrolled node from the tailnet is separate from unpairing. See [adapter limits and tests](../connect/mesh/NOTES.md).
