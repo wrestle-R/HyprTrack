@@ -130,6 +130,23 @@ it("waits for opt-in, counts shared minutes once and returns to the desktop", as
   expect(screen.queryByText("Pocket Reader")).toBeNull()
 })
 
+it("keeps two identically named phones separate when selecting Combined", async () => {
+  const { reports } = mockConnect([phone, { ...phone, id: "phone-b" }])
+  render(overview())
+  const first = await screen.findByRole("button", { name: "1 · Test phone" })
+  expect(screen.queryByRole("button", { name: "Combined" })).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "2 · Test phone" }))
+  await screen.findByText("Pocket Reader")
+  fireEvent.click(screen.getByRole("button", { name: "Desktop + 2 · Test phone" }))
+  await screen.findByText("Overlap")
+  expect(reports.length).toBeGreaterThan(0)
+  expect(reports.every(r => r.id === "phone-b")).toBe(true)
+  fireEvent.click(first)
+  await screen.findByText("Pocket Reader")
+  expect(reports[reports.length - 1]?.id).toBe(phone.id)
+  expect(screen.queryByText("Overlap")).toBeNull()
+})
+
 it("withholds union and overlap when the phone lacks a day of history", async () => {
   const { data } = mockConnect()
   data.missingDay = true

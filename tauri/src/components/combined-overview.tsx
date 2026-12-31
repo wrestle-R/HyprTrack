@@ -50,7 +50,14 @@ function useOnlinePhones(refresh: number) {
             return
           }
           if (revision !== next.revision) {
-            setDevices(next.devices.filter(device => device.online && !device.paused && device.lastConnected > 0))
+            const online = next.devices.filter(device => device.online && !device.paused && device.lastConnected > 0)
+            // The companion returns a stable ID order. Names are display
+            // labels only, and two phones can have the same factory name.
+            const ambiguous = online.some((p, i) => p.name === "This desktop" || p.name === "Combined"
+              || online.findIndex(other => other.name === p.name) !== i)
+            setDevices(ambiguous ? online.map((device, i) => ({
+              ...device, name: `${i + 1} · ${device.name}`,
+            })) : online)
           }
           revision = next.revision
         }
@@ -157,7 +164,7 @@ function NativeOverview({ children, range, refreshVersion }: OverviewProps) {
       <div className="segmented-control" role="group" aria-label="Report devices">
         <button type="button" aria-pressed={!active} className={!active ? "active" : ""}
           onClick={() => setScope(undefined)}>This desktop</button>
-        {phones.map(p => <button type="button" key={p.id} aria-pressed={phone === p && !scope?.both}
+        {phones.map(p => <button type="button" key={p.id} title={p.name} aria-pressed={phone === p && !scope?.both}
           className={phone === p && !scope?.both ? "active" : ""}
           onClick={() => setScope({ id: p.id, both: false })}>{p.name}</button>)}
         {(phones.length === 1 || phone) && <button type="button" aria-pressed={!!active?.both}
