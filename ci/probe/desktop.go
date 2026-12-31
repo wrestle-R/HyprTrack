@@ -46,6 +46,9 @@ func (t transport) Accept() (net.Conn, error) {
 		case "pipe":
 			fmt.Println("Encrypted Worker relay accepted")
 		case "webrtc":
+			if os.Getenv("PROBE_PATH") == "relay" {
+				panic("relay was required")
+			}
 			fmt.Println("WebRTC DataChannel accepted")
 		default:
 			c.Close()

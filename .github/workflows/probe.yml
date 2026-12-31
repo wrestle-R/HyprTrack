@@ -1,6 +1,12 @@
 name: Android to Linux
 on:
   workflow_dispatch:
+    inputs:
+      path:
+        description: Allow direct ICE or require encrypted Worker fallback
+        type: choice
+        options: [auto, relay]
+        default: auto
 permissions:
   contents: read
 jobs:
@@ -8,6 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
+      PROBE_PATH: ${{ inputs.path }}
       HYPRTRACK_SIGNAL_URL: ${{ vars.HYPRTRACK_SIGNAL_URL }}
     steps:
       - uses: actions/checkout@v5
@@ -17,7 +24,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: wrestle-R/HyprTrack
-          ref: 78af936c2388bc5edf4ae275780f615d6c79823d
+          ref: 369e59822155d5e297ff16249f3894277c23e64a
           path: HyprTrack
           persist-credentials: false
           sparse-checkout: |
@@ -27,7 +34,7 @@ jobs:
         with:
           go-version-file: HyprTrack/connect/go.mod
           cache-dependency-path: HyprTrack/connect/go.sum
-      - run: go build -o "$RUNNER_TEMP/desktop" ../../HyprTrack-Android/ci/probe/desktop.go
+      - run: sh ../../HyprTrack-Android/ci/probe/build.sh "$RUNNER_TEMP/desktop"
         working-directory: HyprTrack/connect
       - uses: actions/setup-java@v5
         with:
