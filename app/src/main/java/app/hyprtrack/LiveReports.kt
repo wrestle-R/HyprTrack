@@ -141,6 +141,13 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
     var both by remember { mutableStateOf(false) }
     val selected = peers.firstOrNull { it.id == selection }
     var attempt by remember { mutableIntStateOf(0) }
+    val window = (LocalContext.current as? android.app.Activity)?.window
+    if (selected != null && window != null) DisposableEffect(window) {
+        val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+        val alreadySecure = window.attributes.flags and flag != 0
+        window.addFlags(flag)
+        onDispose { if (!alreadySecure) window.clearFlags(flag) }
+    }
     Column(Modifier.fillMaxSize()) {
         if (peers.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -159,11 +166,11 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
                 TextButton(onClick = { selection = ""; both = false }) { Text("Dismiss") }
             }
         }
-        if (!active) return@Column
+        if (!active && selected != null) return@Column
         key(from, through, selected?.id, both, if (selected == null) 0 else status.generation, attempt) {
             var phone by remember { mutableStateOf<List<Day>?>(null) }
             var failed by remember { mutableStateOf(false) }
-            if (selected == null || both) LaunchedEffect(Unit) {
+            if (active && (selected == null || both)) LaunchedEffect(Unit) {
                 try { app.observeRange(from, through).collect { phone = it } }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { failed = true }

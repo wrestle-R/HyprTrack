@@ -164,7 +164,7 @@ private fun Tracker.checkDaily(key: String, now: ZonedDateTime, idle: Boolean): 
 private fun Tracker.scheduleWellbeing(at: Long) {
     if (scheduledTime == at) return
     val manager = getSystemService(AlarmManager::class.java)
-    val intent = PendingIntent.getBroadcast(this, 73, Intent(this, WellbeingReceiver::class.java),
+    val intent = PendingIntent.getBroadcast(this, 73, Intent(this, WellbeingReceiver::class.java).setAction("app.hyprtrack.REMIND"),
         PendingIntent.FLAG_IMMUTABLE)
     if (at == 0L) manager.cancel(intent)
     else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
@@ -196,6 +196,7 @@ fun Tracker.evaluateReminders(s: State) {
 
 class WellbeingReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_TIME_CHANGED && intent.action != "app.hyprtrack.REMIND") return
         scheduledTime = null
         refreshAsync(context, restore = true)
     }

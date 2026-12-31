@@ -52,7 +52,7 @@ val base @Composable get() = MaterialTheme.colorScheme.background
     val context = LocalContext.current
     val bitmap by produceState<ImageBitmap?>(null,id) {
         value = withContext(Dispatchers.IO) {
-            if (id.startsWith('#')) null else runCatching {
+            if (id.startsWith('#') || id.startsWith("desktop:")) null else runCatching {
                 context.packageManager.getApplicationIcon(id).toBitmap(96,96).asImageBitmap()
             }.getOrNull()
         }

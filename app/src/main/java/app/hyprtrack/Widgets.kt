@@ -102,10 +102,10 @@ fun widgetsInstalled(context: Context): Boolean {
     return kinds.keys.any { manager.getAppWidgetIds(ComponentName(context, it)).isNotEmpty() }
 }
 
-private data class WidgetSettings(val theme: String?, val goal: Long, val breakEnd: Long)
+private data class WidgetSettings(val theme: String?, val goal: Long, val breakEnd: Long, val fontScale: Float = 1f)
 private fun Tracker.widgetSettings() = WidgetSettings(
     prefs.getString("theme", "system"), prefs.getInt("goalMinutes", 0) * MINUTE,
-    prefs.getLong("breakUntil", 0L)
+    prefs.getLong("breakUntil", 0L), resources.configuration.fontScale.coerceAtLeast(1f)
 )
 
 // Glance may reuse a running composition. Observe settings as well as Tracker.state so
@@ -220,7 +220,7 @@ private data class Face(val colors: Palette, val width: Float, val height: Float
 @Composable private fun WidgetFace(kind: Kind, s: State, settings: WidgetSettings) {
     val context = LocalContext.current
     val size = LocalSize.current
-    val scale = context.resources.configuration.fontScale.coerceAtLeast(1f)
+    val scale = settings.fontScale
     val face = Face(palette(settings.theme), size.width.value / scale, size.height.value / scale)
     val host = LocalAppWidgetOptions.current.getInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY)
     val hidden = (host and AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD) != 0 ||
