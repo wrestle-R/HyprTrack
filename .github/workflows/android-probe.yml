@@ -3,14 +3,15 @@ on:
   workflow_dispatch:
     inputs:
       path:
-        description: Test local only, automatic WebRTC, TURN or encrypted WebSocket
+        description: Test a Linux peer over local, automatic WebRTC, TURN or encrypted WebSocket, or run both embedded Tailscale peers on Android
         type: choice
-        options: [auto, local, turn, relay]
+        options: [auto, local, turn, relay, mesh]
         default: auto
 permissions:
   contents: read
 jobs:
   internet:
+    name: Connection (${{ inputs.path }})
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
@@ -24,7 +25,8 @@ jobs:
         with:
           go-version-file: connect/go.mod
           cache-dependency-path: connect/go.sum
-      - run: sh ../android/ci/probe/build.sh "$RUNNER_TEMP/desktop"
+      - if: inputs.path != 'mesh'
+        run: sh ../android/ci/probe/build.sh "$RUNNER_TEMP/desktop"
         working-directory: connect
       - uses: actions/setup-java@v5
         with:
@@ -36,9 +38,13 @@ jobs:
       - name: Prepare isolated test builds
         working-directory: android
         run: |
-          test "$HYPRTRACK_SIGNAL_URL" = https://hyprtrack-connect.vidyoyo.workers.dev
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
-          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ci/native.sh
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          if [[ "$PROBE_PATH" == mesh ]]; then
+            exec bash ci/meshprobe/prepare.sh
+          fi
+          test "$HYPRTRACK_SIGNAL_URL" = https://hyprtrack-connect.vidyoyo.workers.dev
+          ci/native.sh
           cp ci/probe/DirectProbe.kt app/src/androidTest/java/app/hyprtrack/
           ./gradlew assembleDebug assembleDebugAndroidTest
       - name: Enable emulator hardware acceleration
@@ -56,4 +62,4 @@ jobs:
           emulator-boot-timeout: 360
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: cd android && bash ci/probe/run.sh
+          script: cd android && bash ci/${{ inputs.path == 'mesh' && 'meshprobe' || 'probe' }}/run.sh
