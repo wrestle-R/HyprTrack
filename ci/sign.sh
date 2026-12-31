@@ -12,7 +12,7 @@ key=$(realpath "$2")
 aliasName=$3
 pass=$(realpath "$4")
 cd "$(dirname "$0")/.."
-version=$(sed -n 's/^ *versionName "\([0-9.]*\)".*/\1/p' app/build.gradle.kts)
+version=$(sed -n 's/^ *versionName = "\([0-9.]*\)".*/\1/p' app/build.gradle.kts)
 code=$(sed -n 's/^ *versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$code" =~ ^[1-9][0-9]*$ ]]
 meta=$("$sdk/aapt" dump badging "$apk")
