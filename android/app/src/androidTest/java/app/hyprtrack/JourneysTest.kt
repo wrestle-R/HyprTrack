@@ -31,12 +31,14 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Assume
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.concurrent.timer
 
 class JourneysTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
@@ -44,11 +46,24 @@ class JourneysTest {
     private val app get() = inst.targetContext.tracker
     private val scheduler get() = app.getSystemService(JobScheduler::class.java)
     private val notifications get() = app.getSystemService(NotificationManager::class.java)
+    private var diagnostics: java.util.Timer? = null
 
     @Before fun disposableOnly() {
         Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("disposable") == "true")
         Assume.assumeTrue(app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
+        // The outer CI timeout can stop the runner before JUnit reports a failure.
+        // Capture only method names and stack locations, never view or history contents.
+        val test = Thread.currentThread()
+        val main = android.os.Looper.getMainLooper().thread
+        diagnostics = timer("journey-diagnostics", daemon = true, initialDelay = 60_000L, period = 60_000L) {
+            for (thread in listOf(test, main)) {
+                val trace = thread.stackTrace.take(36).joinToString("\n")
+                android.util.Log.i("HTJourney", "${thread.name} ${thread.state}\n$trace")
+            }
+        }
     }
+
+    @After fun stopDiagnostics() { diagnostics?.cancel() }
 
     private fun command(input: String): String =
         ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand(input)).use {

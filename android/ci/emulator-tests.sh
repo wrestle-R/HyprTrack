@@ -29,7 +29,8 @@ run_test() {
     if ! timeout -k 10 180 adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" \
         app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "evidence/$target.log" ||
         ! grep -Eq '^OK \([1-9][0-9]* tests?\)$' "evidence/$target.log"; then
-        adb logcat -b crash -b main -d -s AndroidRuntime:E libc:F DEBUG:F | tail -120 > "evidence/$target-error.log" || true
+        adb logcat -b crash -b main -d -s AndroidRuntime:E libc:F DEBUG:F HTJourney:I HTWidgetHost:I \
+            AppWidgetHostView:W GlanceAppWidget:W | tail -180 > "evidence/$target-error.log" || true
         echo "Instrumentation did not pass for $target" >&2
         return 1
     fi

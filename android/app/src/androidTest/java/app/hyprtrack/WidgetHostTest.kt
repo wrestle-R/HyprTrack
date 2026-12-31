@@ -13,6 +13,7 @@ import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.util.SizeF
 import android.widget.ImageView
 import androidx.compose.ui.semantics.SemanticsActions
@@ -130,16 +131,29 @@ class WidgetHostTest {
     // well as the reading so an initial layout or an earlier update cannot satisfy the check.
     private fun AppWidgetHostView.face(width: Int, height: Int, look: WidgetLook, minutes: Int?): Bitmap {
         var result: Bitmap? = null
+        var last = ""
+        // Only describe the test view. Never include app names or a widget's actual text.
+        fun observed(description: String) {
+            if (last != description) Log.i("HTWidgetHost", "id=$appWidgetId expected=${width}x$height $description")
+            last = description
+        }
         ui.waitUntil(15_000) {
             result = ui.runOnUiThread {
-                val image = findViewById<ImageView>(R.id.widget_face) ?: return@runOnUiThread null
-                val bitmap = (image.drawable as? BitmapDrawable)?.bitmap ?: return@runOnUiThread null
+                val image = findViewById<ImageView>(R.id.widget_face)
+                val bitmap = (image?.drawable as? BitmapDrawable)?.bitmap
+                if (image == null || bitmap == null) {
+                    val initial = findViewById<android.view.View>(R.id.widget_title) != null
+                    observed("initial=$initial face=${image != null} bitmap=false")
+                    return@runOnUiThread null
+                }
                 val text = image.contentDescription?.toString().orEmpty()
                 val ready = if (minutes == null) text.trim(' ', '.') == "HyprTrack"
                     else text.contains("Field Notes ${minutes}m")
+                val paper = bitmap.getPixel(bitmap.width / 2, bitmap.height / 25)
+                observed("actual=${bitmap.width}x${bitmap.height} reading=$ready " +
+                    "alpha=${Color.alpha(paper)} red=${Color.red(paper)} allowed=${app.state.value.allowed}")
                 if (!ready || abs(bitmap.width.toFloat() / bitmap.height - width.toFloat() / height) > .03f)
                     return@runOnUiThread null
-                val paper = bitmap.getPixel(bitmap.width / 2, bitmap.height / 25)
                 if (abs(Color.alpha(paper) - 255 * look.opacity / 100) > 1 ||
                     (if (look == light) Color.red(paper) < 220 else Color.red(paper) > 30))
                     return@runOnUiThread null
@@ -154,7 +168,12 @@ class WidgetHostTest {
 
     @Test fun twoCopiesKeepTheirLooksAcrossEditsResizeRefreshAndLock() {
         val previous = app.state.value
-        val host = AppWidgetHost(app, 0x485457)
+        val host = object : AppWidgetHost(app, 0x485457) {
+            override fun onProviderChanged(id: Int, info: AppWidgetProviderInfo?) {
+                Log.i("HTWidgetHost", "Provider changed id=$id same=${info?.provider == kind.component(app)}")
+                super.onProviderChanged(id, info)
+            }
+        }
         try {
             app.state.value = sample(17)
             host.withCopy { first ->
