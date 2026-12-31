@@ -1,6 +1,6 @@
 [package]
 name = "hyprtrack-desktop"
-version = "2.4.0"
+version = "2.4.1"
 description = "Local screen time and network usage for Linux"
 authors = ["Russell Daniel Paul"]
 license = "MIT"
@@ -28,6 +28,12 @@ serde_json = "1"
 rusqlite = { version = "0.32", features = ["backup", "bundled"] }
 chrono = { version = "0.4", features = ["serde"] }
 tauri-plugin-updater = "2"
+tauri-plugin-notification = "2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+semver = { version = "1", features = ["serde"] }
+tempfile = "3"
+tokio = { version = "1", features = ["sync", "time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
@@ -44,4 +50,3 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 [dev-dependencies]
 minisign-verify = "0.2.5"
 tauri = { version = "2.11.2", default-features = false, features = ["test"] }
-tempfile = "3"

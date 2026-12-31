@@ -1,5 +1,16 @@
 [
   {
+    "version": "2.4.1",
+    "date": "2026-12-31",
+    "title": "App traffic on Windows and a clearer view of your day",
+    "highlights": [
+      "Open Dataflow on Windows to enable per-app downloads and uploads. Windows may ask for approval each recorder session. Older adapter totals keep their original labels.",
+      "Close the Windows dashboard to the tray. Use its menu to reopen, refresh or quit without stopping the recorder.",
+      "Get a desktop alert once per new version while HyprTrack is running. Change notifications or check manually in Settings.",
+      "Explore a day hour by hour in Insights, search long application lists and use the dashboard in a smaller window."
+    ]
+  },
+  {
     "version": "2.4.0",
     "date": "2026-12-30",
     "title": "HyprTrack on more Linux desktops",

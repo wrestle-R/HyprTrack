@@ -3,6 +3,8 @@
 .app-update-popover p, .app-update-settings p { color: var(--muted-foreground); font-size: .78rem; line-height: 1.7; }
 .app-update-popover strong, .app-update-status strong { font-size: .8rem; }
 .app-update-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
+.app-update-notifications { display: flex; align-items: center; justify-content: space-between; gap: .8rem; margin-top: 1rem; font-size: .8rem; }
+.app-update-notifications input:disabled + span { opacity: .55; cursor: default; }
 .app-version-line { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
 .app-version-line > strong { font-family: "Bricolage Grotesque", sans-serif; font-size: 1.15rem; letter-spacing: -.025em; }
 .app-update-status { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }

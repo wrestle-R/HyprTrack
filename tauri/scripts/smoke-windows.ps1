@@ -15,6 +15,21 @@ $runKey = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
 $runName = 'HyprTrack Recorder'
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'HyprTrack Desktop.lnk'
 
+# Process.MainWindowHandle can become zero for both a hidden and a destroyed
+# window. Keep the original HWND and check its state directly instead.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class DashboardWindow {
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindow(string className, IntPtr title);
+}
+'@
+
 function Get-RunCommand {
     [Microsoft.Win32.Registry]::GetValue($runKey, $runName, $null)
 }
@@ -54,6 +69,48 @@ function Get-RecorderProcess {
         Where-Object ExecutablePath -eq ([IO.Path]::GetFullPath($recorder))
 }
 
+function Stop-SmokeDashboard([System.Diagnostics.Process] $Process) {
+    if ($Process -and !$Process.HasExited) {
+        $Process.Kill()
+        if (!$Process.WaitForExit(15000)) { throw 'Dashboard did not stop before cleanup' }
+    }
+}
+
+function Test-DashboardTray([System.Diagnostics.Process] $Dashboard) {
+    $Dashboard.Refresh()
+    $window = $Dashboard.MainWindowHandle
+    if (![DashboardWindow]::IsWindowVisible($window)) { throw 'Dashboard was not visible before close' }
+    $hasTaskbar = [DashboardWindow]::FindWindow('Shell_TrayWnd', [IntPtr]::Zero) -ne [IntPtr]::Zero
+    if (!$Dashboard.CloseMainWindow()) { throw 'Could not close the dashboard window' }
+    if (!$hasTaskbar) {
+        Wait-For 'normal dashboard exit without a Windows taskbar' { $Dashboard.HasExited }
+        if ($Dashboard.ExitCode -ne 0) { throw 'Dashboard failed on close without a tray' }
+        Write-Warning 'No Windows taskbar in this session. Verified close without a tray, skipped tray restore.'
+        return
+    }
+
+    Wait-For 'dashboard hidden in the tray' {
+        if ($Dashboard.HasExited -or ![DashboardWindow]::IsWindow($window)) {
+            throw 'Close destroyed the dashboard instead of hiding it'
+        }
+        ![DashboardWindow]::IsWindowVisible($window)
+    }
+    $second = Start-Process -FilePath $desktop -PassThru
+    try {
+        Wait-For 'second launch to restore the original dashboard' {
+            $Dashboard.Refresh()
+            if ($Dashboard.HasExited) { throw 'Original dashboard exited during restore' }
+            $second.HasExited -and $Dashboard.MainWindowHandle -eq $window -and
+                [DashboardWindow]::IsWindowVisible($window) -and ![DashboardWindow]::IsIconic($window)
+        }
+        if ($second.ExitCode -ne 0) { throw 'Second dashboard launch failed' }
+    } finally {
+        Stop-SmokeDashboard $second
+        $second.Dispose()
+    }
+    Write-Host 'Close to tray and single-instance dashboard restore passed'
+}
+
 function Get-DatabaseState {
     $result = @'
 import contextlib
@@ -73,7 +130,9 @@ try:
         ).fetchone()
         total = db.execute("SELECT COUNT(*) FROM activity_samples").fetchone()[0]
         status = db.execute("SELECT COUNT(*), COALESCE(MAX(updated_at), 0) FROM network_status").fetchone()
-        print(json.dumps(dict(end=coverage[0], seconds=coverage[1], coverage=coverage[2],
+        attributed = db.execute("SELECT COALESCE(SUM(rx_bytes), 0) FROM network_samples "
+                                "WHERE app_id='windows:python.exe' AND scope='app'").fetchone()[0]
+        print(json.dumps(dict(python_rx=attributed, end=coverage[0], seconds=coverage[1], coverage=coverage[2],
                               activity=activity[0], dashboard_rows=activity[1], activity_rows=total,
                               network_status_rows=status[0], network_status_updated_at=status[1],
                               integrity=db.execute("PRAGMA integrity_check").fetchall() == [("ok",)],
@@ -95,7 +154,9 @@ $shell = New-Object -ComObject WScript.Shell
 $dashboard = $null
 try {
     Invoke-Checked $installerPath @('/S')
-    foreach ($path in @($desktop, $recorder, $schema, $uninstaller, $menu)) {
+    $installedHelper = Join-Path $installRoot 'collector/_internal/hyprtrack_traffic.exe'
+    $installedDll = Join-Path $installRoot 'collector/_internal/hyprtrack_traffic.dll'
+    foreach ($path in @($desktop, $recorder, $schema, $uninstaller, $menu, $installedHelper, $installedDll)) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
             throw "Missing installed file $(Split-Path -Leaf $path)"
         }
@@ -158,6 +219,15 @@ print(int(bool(focus and focus[1].casefold() == "hyprtrack-desktop")))
         Write-Host "Recorder database snapshot $snapshot"
         throw
     }
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $prior = (Get-DatabaseState).python_rx
+        python -c "import os, urllib.request; data=urllib.request.urlopen('https://raw.githubusercontent.com/wrestle-R/HyprTrack/'+os.environ['GITHUB_SHA']+'/assets/dashboard.png', timeout=25).read(); assert len(data) > 100000; import time; time.sleep(3)"
+        if ($LASTEXITCODE -ne 0) { throw 'Traffic fixture download failed' }
+        Wait-For 'a process-attributed download in the installed recorder database' {
+            (Get-DatabaseState).python_rx -ge $prior + 100000
+        } 30
+        Write-Host 'Installed recorder attributed a known download to python.exe'
+    }
     $first = Get-DatabaseState
     Write-Host 'Recorder opt-in, repeated enable and live network coverage passed'
     if ($foreground) { Write-Host 'Live foreground dashboard activity passed' }
@@ -171,8 +241,13 @@ print(int(bool(focus and focus[1].casefold() == "hyprtrack-desktop")))
         (Get-DatabaseState).end -gt $first.end
     } 120
 
-    $null = $dashboard.CloseMainWindow()
-    Wait-For 'dashboard shutdown' { $dashboard.HasExited }
+    $recorderId = (Get-RecorderProcess).ProcessId
+    Test-DashboardTray $dashboard
+    # Close now hides the dashboard. Release the installed executable before NSIS runs.
+    Stop-SmokeDashboard $dashboard
+    if (!$recorderId -or (Get-RecorderProcess).ProcessId -ne $recorderId) {
+        throw 'Dashboard cleanup interrupted the independent recorder'
+    }
     $beforeUpdate = Get-DatabaseState
     Invoke-Checked $installerPath @('/S', '/UPDATE')
     Invoke-Recorder status
@@ -204,7 +279,7 @@ print(int(bool(focus and focus[1].casefold() == "hyprtrack-desktop")))
     }
     Write-Host 'Disable, active-recorder uninstall and SQLite history preservation passed'
 } finally {
-    if ($dashboard -and !$dashboard.HasExited) { $dashboard.Kill() }
+    Stop-SmokeDashboard $dashboard
     if ((Test-Path $uninstaller) -and (Test-Path $recorder)) {
         try {
             Invoke-Checked $uninstaller @('/S') -WaitForTree

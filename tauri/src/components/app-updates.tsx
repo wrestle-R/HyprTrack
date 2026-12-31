@@ -1,7 +1,7 @@
-import { hasLoginControl, isWindows } from "./login-recording"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { AppUpdateState } from "../hooks/use-app-update"
 import { installedReleaseHistory, type ReleaseNotice } from "../hooks/use-release-notice"
+import { openManualUpdates } from "../lib/app-update"
 import "./app-updates.css"
 
 function progressLabel(update: AppUpdateState) {
@@ -16,29 +16,51 @@ function progressLabel(update: AppUpdateState) {
 export function UpdateControl({ update, compact = false }: { update: AppUpdateState; compact?: boolean }) {
   const [open, setOpen] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
+  const [linkError, setLinkError] = useState<string | null>(null)
   const history = useMemo(
     () => compact ? null : installedReleaseHistory(update.info.version),
     [compact, update.info.version]
   )
   if (compact && !update.availableVersion && !update.busy) return null
   const percent = update.progress?.total ? Math.min(100, Math.round(update.progress.downloaded / update.progress.total * 100)) : null
-  const install = () => { setOpen(true); void update.install() }
+  const install = () => {
+    if (update.info.updateSupported) {
+      setOpen(true)
+      void update.install()
+      return
+    }
+    setLinkError(null)
+    void openManualUpdates(update.info.platform).catch(() => {
+      setOpen(true)
+      setLinkError("Could not open the HyprTrack update page.")
+    })
+  }
+  const updateError = linkError ?? update.error
+  const updateLabel = update.info.updateSupported ? `Update to v${update.availableVersion}` : `Update available · v${update.availableVersion}`
   return <div className={compact ? "app-update-control" : "app-update-settings"}>
-    {compact ? <button className="button primary header-button" type="button" disabled={update.busy} aria-busy={update.busy} onClick={install}>{update.busy ? progressLabel(update) : `Update to v${update.availableVersion}`}</button> : <>
+    {compact ? <button className="button primary header-button" type="button" disabled={update.busy || !update.infoLoaded} aria-busy={update.busy} onClick={install}>{update.busy ? progressLabel(update) : updateLabel}</button> : <>
       <div className="app-version-line"><strong>HyprTrack Desktop</strong><span className="pill">v{update.info.version}</span></div>
-      {isWindows ? <p>Run the latest installer from gethyprtrack.vercel.app/windows to update. Your history stays on this PC.</p>
-        : hasLoginControl ? <p>Update the Mac app manually from gethyprtrack.vercel.app/docs/mac. Your activity history stays on this Mac.</p> : <>
-      <p>{update.availableVersion ? `Version ${update.availableVersion} is ready.` : update.checking ? "Checking for updates…" : update.checked && update.info.updateSupported ? "You have the latest published version." : "Updates are checked when the app opens."}</p>
-      {!update.info.updateSupported ? <p>In-app installation is available in the Linux AppImage. Update DEB/RPM packages through your package manager.</p> : null}
-      </>}
-      <div className="app-update-actions">{!hasLoginControl && <button className="button secondary" type="button" disabled={update.checking || update.busy} onClick={() => { setOpen(true); void update.check() }}>{update.checking ? "Checking…" : "Check for updates"}</button>}
+      <p>{update.availableVersion ? `Version ${update.availableVersion} is available.` : update.checking ? "Checking for updates…" : update.checked ? "You have the latest published version." : "HyprTrack checks for updates while it runs."}</p>
+      <div className="app-update-actions">
+        <button className="button secondary" type="button" disabled={update.checking || update.busy} onClick={() => void update.check()}>{update.checking ? "Checking…" : "Check for updates"}</button>
         {history && <button className="button secondary" type="button" onClick={() => setShowHistory(true)}>Release history</button>}
-        {update.availableVersion ? <button className="button primary" type="button" disabled={update.busy || !update.info.updateSupported} onClick={install}>{update.busy ? progressLabel(update) : "Install & restart"}</button> : null}
+        {update.availableVersion ? <button className="button primary" type="button" disabled={update.busy || !update.infoLoaded} onClick={install}>{update.busy ? progressLabel(update) : update.info.updateSupported ? "Install & restart" : "Get update"}</button> : null}
       </div>
+      <label className="app-update-notifications">
+        <span>Desktop update notifications</span>
+        <span className="switch compact">
+          <input type="checkbox" checked={update.info.updateNotificationsEnabled ?? false}
+            disabled={update.notificationSaving || update.info.updateNotificationsEnabled === null}
+            onChange={(event) => void update.setNotifications(event.currentTarget.checked)} />
+          <span />
+        </span>
+      </label>
+      {update.notificationError && <p role="alert">{update.notificationError}</p>}
+      {update.infoLoaded && update.info.updateNotificationsEnabled === null && <p>Update notification preferences are unavailable.</p>}
     </>}
     {showHistory && history && <ReleaseNoticeDialog notice={history} history onDismiss={() => setShowHistory(false)} />}
-    {(compact ? open : true) && (update.busy || update.error) ? <div className={compact ? "app-update-popover" : "app-update-status"} role={update.error ? "alert" : "status"} aria-live="polite">
-      <strong>{update.error ? "Could not complete the update" : progressLabel(update)}</strong><p>{update.error ?? "Your usage database and preferences stay in place."}</p>
+    {(compact ? open : true) && (update.busy || updateError) ? <div className={compact ? "app-update-popover" : "app-update-status"} role={updateError ? "alert" : "status"} aria-live="polite">
+      {updateError ? <p>{updateError}</p> : <><strong>{progressLabel(update)}</strong><p>Your usage database and preferences stay in place.</p></>}
       {update.busy ? <div className={`app-update-track ${percent === null ? "indeterminate" : ""}`} role="progressbar" aria-label="App update progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}><span style={{ width: `${percent ?? 35}%` }} /></div> : null}
       {compact && !update.busy ? <button className="button secondary" type="button" onClick={() => setOpen(false)}>Close</button> : null}
     </div> : null}

@@ -4,7 +4,7 @@
     "Id": "hyprtrack",
     "Name": "HyprTrack Focus",
     "Description": "Send the focused app and window title to your local HyprTrack collector.",
-    "Version": "2.4.0",
+    "Version": "2.4.1",
     "License": "MIT"
   },
   "X-Plasma-API": "javascript"

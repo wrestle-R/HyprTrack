@@ -1,45 +1,46 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { checkAppUpdate, getAppInfo, installAppUpdate, subscribeUpdateProgress, type AppInfo, type UpdateProgress } from "../lib/app-update"
+import {
+  checkAppUpdate, getAppInfo, installAppUpdate, setAppUpdateNotifications, subscribeUpdateAvailability,
+  subscribeUpdateProgress, type AppInfo, type UpdateCheck, type UpdateProgress,
+} from "../lib/app-update"
 import packageInfo from "../../package.json"
 
 export function useAppUpdate() {
-  const [info, setInfo] = useState<AppInfo>({ version: packageInfo.version, updateSupported: false })
+  const [info, setInfo] = useState<AppInfo>({
+    version: packageInfo.version, updateSupported: false, platform: "", updateNotificationsEnabled: null,
+  })
   const [infoLoaded, setInfoLoaded] = useState(false)
   const [availableVersion, setAvailableVersion] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [checked, setChecked] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notificationSaving, setNotificationSaving] = useState(false)
+  const [notificationError, setNotificationError] = useState<string | null>(null)
   const [progress, setProgress] = useState<UpdateProgress | null>(null)
   const mounted = useRef(false)
   const generation = useRef(0)
   const pending = useRef<Promise<void> | null>(null)
   const installing = useRef(false)
-  const lastCheck = useRef(-Infinity)
   const subscription = useRef<Promise<() => void> | null>(null)
 
-  const check = useCallback((): Promise<void> => {
+  const applyCheck = useCallback((result: UpdateCheck) => {
+    setAvailableVersion(result.availableVersion)
+    setChecked(result.checked)
+    setError(result.error)
+  }, [])
+
+  const runCheck = useCallback((force: boolean): Promise<void> => {
     if (installing.current) return Promise.resolve()
     if (pending.current) return pending.current
     const epoch = generation.current
-    lastCheck.current = performance.now()
     setChecking(true)
     const request = Promise.resolve().then(async () => {
       try {
-        const app = await getAppInfo()
-        if (!mounted.current || generation.current !== epoch || !app) return
-        setInfo(app)
-        setInfoLoaded(true)
-        if (app.updateSupported) {
-          const version = await checkAppUpdate()
-          if (!mounted.current || generation.current !== epoch) return
-          setAvailableVersion(version)
-        }
-        setChecked(true)
-        setError(null)
+        const result = await checkAppUpdate(force)
+        if (result && mounted.current && generation.current === epoch) applyCheck(result)
       } catch (error) {
         if (mounted.current && generation.current === epoch) setError(String(error))
-        // Keep an already discovered update if a later background check fails.
       } finally {
         if (mounted.current && generation.current === epoch) setChecking(false)
         if (pending.current === request) pending.current = null
@@ -47,6 +48,21 @@ export function useAppUpdate() {
     })
     pending.current = request
     return request
+  }, [applyCheck])
+
+  const check = useCallback(() => runCheck(true), [runCheck])
+
+  const setNotifications = useCallback(async (enabled: boolean) => {
+    setNotificationSaving(true)
+    setNotificationError(null)
+    try {
+      await setAppUpdateNotifications(enabled)
+      if (mounted.current) setInfo((current) => ({ ...current, updateNotificationsEnabled: enabled }))
+    } catch {
+      if (mounted.current) setNotificationError("Could not save your update notification preference.")
+    } finally {
+      if (mounted.current) setNotificationSaving(false)
+    }
   }, [])
 
   const install = useCallback(async () => {
@@ -81,34 +97,39 @@ export function useAppUpdate() {
 
   useEffect(() => {
     mounted.current = true
-    let unsubscribe: (() => void) | undefined
+    let active = true
+    void getAppInfo().then((app) => {
+      if (active && app) {
+        setInfo(app)
+        setInfoLoaded(true)
+      }
+    }).catch(() => undefined)
     const promise = subscribeUpdateProgress((event) => {
-      if (mounted.current && installing.current) setProgress(event)
+      if (active && installing.current) setProgress(event)
     })
     subscription.current = promise
-    void promise.then((dispose) => { if (mounted.current && subscription.current === promise) unsubscribe = dispose; else dispose() }).catch(() => undefined)
-    const checkVisible = () => { if (document.visibilityState !== "hidden") void check() }
-    const checkOnReturn = () => {
-      if (performance.now() - lastCheck.current >= 60_000) checkVisible()
-    }
-    void check()
-    const timer = window.setInterval(checkVisible, 10 * 60_000)
-    window.addEventListener("focus", checkOnReturn)
-    window.addEventListener("online", checkVisible)
-    document.addEventListener("visibilitychange", checkOnReturn)
+    const availability = subscribeUpdateAvailability((result) => {
+      if (active && !installing.current) applyCheck(result)
+    })
+    // Subscribe first, then read the native check result in case it completed before the webview loaded.
+    void availability.catch(() => undefined).then(() => { if (active) void runCheck(false) })
+    const checkWhenOnline = () => { void check() }
+    window.addEventListener("online", checkWhenOnline)
     return () => {
+      active = false
       mounted.current = false
       generation.current++
       pending.current = null
-      window.clearInterval(timer)
-      window.removeEventListener("focus", checkOnReturn)
-      window.removeEventListener("online", checkVisible)
-      document.removeEventListener("visibilitychange", checkOnReturn)
-      unsubscribe?.()
+      window.removeEventListener("online", checkWhenOnline)
+      void promise.then((dispose) => dispose()).catch(() => undefined)
+      void availability.then((dispose) => dispose()).catch(() => undefined)
     }
-  }, [check])
+  }, [applyCheck, check, runCheck])
 
-  return { info, infoLoaded, availableVersion, checking, busy, checked, error, progress, check, install }
+  return {
+    info, infoLoaded, availableVersion, checking, busy, checked, error, progress, check, install,
+    notificationSaving, notificationError, setNotifications,
+  }
 }
 
 export type AppUpdateState = ReturnType<typeof useAppUpdate>

@@ -11,6 +11,8 @@ fixtures=$(mktemp -d "$RUNNER_TEMP/hyprtrack-installer.XXXXXX")
 trap 'rm -rf "$fixtures"' EXIT
 mkdir "$fixtures/bin"
 filename=${dmg##*/}
+[[ $filename =~ ^HyprTrack[.]Desktop_([0-9]+[.][0-9]+[.][0-9]+)_(aarch64|x64)[.]dmg$ ]]
+export HYPRTRACK_TEST_RELEASE="https://github.com/wrestle-R/HyprTrack/releases/download/macos-v${BASH_REMATCH[1]}"
 (cd "$(dirname "$dmg")" && shasum -a 256 "$filename") > "$fixtures/SHA256SUMS"
 printf '%064d  %s\n' 0 "$filename" > "$fixtures/bad-sums"
 export HYPRTRACK_TEST_DMG="$dmg"
@@ -22,8 +24,8 @@ source_file=
 while (( $# )); do
   case "$1" in
     -o|--output) output=$2; shift ;;
-    https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.4.0/SHA256SUMS) source_file=$HYPRTRACK_TEST_SUMS ;;
-    https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.4.0/"${HYPRTRACK_TEST_DMG##*/}") source_file=$HYPRTRACK_TEST_DMG ;;
+    "$HYPRTRACK_TEST_RELEASE/SHA256SUMS") source_file=$HYPRTRACK_TEST_SUMS ;;
+    "$HYPRTRACK_TEST_RELEASE/${HYPRTRACK_TEST_DMG##*/}") source_file=$HYPRTRACK_TEST_DMG ;;
   esac
   shift
 done

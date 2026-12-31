@@ -24,7 +24,7 @@ use desktop_integration::configure_appimage_desktop_integration;
 use storage::{prepare_database, MigrationResult};
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, State, WindowEvent,
 };
 
@@ -200,13 +200,25 @@ fn show_main_window_impl(app: &AppHandle) {
     }
 }
 
-fn hide_main_window_impl(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.hide();
-    }
-}
+const DASHBOARD_TRAY: &str = "dashboard";
 
-struct TrayAvailable;
+fn hide_to_tray(app: &AppHandle) -> bool {
+    let Some(tray) = app.tray_by_id(DASHBOARD_TRAY) else {
+        return false;
+    };
+    // On Windows, build() can succeed even if Explorer rejected the icon.
+    // Updating it confirms registration, including icons in the overflow menu.
+    if cfg!(windows) {
+        let Some(icon) = app.default_window_icon() else {
+            return false;
+        };
+        if tray.set_icon(Some(icon.clone())).is_err() {
+            return false;
+        }
+    }
+    app.get_webview_window("main")
+        .is_some_and(|window| window.hide().is_ok())
+}
 
 // libappindicator panics if it cannot load its shared library. Only try
 // building a tray when the desktop can actually display one.
@@ -241,40 +253,58 @@ fn supports_tray() -> bool {
             })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn supports_tray() -> bool {
     true
-}
-
-#[cfg(windows)]
-fn supports_tray() -> bool {
-    // The independent recorder survives closing the dashboard.
-    false
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show window", true, None::<&str>)?;
     let hide = MenuItem::with_id(app, "hide", "Hide window", true, None::<&str>)?;
     let refresh = MenuItem::with_id(app, "refresh", "Refresh data", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let quit_label = if cfg!(windows) {
+        "Quit dashboard"
+    } else {
+        "Quit"
+    };
+    let quit = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &hide, &refresh, &quit])?;
 
-    let handle = app.clone();
-    let mut tray_builder = TrayIconBuilder::new()
+    let mut tray_builder = TrayIconBuilder::with_id(DASHBOARD_TRAY)
         .menu(&menu)
-        .show_menu_on_left_click(true)
-        .on_menu_event(move |app_handle, event| match event.id.as_ref() {
-            "show" => show_main_window_impl(app_handle),
-            "hide" => hide_main_window_impl(app_handle),
-            "refresh" => emit_refresh(app_handle),
-            "quit" => app_handle.exit(0),
+        .show_menu_on_left_click(!cfg!(windows))
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main_window_impl(app),
+            "hide" => {
+                hide_to_tray(app);
+            }
+            "refresh" => emit_refresh(app),
+            "quit" => app.exit(0),
             _ => {}
         });
 
     if let Some(icon) = app.default_window_icon().cloned() {
         tray_builder = tray_builder.icon(icon);
+    } else if cfg!(windows) {
+        return Err(tauri::Error::InvalidIcon(std::io::Error::other(
+            "Missing dashboard tray icon",
+        )));
     }
-    tray_builder.build(&handle)?;
+    if cfg!(windows) {
+        tray_builder = tray_builder
+            .tooltip("HyprTrack Desktop")
+            .on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    show_main_window_impl(tray.app_handle());
+                }
+            });
+    }
+    tray_builder.build(app)?;
     Ok(())
 }
 
@@ -384,6 +414,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             eprintln!(
                 "HyprTrack Desktop v{} is running.",
@@ -413,16 +444,18 @@ pub fn run() {
             }
 
             app.manage(AppState { database_path });
-            if supports_tray() && build_tray(app.handle()).is_ok() {
-                app.manage(TrayAvailable);
+            updater::start_background_checks(app.handle().clone());
+            if supports_tray() {
+                if let Err(error) = build_tray(app.handle()) {
+                    eprintln!("HyprTrack could not create a tray icon: {error}");
+                }
             }
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main" && window.try_state::<TrayAvailable>().is_some() {
-                if let WindowEvent::CloseRequested { api, .. } = event {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && hide_to_tray(window.app_handle()) {
                     api.prevent_close();
-                    let _ = window.hide();
                 }
             }
         })
@@ -443,6 +476,7 @@ pub fn run() {
             get_network_summary,
             updater::get_app_info,
             updater::check_app_update,
+            updater::set_app_update_notifications,
             updater::install_app_update,
             show_main_window,
         ])
