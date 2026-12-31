@@ -2,6 +2,11 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -9,7 +14,7 @@
         </intent>
     </queries>
     <application android:name=".Tracker" android:label="@string/app_name" android:icon="@drawable/ic_launcher"
-        android:theme="@style/Theme.HyprTrack" android:allowBackup="false" android:fullBackupContent="false"
+        android:theme="@style/Theme.HyprTrack" android:allowBackup="false" android:usesCleartextTraffic="false" android:enableOnBackInvokedCallback="true" android:fullBackupContent="false"
         android:dataExtractionRules="@xml/backup" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -29,10 +34,39 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/today_widget"/>
         </receiver>
-        <receiver android:name=".FocusWidget" android:label="@string/focus_widget" android:exported="false">
+        <receiver android:name=".FocusWidget" android:enabled="false" android:label="@string/focus_widget" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/focus_widget"/>
         </receiver>
+        <receiver android:name=".GoalWidget" android:label="@string/goal_widget" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/goal_widget"/>
+        </receiver>
+        <receiver android:name=".TopAppsWidget" android:label="@string/top_apps_widget" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/top_apps_widget"/>
+        </receiver>
+        <receiver android:name=".WeekWidget" android:label="@string/week_widget" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/week_widget"/>
+        </receiver>
+        <receiver android:name=".PickupsWidget" android:label="@string/pickups_widget" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/pickups_widget"/>
+        </receiver>
+        <receiver android:name=".NetworkWidget" android:label="@string/network_widget" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/network_widget"/>
+        </receiver>
+        <receiver android:name=".WellbeingReceiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.TIME_SET"/></intent-filter>
+        </receiver>
+        <service android:name=".NotificationCounter" android:label="@string/notification_counter" android:exported="false" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+        </service>
+        <provider android:name="androidx.startup.InitializationProvider" android:authorities="${applicationId}.androidx-startup" tools:node="merge">
+            <meta-data android:name="androidx.work.WorkManagerInitializer" tools:node="remove"/>
+        </provider>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="app.hyprtrack.snapshot" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/files"/>
         </provider>

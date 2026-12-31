@@ -1,0 +1,212 @@
+package app.hyprtrack
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+private val methods = linkedMapOf("off" to "Off", "local" to "Local network only",
+    "tailscale" to "Embedded Tailscale", "direct" to "Direct internet")
+private val explanations = mapOf(
+    "off" to "Stop all connections. Your pairings stay on this phone.",
+    "local" to "Use the same private Wi-Fi or hotspot. No internet or external signaling.",
+    "tailscale" to "Sign in to Tailscale on both devices. Only HyprTrack uses this connection. Local Wi-Fi comes first.",
+    "direct" to if (BuildConfig.DIRECT_CONFIGURED)
+        "Try Wi-Fi first, then WebRTC. The signaling provider can see connection timing and IP addresses. Relayed reports stay encrypted."
+    else "Unavailable in this build. The internet signaling service hasn’t been configured."
+)
+
+internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()): JSONObject {
+    require(raw.length in 1..4096)
+    val offer = JSONObject(raw)
+    require(offer.getInt("version") == 1 && offer.getLong("expires") in (now / 1000 + 1)..(now / 1000 + 150))
+    require(offer.getString("mode") in listOf("local","tailscale","direct"))
+    val token = Regex("[A-Za-z0-9_-]{43}")
+    require(token.matches(offer.getString("id")) && token.matches(offer.getString("nonce")))
+    val name = offer.getString("name")
+    require(name.isNotBlank() && name.length <= 96 && name.none { it.isISOControl() || it in '\u202A'..'\u202E' })
+    return offer
+}
+
+@Composable fun ConnectPage(scan: Boolean, close: () -> Unit) {
+    val context = LocalContext.current
+    val status by Connect.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var pending by remember { mutableStateOf<JSONObject?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var denied by remember { mutableStateOf(false) }
+    var remove by remember { mutableStateOf<String?>(null) }
+    var rename by remember { mutableStateOf<Peer?>(null) }
+    var launched by rememberSaveable { mutableStateOf(false) }
+
+    fun change(cmd: JSONObject, paired: Boolean = false) {
+        if (busy) return
+        busy = true
+        message = if (paired) "Approve this phone on your desktop before the code expires." else null
+        scope.launch {
+            try {
+                val startLocal = paired && status.mode == "off"
+                val ok = (!startLocal || Connect.change(operation("mode").put("mode","local"))) &&
+                    Connect.change(cmd)
+                message = when {
+                    ok && paired -> "Paired. Choose the desktop above your report."
+                    ok -> null
+                    paired -> "Connection failed. Check both devices, then scan a new code."
+                    else -> "Couldn’t change the connection. Check network access and try again."
+                }
+                if (ok && paired && scan) close()
+            } finally { busy = false }
+        }
+    }
+
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val raw = result.contents ?: return@rememberLauncherForActivityResult
+        pending = runCatching { checkedInvite(raw) }.getOrNull()
+        message = if (pending == null) "This code is invalid or expired. Show a new code in HyprTrack Connect." else null
+    }
+    fun launchScanner() {
+        denied = false
+        message = null
+        scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setOrientationLocked(false).setBeepEnabled(false).setBarcodeImageEnabled(false)
+            .setPrompt("Scan the code shown by HyprTrack Connect"))
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it) launchScanner() else denied = true
+    }
+    fun requestCamera() {
+        if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+            launchScanner()
+        else camera.launch(Manifest.permission.CAMERA)
+    }
+    LaunchedEffect(scan) {
+        if (scan && !launched) { launched = true; requestCamera() }
+    }
+
+    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                Title("Connected devices", 22)
+            }
+            Gap()
+            Note("Open Connect on your desktop. Camera access is used only to scan the code. Each device keeps its own history.")
+            Gap()
+            Button(onClick = { requestCamera() }, enabled = !busy && !status.error,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Scan desktop QR code") }
+            if (denied) SettingAction("Open camera settings", "Allow Camera, then scan the desktop code again.") {
+                context.launchSafely(context.appDetails())
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            message?.let { Gap(8); Note(it, color = accent) }
+            if (status.error) {
+                SettingAction("Reset connections", "Secure pairing storage is unavailable. Reset to pair again.", true) {
+                    remove = "reset"
+                }
+            }
+            Gap(10)
+            Note("Paired devices can read reports while your laptop is locked. Keep HyprTrack open on your phone to share phone reports.")
+            for (peer in status.devices) key(peer.id) {
+                Gap()
+                HorizontalDivider()
+                Gap()
+                Title(peer.name, 19)
+                Note(when {
+                    peer.paused -> "Disconnected by you"
+                    peer.online -> "Connected · " + (methods[peer.route] ?: peer.route) + " · " + peer.latency + " ms"
+                    status.mode == "off" -> "Paired · Sync off"
+                    else -> "Offline · Waiting for the desktop"
+                }, color = if (peer.online) accent else hint)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(enabled = !busy, onClick = {
+                        change(operation(if (peer.online) "disconnect" else "reconnect", peer.id))
+                    }) { Text(if (peer.online) "Disconnect" else "Reconnect") }
+                    TextButton(onClick = { rename = peer }) { Text("Rename") }
+                    TextButton(onClick = { remove = peer.id }) { Text("Revoke") }
+                }
+            }
+            Gap(20)
+            Title("Connection preferences", 19)
+            Gap(6)
+            for ((key, label) in methods) {
+                val enabled = !busy && !status.error && (key != "direct" || BuildConfig.DIRECT_CONFIGURED)
+                Row(Modifier.fillMaxWidth().selectable(selected = key == status.mode, enabled = enabled,
+                    role = Role.RadioButton, onClick = { change(operation("mode").put("mode",key)) })
+                    .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(label, style = MaterialTheme.typography.titleMedium, color = if (enabled) ink else hint)
+                        Note(explanations.getValue(key))
+                    }
+                    RadioButton(key == status.mode, null, enabled = enabled, modifier = Modifier.padding(start = 14.dp))
+                }
+                if (key == "tailscale" && status.mode == key) {
+                    val url = Uri.parse(status.auth)
+                    if (url.scheme == "https" && url.host == "login.tailscale.com" && url.userInfo == null) {
+                        OutlinedButton(onClick = {
+                            Connect.signingIn = true
+                            context.launchSafely(Intent(Intent.ACTION_VIEW,url))
+                        }) { Text("Sign in to Tailscale") }
+                    } else Note("If your network requires approval, authorize this device in Tailscale.")
+                }
+            }
+            if (status.devices.isNotEmpty()) {
+                SettingAction("Disconnect all", "Pause access until you reconnect each desktop.") {
+                    change(operation("disconnect","*"))
+                }
+                SettingAction("Revoke all devices", "Require new pairing codes for every desktop.", true) { remove = "*" }
+            }
+            Gap()
+        }
+    }
+    pending?.let { offer ->
+        val mode = offer.getString("mode")
+        val match = mode == status.mode || mode == "local" && status.mode == "off"
+        AlertDialog(onDismissRequest = { pending = null }, title = { Title("Pair with " + offer.getString("name") + "?",21) },
+            text = { Text(if (match) "Confirm this desktop and approve your phone there. Both devices can view each other’s reports using " +
+                methods[mode] + "." else "This desktop uses " + methods[mode] + ". Choose the same method below, then scan a fresh code.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pending = null
+                    if (match) change(operation("pair").put("qr",offer.toString()), true)
+                }) { Text(if (match) "Pair" else "Got it") }
+            }, dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } })
+    }
+    rename?.let { peer ->
+        var name by remember(peer) { mutableStateOf(peer.name) }
+        AlertDialog(onDismissRequest = { rename = null }, title = { Title("Rename desktop") },
+            text = { OutlinedTextField(name, { name = it.take(48) }, label = { Text("Device name") }, singleLine = true) },
+            confirmButton = { TextButton(enabled = name.isNotBlank(),onClick = {
+                rename = null
+                change(operation("rename",peer.id).put("name",name.trim()))
+            }) { Text("Save") } }, dismissButton = { TextButton(onClick = { rename = null }) { Text("Cancel") } })
+    }
+    remove?.let { id ->
+        Confirmation(if (id == "reset") "Reset connections?" else "Revoke access?",
+            "You’ll need a new code to connect again. Your local history stays on this phone.",
+            if (id == "reset") "Reset" else "Revoke", { remove = null }) {
+            if (id == "reset") scope.launch { Connect.reset() } else change(operation("revoke", id))
+        }
+    }
+}

@@ -9,10 +9,16 @@ run_test() {
     grep -Eq '^OK \([1-9][0-9]* tests?\)' "evidence/$target.log"
 }
 run_test HistoryTest
+run_test LedgerV2Test
+run_test WrappedPosterTest
+run_test ConnectTest
 failed=0
-for name in firstVisitAndFocus importedReportAndLimits sampleSnapshotsAndWidgetLayouts limitsOnlyRemindOnce focusCompletionInBackground wrappedStoryAndReplay;do
+for name in firstVisitAndFocus importedReportAndLimits settingsAndRetention sampleSnapshotsAndWidgetLayouts limitsOnlyRemindOnce focusCompletionInBackground wrappedStoryAndReplay syntheticScreenshots;do
     run_test "JourneysTest#$name" || failed=1
 done
+mkdir -p evidence/screens
+adb exec-out run-as app.hyprtrack tar -cf - files/evidence | tar -xf - -C evidence/screens --strip-components=2 || failed=1
+test -s evidence/screens/06-today.png || failed=1
 run_test "JourneysTest#measureRefreshesAndPrepareReboot"
 adb logcat -d -s HTMetrics:I |tee evidence/usage.txt
 grep -q 'refresh_count=6' evidence/usage.txt

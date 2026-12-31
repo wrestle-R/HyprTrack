@@ -8,6 +8,16 @@ import android.content.*
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
+import android.net.Uri
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -25,6 +35,9 @@ const val WRAPPED = "Wrapped"
 const val APPS = "Apps"
 private const val COMPLETE = "app.hyprtrack.COMPLETE"
 private const val JOB = 104
+private const val PERIODIC = "history.reconcile"
+private const val RECOVER = "history.recover"
+
 private const val ALERTS = "limits"
 private const val SESSIONS = "sessions"
 private const val LIMIT_PREFIX = "limit:"
@@ -45,7 +58,9 @@ data class State(
     val timer: Timer? = null,
     val retention: Retention = Retention.SMART,
     val updated: Long = 0,
-    val problem: String? = null
+    val problem: String? = null,
+    val excluded: Set<String> = emptySet(),
+    val focusEnabled: Boolean = false
 ) {
     fun label(id: String) = when (id) {
         ARCHIVE -> "Archived apps"
@@ -58,13 +73,20 @@ data class State(
 
 val Context.tracker get() = applicationContext as Tracker
 
-class Tracker : Application() {
+class Tracker : Application(), androidx.work.Configuration.Provider {
+    // The legacy persisted reminder job has a fixed ID outside this range.
+    override val workManagerConfiguration: androidx.work.Configuration by lazy {
+        androidx.work.Configuration.Builder().setJobSchedulerJobIdRange(1_000, 100_000).build()
+    }
+
     private val store by lazy { Ledger(this) }
     val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val state = MutableStateFlow(State())
     val boot by lazy { android.provider.Settings.Global.getInt(contentResolver, "boot_count", -1) }
     private val serial = Mutex()
+    private var periodicScheduled: Boolean? = null
+    private val focusEnabled get() = prefs.getBoolean("focusEnabled", false)
     private val alarms get() = getSystemService(AlarmManager::class.java)
     private val notifications get() = getSystemService(NotificationManager::class.java)
     private val alarmIntent by lazy {
@@ -73,6 +95,7 @@ class Tracker : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        startConnect(this)
         notifications.createNotificationChannels(listOf(
             NotificationChannel(ALERTS, "Daily limits", NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel(SESSIONS, "Focus sessions", NotificationManager.IMPORTANCE_DEFAULT)))
@@ -85,19 +108,39 @@ class Tracker : Application() {
         if (k.startsWith(LIMIT_PREFIX) && v is Int) k.removePrefix(LIMIT_PREFIX) to v else null
     }.toMap()
 
+    @Synchronized
     fun reschedule() {
         val scheduler = getSystemService(JobScheduler::class.java)
-        if (!hasUsageAccess() && timer() == null) {
+        val live = hasUsageAccess() || timer() != null
+        val periodic = live || retention() == Retention.PRIVATE ||
+            (retention() == Retention.SMART && (prefs.getLong("updated", 0L) > 0 || state.value.days.isNotEmpty()))
+        if (periodic != periodicScheduled) {
+            val manager = WorkManager.getInstance(this)
+            if (periodic) {
+                val work = PeriodicWorkRequestBuilder<HistoryWorker>(4, TimeUnit.HOURS)
+                    .setInitialDelay(4, TimeUnit.HOURS).build()
+                manager.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, work)
+            } else manager.cancelUniqueWork(PERIODIC)
+            periodicScheduled = periodic
+        }
+        if (!live) {
             scheduler.cancel(JOB)
             return
         }
-        val interval = if (limits().isNotEmpty()) 15 * MINUTE else if (widgetsInstalled(this)) 30 * MINUTE else 4 * 60 * MINUTE
+        // Keep the persisted v1 job for time-sensitive checks and boot repair.
+        // Ordinary history reconciliation belongs to the unique periodic worker.
+        val interval = when {
+            limits().isNotEmpty() || frequentReminders() -> 15 * MINUTE
+            widgetsInstalled(this) -> 30 * MINUTE
+            else -> 24 * 60 * MINUTE
+        }
         if (scheduler.getPendingJob(JOB)?.intervalMillis == interval) return
         scheduler.schedule(JobInfo.Builder(JOB, ComponentName(this, RefreshJob::class.java))
             .setPeriodic(interval).setPersisted(true).build())
     }
 
     fun timer(): Timer? {
+        if (!focusEnabled) return null
         val start = prefs.getLong("start",0)
         if (start == 0L) return null
         return Timer(start, prefs.getLong("duration",0), prefs.getLong("elapsed",0), prefs.getInt("boot",-2))
@@ -111,7 +154,7 @@ class Tracker : Application() {
     }
 
     fun startFocus(minutes: Int) = change {
-        if (timer() == null && minutes in 1..180) {
+        if (focusEnabled && timer() == null && minutes in 1..180) {
             val duration = minutes * MINUTE
             prefs.edit().putLong("start", System.currentTimeMillis()).putLong("duration", duration)
                 .putLong("elapsed", SystemClock.elapsedRealtime() + duration).putInt("boot",boot).commit()
@@ -120,15 +163,23 @@ class Tracker : Application() {
         }
     }
 
-    fun cancelFocus() = change {
+    private fun stopFocus() {
         alarms.cancel(alarmIntent)
-        prefs.edit().remove("start").commit()
+        notifications.cancel(42)
+        prefs.edit().remove("start").remove("duration").remove("elapsed").remove("boot").commit()
+    }
+
+    fun cancelFocus() = change { stopFocus() }
+
+    fun setFocusEnabled(enabled: Boolean) = change {
+        if (!enabled || !focusEnabled) stopFocus()
+        prefs.edit().putBoolean("focusEnabled", enabled).commit()
     }
 
     fun setLimit(id: String, minutes: Int) = change {
         require(minutes in 0..1440)
         val editor = prefs.edit()
-        if (minutes == 0) editor.remove(LIMIT_PREFIX + id) else editor.putInt(LIMIT_PREFIX + id,minutes)
+        if (minutes == 0 || id in store.excluded()) editor.remove(LIMIT_PREFIX + id) else editor.putInt(LIMIT_PREFIX + id,minutes)
         editor.commit()
         notifications.cancel(id, 11)
     }
@@ -138,12 +189,70 @@ class Tracker : Application() {
         store.maintain(mode, LocalDate.now())
     }
 
-    fun erase() = change {
-        alarms.cancel(alarmIntent)
+    fun erase(reset: Boolean = false) = change {
+        stopFocus()
         notifications.cancelAll()
-        prefs.edit().clear().commit()
-        store.erase(System.currentTimeMillis())
+        val editor = prefs.edit()
+        if (reset) editor.clear() else {
+            val records = setOf("updated", "network", "zone", "maintenance", "notificationDate",
+                "breakUntil", "breakElapsed", "breakBoot", "pomodoroRounds", "pomodoroDone")
+            for (key in prefs.all.keys) {
+                if (key in records || key.startsWith(LIMIT_PREFIX) || key.startsWith("warn:") ||
+                    key.startsWith("notificationCount:") || key.startsWith("reminded:")) editor.remove(key)
+            }
+        }
+        editor.commit()
+        store.erase(System.currentTimeMillis(), reset)
+        clearSnapshots()
+    }
+
+    private fun clearSnapshots() {
         java.io.File(cacheDir, "wrapped").deleteRecursively()
+    }
+
+    fun deleteDay(date: LocalDate) = change {
+        store.deleteDay(date)
+        clearNotificationCounts(date)
+        clearSnapshots()
+    }
+
+    fun deleteApp(date: LocalDate, id: String) = change {
+        store.deleteApp(date, id)
+        clearNotificationCounts(date, id)
+        clearSnapshots()
+    }
+
+    fun deleteSession(date: LocalDate, session: AppSession) = change {
+        store.deleteSession(date, session)
+        clearSnapshots()
+    }
+
+    fun setExcluded(id: String, excluded: Boolean) = change {
+        store.setExcluded(id, excluded, System.currentTimeMillis())
+        if (excluded) {
+            prefs.edit().remove(LIMIT_PREFIX + id).remove("warn:$id").remove("appGoal:$id").commit()
+            notifications.cancel(id, 11)
+            clearNotificationCounts(LocalDate.now(), id)
+            clearSnapshots()
+        }
+    }
+
+    suspend fun exportHistory(uri: Uri): Int = withContext(Dispatchers.IO) {
+        serial.withLock {
+            require(uri.scheme == ContentResolver.SCHEME_CONTENT)
+            checkNotNull(contentResolver.openOutputStream(uri, "wt")).buffered().use { store.exportHistory(it) }
+        }
+    }
+
+    suspend fun importHistory(uri: Uri): Int = withContext(Dispatchers.IO) {
+        serial.withLock {
+            require(uri.scheme == ContentResolver.SCHEME_CONTENT)
+            val count = checkNotNull(contentResolver.openInputStream(uri)).buffered().use {
+                store.importHistory(it, retention(), LocalDate.now())
+            }
+            publish()
+            count
+        }
     }
 
     private fun change(action: () -> Unit) = scope.launch {
@@ -155,6 +264,12 @@ class Tracker : Application() {
     private fun failed() {
         state.value = state.value.copy(ready=true, refreshing=false, allowed=hasUsageAccess(),
             problem="Couldn't update your report. Check Usage Access, available storage and try again.")
+    }
+
+    fun observeRange(from: LocalDate, through: LocalDate): Flow<List<Day>> = store.observe(from, through)
+
+    suspend fun range(from: LocalDate, through: LocalDate): List<Day> = withContext(Dispatchers.IO) {
+        serial.withLock { store.days(from, through) }
     }
 
     suspend fun years(): List<Int> = withContext(Dispatchers.IO) {
@@ -171,7 +286,7 @@ class Tracker : Application() {
         val alert = Notification.Builder(this,channel)
             .setSmallIcon(R.drawable.ic_pulse).setContentTitle(title).setContentText(body)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true)
-            .setContentIntent(openPage(this, FOCUS)).build()
+            .setContentIntent(openPage(this, if (channel == ALERTS) "Limits" else FOCUS)).build()
         if (tag == null) notifications.notify(42,alert) else notifications.notify(tag,11,alert)
         return true
     }
@@ -180,9 +295,10 @@ class Tracker : Application() {
         val today = LocalDate.now()
         val labels = state.value.labels.ifEmpty { appLabels() }
         val next = State(allowed = hasUsageAccess(), ready = true, today = today,
-            days = store.days(today.minusDays(29),today), labels = labels,
+            days = store.snapshot(today), labels = labels,
             limits = limits(), timer = timer(), retention = retention(),
-            updated = prefs.getLong("updated",0), problem = problem)
+            updated = prefs.getLong("updated",0), problem = problem,
+            excluded = store.excluded(), focusEnabled = focusEnabled)
         state.value = next
         if (next.allowed) for ((id, limit) in next.limits) {
             if ((next.current.apps[id] ?: 0) >= limit * MINUTE &&
@@ -191,14 +307,14 @@ class Tracker : Application() {
                 prefs.edit().putString("warn:$id",today.toString()).apply()
             }
         }
+        evaluateReminders(next)
         updateWidgets(this, next)
         reschedule()
     }
 
     private fun retention() = Retention.valueOf(prefs.getString("retention",null) ?: Retention.SMART.name)
 
-    // Invocations from the dashboard, boot, alarms and JobScheduler are serialized.
-    // Reconcile yesterday after midnight. Skip clean historical days on refresh.
+    // Serialize Android snapshots, imports, preference changes and timer recovery.
     suspend fun refresh(force: Boolean = false, restore: Boolean = false) = withContext(Dispatchers.IO) {
         serial.withLock {
             val now = System.currentTimeMillis()
@@ -206,55 +322,78 @@ class Tracker : Application() {
             val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
             try {
                 val allowed = hasUsageAccess()
-                state.value = state.value.copy(refreshing=true, allowed=allowed)
+                state.value = state.value.copy(refreshing = true, allowed = allowed)
+                if (!focusEnabled && prefs.contains("start")) stopFocus()
                 timer()?.let {
                     val left = remaining(it)
                     if (left == 0L) {
                         val date = Instant.ofEpochMilli(it.started + it.duration - 1).atZone(zone).toLocalDate()
-                        store.addFocus(it.started, date, it.duration)
-                        prefs.edit().remove("start").commit()
-                        alarms.cancel(alarmIntent)
-                        notify(SESSIONS,"Focus complete","You finished ${it.duration / MINUTE} minutes of focus.")
+                        val completed = store.addFocus(it.started, date, it.duration)
+                        stopFocus()
+                        if (completed) {
+                            onFocusComplete(it)
+                            notify(SESSIONS, "Focus complete", "You finished ${it.duration / MINUTE} minutes of focus.")
+                        }
                     } else if (restore) scheduleTimer(left)
                 }
-                val stamp = prefs.getLong("updated",0L)
+                val stamp = prefs.getLong("updated", 0L)
                 var issue: String? = null
-                if (allowed && (force || now - stamp !in 0L..15_000L)) {
+                if (restore) {
+                    // Keep broadcasts short even when Android takes several
+                    // seconds to return network counters after boot.
+                    WorkManager.getInstance(this@Tracker).enqueueUniqueWork(RECOVER, ExistingWorkPolicy.KEEP,
+                        OneTimeWorkRequestBuilder<HistoryWorker>().build())
+                } else if (allowed && (force || now - stamp !in 0L..15_000L)) {
                     val floor = store.floor()
-                    val boundary = today.start(zone)
-                    val rollover = stamp !in boundary..now || prefs.getString("zone",null) != zone.id
-                    val networkDue = force || rollover || now - prefs.getLong("network",0) >= 15 * MINUTE
+                    val rollover = stamp !in today.start(zone)..now || prefs.getString("zone", null) != zone.id
+                    val networkAge = now - prefs.getLong("network", 0L)
+                    val networkDue = force || rollover || networkAge !in 0L until 15 * MINUTE
                     for (back in (if (rollover) 2 else 0) downTo 0) {
                         ensureActive()
                         val date = today.minusDays(back.toLong())
-                        val end = minOf(now, date.plusDays(1).start(zone))
+                        if (store.deleted(date)) {
+                            if (back == 0) prefs.edit().putLong("updated", now).putString("zone", zone.id).apply()
+                            continue
+                        }
+                        // Keep a stored day's original wall-clock bins when travelling.
+                        val dayZone = store.zoneFor(date, zone)
+                        val end = minOf(now, date.plusDays(1).start(dayZone))
                         if (end <= floor) continue
-                        val day = readUsage(date,zone,end,floor) ?: continue
-                        val network = if (networkDue) readNetwork(maxOf(date.start(zone), floor), end) else null
+                        val day = try { readUsage(date, dayZone, end, floor) } catch (_: RuntimeException) { null }
+                        val network = if (networkDue) readNetwork(maxOf(date.start(dayZone), floor), end) else null
                         if (!hasUsageAccess()) break
-                        val prior = store.days(date,date).singleOrNull()
-                        // Android may prune its event journal. Never replace an
-                        // already fuller day with a partial replay.
-                        val complete = if (prior != null && prior.total > day.total) prior else day
-                        val keep = prior != null && network != null && (network.sources and prior.networks) != prior.networks
-                        store.replace(complete, if (keep) null else network)
+                        val measured = store.reconcile(day ?: Day(date, zoneId = dayZone.id), network)
                         if (back == 0) {
-                            if (networkDue && (network == null || keep)) issue = "Network totals unavailable. Showing any saved values."
-                            prefs.edit().putLong("updated",now).putString("zone",zone.id).apply()
-                            if (network != null && !keep) prefs.edit().putLong("network",now).apply()
+                            issue = when {
+                                day == null -> "Usage events unavailable. Showing saved values."
+                                networkDue && !measured -> "Some network totals are unavailable. Showing saved values."
+                                else -> null
+                            }
+                            prefs.edit().apply {
+                                if (day != null) putLong("updated", now).putString("zone", zone.id)
+                                if (networkDue) putLong("network", now)
+                            }.apply()
                         }
                     }
                 }
-                if (prefs.getString("maintenance",null) != today.toString()) {
+                if (prefs.getString("maintenance", null) != today.toString()) {
                     java.io.File(cacheDir, "wrapped").listFiles()?.forEach { file ->
                         if (file.lastModified() < now - 24 * 60 * MINUTE) file.delete()
                     }
-                    store.maintain(retention(),today)
-                    prefs.edit().putString("maintenance",today.toString()).apply()
+                    store.maintain(retention(), today)
+                    prefs.edit().putString("maintenance", today.toString()).apply()
                 }
                 publish(issue)
             } catch (e: CancellationException) { throw e } catch (_: Exception) { failed() }
         }
+    }
+}
+
+class HistoryWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext.tracker
+        app.refresh()
+        return if (app.state.value.problem != null && runAttemptCount < 2) Result.retry() else Result.success()
     }
 }
 

@@ -1,0 +1,15 @@
+<resources>
+    <string name="goal_widget">Daily goal</string>
+    <string name="top_apps_widget">Most used apps</string>
+    <string name="week_widget">Weekly screen time</string>
+    <string name="pickups_widget">Phone pickups</string>
+    <string name="network_widget">Network usage</string>
+    <string name="notification_counter">HyprTrack notification counts</string>
+    <string name="today_widget_description">Screen time on this phone today, with activity by time of day.</string>
+    <string name="goal_widget_description">Time used and time left in your daily screen time goal.</string>
+    <string name="top_apps_widget_description">The apps you have used most on this phone today.</string>
+    <string name="week_widget_description">Compare your last seven days of screen time.</string>
+    <string name="focus_widget_description">See when your session or break ends and open the timer.</string>
+    <string name="pickups_widget_description">See how often you picked up and unlocked this phone today.</string>
+    <string name="network_widget_description">Mobile data and Wi-Fi traffic on this phone today.</string>
+</resources>

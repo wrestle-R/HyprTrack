@@ -1,0 +1,201 @@
+package app.hyprtrack
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.*
+import org.json.JSONObject
+
+val LocalOverlap = compositionLocalOf<Overlap?> { null }
+
+private data class Live(val days: List<Day>, val labels: Map<String, String>, val overlap: Overlap?)
+
+private fun JSONObject.desktopDay(date: LocalDate, zone: ZoneId): Day {
+    require(getString("date") == date.toString())
+    val apps = getJSONObject("apps")
+    val traffic = getJSONObject("traffic")
+    val hours = getJSONArray("hours")
+    require(apps.length() <= 13 && traffic.length() <= 11 && hours.length() == 24)
+    val limit = date.plusDays(1).start(zone) - date.start(zone)
+    fun bounded(ms: Long) = ms.also { require(it in 0..limit) }
+    fun key(id: String) = "desktop:" + id.also { require(it.length in 1..512) }
+    val day = Day(date,
+        apps = apps.keys().asSequence().associate { key(it) to bounded(apps.getLong(it)) },
+        hours = List(24) { bounded(hours.getLong(it)) },
+        longest = bounded(getLong("longest")), switches = optInt("switches").coerceAtLeast(0),
+        detailed = optBoolean("detail"), zoneId = zone.id,
+        networks = if (optBoolean("network")) 4 else 0,
+        traffic = traffic.keys().asSequence().associate {
+            val bytes = traffic.getJSONArray(it)
+            val rx = bytes.getLong(0)
+            val tx = bytes.getLong(1)
+            require(rx in 0..(1L shl 49) && tx in 0..(1L shl 49))
+            key(it) to Transfer(rx, tx)
+        })
+    require(day.total == bounded(getLong("ms")))
+    return day
+}
+
+private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, phone: List<Day>?): Live {
+    val zone = ZoneId.systemDefault()
+    val count = ChronoUnit.DAYS.between(from, through).toInt() + 1
+    require(count in 1..366)
+    var reliableClock = true
+    suspend fun fetch(kind: String, cursor: Int): JSONObject {
+        val request = JSONObject().put("kind", kind).put("v", 1).put("zone", zone.id)
+            .put("from", from.toString()).put("through", through.toString()).put("cursor", cursor)
+        val sent = System.currentTimeMillis()
+        val answer = Connect.query(id, request)
+        val received = System.currentTimeMillis()
+        if (received < sent || received - sent > 5000 ||
+            answer.getLong("now") !in (sent - 2000)..(received + 2000)) reliableClock = false
+        return answer
+    }
+    val labels = mutableMapOf<String, String>()
+    val rows = mutableListOf<Day>()
+    val kind = when (count) { 1 -> "day"; in 2..31 -> "summary"; else -> "year" }
+    while (rows.size < count) {
+        val page = fetch(kind, rows.size)
+        require(page.getString("zone") == zone.id)
+        val days = page.getJSONArray("days")
+        require(days.length() in 1..(count - rows.size))
+        val names = page.optJSONObject("labels")
+        repeat(days.length()) { i ->
+            val row = days.getJSONObject(i).desktopDay(from.plusDays(rows.size.toLong()), zone)
+            rows.add(row)
+            for (app in row.apps.keys + row.traffic.keys) {
+                val raw = app.removePrefix("desktop:")
+                val name = if (raw == "#other") "Other desktop apps" else names?.optString(raw, raw) ?: raw
+                labels[app] = name.filterNot { it.isISOControl() }.take(96)
+            }
+        }
+        require(page.getBoolean("more") == (rows.size < count))
+        if (rows.size < count) require(page.getInt("next") == rows.size)
+    }
+    if (phone == null) return Live(rows, labels, null)
+    val local = phone.associateBy { it.date }
+    val merged = rows.map { desktop ->
+        val p = local[desktop.date] ?: return@map desktop
+        p.copy(apps = p.apps + desktop.apps, traffic = p.traffic + desktop.traffic,
+            networks = p.networks or desktop.networks, hours = List(24) { p.hours[it] + desktop.hours[it] },
+            longest = maxOf(p.longest, desktop.longest), switches = p.switches + desktop.switches,
+            detailed = false, sessions = null, networkHistory = null)
+    }
+    val pTotal = phone.sumOf { it.total }
+    val dTotal = rows.sumOf { it.total }
+    val unknown = Live(merged, labels, Overlap(pTotal, dTotal, null, null))
+    if (!reliableClock || rows.any { !it.detailed } || local.size != count ||
+        phone.any { it.sessions == null || ZoneId.of(it.zoneId).rules != zone.rules }) return unknown
+    val desktop = mutableListOf<Span>()
+    val start = from.start(zone)
+    val end = through.plusDays(1).start(zone)
+    do {
+        val page = fetch("intervals", desktop.size)
+        if (!reliableClock || !page.getBoolean("detail")) return unknown
+        val part = page.getJSONArray("intervals")
+        require(part.length() <= 1024)
+        repeat(part.length()) {
+            val pair = part.getJSONArray(it)
+            val span = Span(pair.getLong(0), pair.getLong(1))
+            require(span.start >= start && span.end <= end)
+            desktop += span
+        }
+        if (!page.getBoolean("more")) break
+        if (part.length() == 0 || desktop.size > 100_000 || page.getInt("next") != desktop.size) return unknown
+    } while (true)
+    val phoneSpans = phone.flatMap { day -> day.sessions.orEmpty().map { Span(it.start,it.end) } }
+    return Live(merged, labels, overlapOf(pTotal, dTotal, phoneSpans, desktop))
+}
+
+@Composable fun DeviceReport(s: State, from: LocalDate, through: LocalDate,
+    content: @Composable (State,List<Day>,Boolean) -> Unit) {
+    DeviceRange(s,from,through,null,content)
+}
+
+@Composable fun DeviceYear(s: State, year: Int, content: @Composable (State,Report,Boolean) -> Unit) {
+    DeviceRange(s, LocalDate.of(year,1,1), minOf(s.today, LocalDate.of(year,12,31)),year) { source, rows, remote ->
+        content(source, remember(rows) { Report(rows) }, remote)
+    }
+}
+
+@Composable private fun DeviceRange(s: State, from: LocalDate, through: LocalDate, year: Int?,
+    content: @Composable (State,List<Day>,Boolean) -> Unit) {
+    val app = LocalContext.current.tracker
+    val status by Connect.state.collectAsState()
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val active = lifecycle.isAtLeast(Lifecycle.State.STARTED)
+    val peers = status.devices.filter { it.online }
+    var selection by remember { mutableStateOf("") }
+    var both by remember { mutableStateOf(false) }
+    val selected = peers.firstOrNull { it.id == selection }
+    var attempt by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        if (peers.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selection.isEmpty(), { selection = ""; both = false }, { Text("This phone") })
+            for (peer in peers) {
+                FilterChip(peer == selected && !both, { selection = peer.id; both = false }, { Text(peer.name) })
+            }
+            if (peers.size == 1 || selected != null) {
+                FilterChip(selected != null && both, { selection = (selected ?: peers.first()).id; both = true },
+                    { Text(if (peers.size == 1) "All devices" else "Phone + " + selected?.name) })
+            }
+        }
+        if (selection.isNotEmpty() && selected == null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Note("Desktop disconnected. Showing this phone.", Modifier.weight(1f))
+                TextButton(onClick = { selection = ""; both = false }) { Text("Dismiss") }
+            }
+        }
+        if (!active) return@Column
+        key(from, through, selected?.id, both, if (selected == null) 0 else status.generation, attempt) {
+            var phone by remember { mutableStateOf<List<Day>?>(null) }
+            var failed by remember { mutableStateOf(false) }
+            if (selected == null || both) LaunchedEffect(Unit) {
+                try { app.observeRange(from, through).collect { phone = it } }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { failed = true }
+            }
+            val rows = phone
+            var live by remember { mutableStateOf<Live?>(null) }
+            if (selected != null && (!both || rows != null)) {
+                LaunchedEffect(rows, s.updated) {
+                    try {
+                        live = withContext(Dispatchers.IO) { loadPeer(selected.id, from, through, rows) }
+                    } catch (e: CancellationException) { throw e }
+                      catch (_: Exception) { live = null; failed = true }
+                }
+            }
+            val result = live
+            when {
+                failed -> Column {
+                    Note(if (selected == null) "Couldn’t read this range." else "Report unavailable. Check both devices and their clocks.")
+                    TextButton(onClick = { attempt++ }) { Text("Try again") }
+                }
+                selected == null && rows != null -> content(s, rows, false)
+                selected != null && result != null -> {
+                    val source = s.copy(days = result.days, labels = if (both) s.labels + result.labels else result.labels,
+                        limits = emptyMap(), timer = null, excluded = emptySet(), problem = null,
+                        focusEnabled = both && s.focusEnabled)
+                    CompositionLocalProvider(LocalOverlap provides result.overlap) {
+                        content(source, result.days, true)
+                    }
+                }
+                year != null -> WrappedLoading(year)
+                else -> Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            }
+        }
+    }
+}

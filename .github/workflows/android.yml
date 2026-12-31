@@ -22,7 +22,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
+    env:
+      HYPRTRACK_SIGNAL_URL: ${{ vars.HYPRTRACK_SIGNAL_URL }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +37,21 @@ jobs:
           cache-dependency-path: "**/*.gradle.kts"
       - uses: android-actions/setup-android@v4
       - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - uses: actions/cache@v4
+        id: bindings
+        with:
+          path: app/libs/connect.aar
+          key: connect-v1-${{ hashFiles('connect/**/*.go','connect/**/*.mod','connect/**/*.sum','ci/native.sh') }}-${{ vars.HYPRTRACK_SIGNAL_URL }}
+      - uses: actions/setup-go@v6
+        if: steps.bindings.outputs.cache-hit != 'true'
+        with:
+          go-version-file: connect/go.mod
+          cache-dependency-path: connect/**/go.sum
+      - name: Build native library on a cache miss
+        if: steps.bindings.outputs.cache-hit != 'true'
+        run: |
+          sdkmanager 'ndk;28.2.13676358'
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ci/native.sh
       - run: ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
       - run: ./gradlew assembleRelease lintDebug lintRelease
       - name: Check the optimized APK permission boundary
@@ -42,14 +59,19 @@ jobs:
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml > manifest.txt
           grep -q 'android.permission.PACKAGE_USAGE_STATS' manifest.txt
-          if grep -E 'ACCESSIBILITY_SERVICE|AccessibilityService|android.permission.INTERNET|QUERY_ALL_PACKAGES' manifest.txt; then
+          grep -q 'android.permission.INTERNET' manifest.txt
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+          for abi in arm64-v8a armeabi-v7a x86_64; do unzip -Z1 "$apk" | grep -Fx "lib/$abi/libgojni.so"; done
+          if grep -E 'ACCESSIBILITY_SERVICE|AccessibilityService|BIND_VPN_SERVICE|QUERY_ALL_PACKAGES' manifest.txt; then
             echo "Unexpected sensitive capability in release"; exit 1
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: checks
-          path: app/build/reports/
+          path: |
+            app/build/reports/
+            app/schemas/
           retention-days: 5
       - uses: actions/upload-artifact@v4
         with:
@@ -60,7 +82,7 @@ jobs:
   emulator:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 28
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
