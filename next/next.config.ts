@@ -3,6 +3,9 @@ import { LINUX_FILES, MAC_FILES, MAC_VERSION, REPO, VERSION, WINDOWS_FILES, WIND
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  async rewrites() {
+    return [{ source: "/demo", destination: "/play/index.html" }];
+  },
   async redirects() {
     return [
       ...LINUX_FILES.map(({path, file}) => ({

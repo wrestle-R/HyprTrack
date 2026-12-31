@@ -1,4 +1,9 @@
-tauri/
+tauri/src-tauri/
+tauri/node_modules/
+tauri/dist/
+tauri/public/
+local-docs/
+next/public/play/
 collector/
 .git/
 .github/

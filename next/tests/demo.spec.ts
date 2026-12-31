@@ -1,0 +1,96 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function screenshot(page: Page, name: string) {
+  if (process.env.HYPRTRACK_RENDER_DIR) {
+    await page.screenshot({ path: process.env.HYPRTRACK_RENDER_DIR + "/" + name + page.viewportSize()?.width + ".png", scale: "css", animations: "disabled" });
+  }
+}
+
+test("the homepage opens the interactive app with isolated sample reports", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto("/");
+  await page.getByRole("link", {name:"Take a closer look"}).click();
+  await expect(page).toHaveURL(/\/demo$/);
+  const calls: string[] = [];
+  page.on("request", req => {
+    if (["fetch", "xhr", "websocket", "beacon"].includes(req.resourceType())) calls.push(req.url());
+  });
+  const button = (name: string) => page.getByRole("button", {name, exact:true});
+  await expect(page.locator(".demo-strip")).toContainText("Sample data");
+  await expect(page.locator(".overview-metrics")).toBeVisible();
+  await expect(page.locator(".overview-metrics")).toContainText("7h 28m");
+  await page.evaluate(() => document.fonts.ready);
+  await screenshot(page,"overview");
+  await button("Insights").click();
+  await expect(page.getByText("Hourly rhythm")).toBeVisible();
+  await screenshot(page,"today");
+  await button("7 days").click();
+  await expect(page.getByText("Weekly rhythm")).toBeVisible();
+  await button("Applications").click();
+  await page.getByLabel("Search applications").fill("Figma");
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.locator("tbody")).toContainText("Figma");
+  await button("Activity").click();
+  await page.getByLabel("Search activity").fill("Night bus");
+  await expect(page.locator("tbody")).toContainText("Night bus");
+  await button("Dataflow").click();
+  await expect(page.getByRole("table")).toBeVisible();
+  await button("30 days").click();
+  await expect(page.getByRole("table")).toHaveAccessibleName(/30 days/);
+  await screenshot(page,"dataflow");
+  await button("Settings").click();
+  await expect(page.getByRole("navigation",{name:"Settings sections"})).toBeVisible();
+  await screenshot(page,"settings");
+  await button("HyprTrack Wrapped").click();
+  await expect(page.getByRole("dialog")).toContainText("2026");
+  await button("Close Wrapped").click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(calls).toEqual([]);
+  expect(errors).toEqual([]);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("hyprtrack.desktop.")))).toEqual([]);
+  await page.getByRole("link",{name:"Reset demo"}).click();
+  await expect(button("Today")).toHaveAttribute("aria-pressed","true");
+  await page.getByRole("link",{name:"Install", exact:true}).click();
+  await expect(page).toHaveURL(/\/#download$/);
+});
+
+test("the demo works with browser storage blocked and narrow navigation", async ({page}) => {
+  await page.addInitScript(() => { Object.defineProperty(window, "localStorage", {get(){throw Error("blocked");}}); });
+  await page.goto("/demo");
+  await expect(page.locator(".overview-metrics")).toBeVisible();
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({width, height: 780});
+    for (const label of ["Overview", "Insights", "Dataflow", "Applications", "Mappings", "Keybindings", "Settings"]) {
+      await page.getByRole("button", {name:label, exact:true}).click();
+      await expect(page.locator(".page-heading h2")).toHaveText(label);
+      await expect(page.locator(".content-area [aria-busy=true]")).toHaveCount(0);
+      const overflow = await page.locator(".content-area").evaluate(el => el.scrollWidth - el.clientWidth);
+      expect(overflow, label + " at " + width).toBeLessThanOrEqual(1);
+    }
+  }
+});
+
+test("sample mappings, timer and theme work in memory and reset on reload", async ({page}) => {
+  await page.goto("/demo");
+  const button = (name: string | RegExp) => page.getByRole("button", {name, exact: typeof name === "string"});
+  await button("Settings").click();
+  await button("Ocean").click();
+  await expect(page.locator("html")).toHaveAttribute("data-palette","ocean");
+  await button("Mappings").click();
+  await button("Add mapping").click();
+  await page.getByLabel("Match text").first().fill("Paper Comet");
+  await page.getByLabel("Display label").first().fill("Studio day");
+  await button("Save mappings").click();
+  await button("Applications").click();
+  await expect(page.locator("tbody")).toContainText("Studio day");
+  await button(/^Pomodoro timer/).click();
+  await button(/^Start focus/).click();
+  await expect(button(/^Pause focus/)).toBeVisible();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-palette","orange");
+  await button("Applications").click();
+  await expect(page.locator("tbody")).not.toContainText("Studio day");
+  await button(/^Pomodoro timer/).click();
+  await expect(button(/^Start focus/)).toBeVisible();
+});
