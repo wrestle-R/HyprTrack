@@ -24,6 +24,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run typecheck
+      - run: python3 tests/installer.py
       - run: npx playwright install --with-deps chromium
       - run: npm test
 
@@ -43,7 +44,7 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
-            patchelf xvfb xauth xdotool dbus-x11
+            patchelf xvfb xauth xdotool dbus-x11 python3-xlib libglib2.0-bin desktop-file-utils
 
       - uses: actions/setup-node@v4
         with:
@@ -66,3 +67,4 @@ jobs:
       - run: npm run test:updater
       - run: cargo build --locked --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml
       - run: bash scripts/smoke-linux.sh src-tauri/target/debug/hyprtrack-desktop
+      - run: bash scripts/smoke-installer.sh
