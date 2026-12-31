@@ -25,19 +25,6 @@ printf 'Backup: %s\\n' "$backup_dir"`;
 const update = `${INSTALL} --replace`;
 const disable = `curl -fsSL ${SITE_URL}/install.sh | bash -s -- --disable-autostart`;
 
-export const DOC_HEADINGS: Record<string,[string,string]> = {
-  "start":["A good place","to start."],
-  collector:["A quiet listener.","A lasting record."],
-  "appearance":["Your space.","Your pace."],
-  mappings:["A name that","makes sense."],
-  shortcuts:["Less clicking.","More doing."],
-  updating:["A fresh start.","The same history."],
-  privacy:["Your day.","Your data."],
-  performance:["While you","work."],
-  mac:["On your","Mac."],
-  troubleshooting:["Back on","track."],
-};
-
 export function DocContent({slug}:{slug:string}) {
   switch(slug) {
     case "start": return <>

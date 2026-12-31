@@ -4,9 +4,9 @@ import { Mark } from "./icons";
 
 export function SiteFooter() {
   return <footer className="site-footer shell">
-    <Link className="brand" href="/"><Mark /><span>HyprTrack.</span></Link>
-    <p>Made for Linux.<br />Open to everyone.</p>
-    <nav aria-label="Footer navigation"><Link href="/docs">Docs</Link><Link href="/releases">Releases</Link><a href={REPO}>GitHub</a><Link href="/docs/privacy">Your data</Link></nav>
+    <Link className="brand" href="/"><Mark /><span>HyprTrack</span></Link>
+    <p>Free and open source.</p>
+    <nav aria-label="Footer navigation"><Link href="/docs">Docs</Link><Link href="/releases">Releases</Link><a href={REPO}>GitHub</a><Link href="/docs/privacy">Privacy</Link></nav>
     <a href={`${REPO}/blob/main/LICENSE`} className="mono footer-license">MIT License</a>
   </footer>;
 }

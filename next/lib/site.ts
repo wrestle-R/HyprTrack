@@ -2,25 +2,25 @@ export const VERSION = "2.4.0";
 export const REPO = "https://github.com/wrestle-R/HyprTrack";
 export const RELEASE = `${REPO}/releases/tag/v${VERSION}`;
 export const LINUX_FILES = [
-  { label: "AppImage", path: "/appimage", file: `HyprTrack.Desktop_${VERSION}_amd64.AppImage` },
-  { label: "DEB", path: "/deb", file: `HyprTrack.Desktop_${VERSION}_amd64.deb` },
-  { label: "RPM", path: "/rpm", file: `HyprTrack.Desktop-${VERSION}-1.x86_64.rpm` },
-  { label: "Checksums", path: "/checksums", file: "SHA256SUMS" },
+  { label: "AppImage", description: "Portable desktop app", path: "/appimage", file: `HyprTrack.Desktop_${VERSION}_amd64.AppImage` },
+  { label: "DEB", description: "Debian and Ubuntu", path: "/deb", file: `HyprTrack.Desktop_${VERSION}_amd64.deb` },
+  { label: "RPM", description: "Fedora and compatible systems", path: "/rpm", file: `HyprTrack.Desktop-${VERSION}-1.x86_64.rpm` },
+  { label: "Checksums", description: "Verify a download", path: "/checksums", file: "SHA256SUMS" },
 ] as const;
 export const SITE_URL = "https://gethyprtrack.vercel.app";
 export const INSTALL = `curl -fsSL ${SITE_URL}/install.sh | bash -s -- --autostart`;
 
 export const DOCS = [
-  { slug: "start", title: "Getting started", description: "From download to your first recorded session." },
-  { slug: "collector", title: "The collector", description: "A small listener. A continuous record." },
-  { slug: "appearance", title: "Themes & focus", description: "Make the workspace yours, then settle into a session." },
-  { slug: "mappings", title: "App mappings", description: "Give your activity names that make sense to you." },
-  { slug: "shortcuts", title: "Keyboard shortcuts", description: "Move around without leaving the keyboard." },
-  { slug: "updating", title: "Updating safely", description: "A newer app. The same activity history." },
+  { slug: "start", title: "Getting started", description: "Install HyprTrack on Linux and check that your first session appears." },
+  { slug: "collector", title: "The collector", description: "Set up automatic recording, check permissions and confirm the recorder is running." },
+  { slug: "appearance", title: "Themes & focus", description: "Set your display preferences and use the focus timer." },
+  { slug: "mappings", title: "App mappings", description: "Group apps and window titles under the names you use." },
+  { slug: "shortcuts", title: "Keyboard shortcuts", description: "Navigate the dashboard and change your shortcuts." },
+  { slug: "updating", title: "Updating safely", description: "Back up your database, replace the app and check your history." },
   { slug: "privacy", title: "Your data", description: "Where it lives, what it contains, and how to inspect it." },
   { slug: "performance", title: "Background usage", description: "Measured memory and CPU costs, and how to check your own machine." },
   { slug: "mac", title: "Mac testing", description: "What works in the test build and how to control recording at login." },
-  { slug: "troubleshooting", title: "Troubleshooting", description: "A few useful checks when something feels off." },
+  { slug: "troubleshooting", title: "Troubleshooting", description: "Resolve startup, recording and launcher issues." },
 ] as const;
 
 export const PALETTES = [
