@@ -1,5 +1,6 @@
 package app.hyprtrack.upgrade;
 
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.AppOpsManager;
 import android.app.Instrumentation;
@@ -18,6 +19,9 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+
+import java.util.List;
 
 /**
  * Run after replacing the debug app with the optimized APK on a disposable emulator.
@@ -25,6 +29,11 @@ import android.view.accessibility.AccessibilityNodeInfo;
  * anything from its classpath, including the Compose test hooks.
  */
 public final class OptimizedUpgrade extends Instrumentation {
+    private static final int NO_APP_WINDOW = -1;
+    private static final int DATAFLOW = 1;
+    private static final int SETTINGS = 2;
+    private static final int BOTH_TABS = DATAFLOW | SETTINGS;
+
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         require(args != null && "true".equals(args.getString("disposable")), "Expected CI fixture");
@@ -50,13 +59,47 @@ public final class OptimizedUpgrade extends Instrumentation {
         if (!ok) throw new AssertionError(reason);
     }
 
-    private static boolean shows(AccessibilityNodeInfo node, String label) {
-        if (node == null) return false;
-        if (node.isVisibleToUser() && label.equals(node.getText() == null ? null : node.getText().toString())) return true;
-        for (int i = 0; i < node.getChildCount(); i++) {
-            if (shows(node.getChild(i), label)) return true;
+    private static int visibleTabs(AccessibilityNodeInfo node) {
+        int tabs = 0;
+        if (node.isVisibleToUser() && node.getText() != null) {
+            if ("Dataflow".contentEquals(node.getText())) tabs |= DATAFLOW;
+            if ("Settings".contentEquals(node.getText())) tabs |= SETTINGS;
         }
-        return false;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            try {
+                tabs |= visibleTabs(child);
+            } finally {
+                child.recycle();
+            }
+            if (tabs == BOTH_TABS) break;
+        }
+        return tabs;
+    }
+
+    // Android's active accessibility window can differ from the input-focused
+    // app window, particularly after a tablet has just rebooted. Inspect only
+    // the focused app and never combine observations from separate frames.
+    private static int dashboardTabs(UiAutomation reader, String pkg) {
+        List<AccessibilityWindowInfo> windows = reader.getWindows();
+        try {
+            for (AccessibilityWindowInfo window : windows) {
+                if (!window.isFocused() || window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null) continue;
+                try {
+                    if (root.getPackageName() != null && pkg.contentEquals(root.getPackageName())) {
+                        return visibleTabs(root);
+                    }
+                } finally {
+                    root.recycle();
+                }
+            }
+            return NO_APP_WINDOW;
+        } finally {
+            for (AccessibilityWindowInfo window : windows) window.recycle();
+        }
     }
 
     private static void sample(String screen) {
@@ -87,26 +130,27 @@ public final class OptimizedUpgrade extends Instrumentation {
                 "Wrapped sharing unavailable");
 
         UiAutomation reader = getUiAutomation();
+        AccessibilityServiceInfo service = reader.getServiceInfo();
+        service.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        reader.setServiceInfo(service);
         Intent home = app.getPackageManager().getLaunchIntentForPackage(pkg);
         require(home != null, "No launcher activity");
         Activity activity = startActivitySync(home);
         long deadline = SystemClock.elapsedRealtime() + 20_000;
-        boolean target = false, dataflow = false, settingsTab = false;
+        int tabs = NO_APP_WINDOW;
         while (SystemClock.elapsedRealtime() < deadline) {
-            AccessibilityNodeInfo root = reader.getRootInActiveWindow();
-            target = root != null && root.getPackageName() != null && pkg.contentEquals(root.getPackageName());
-            dataflow = target && shows(root, "Dataflow");
-            settingsTab = target && shows(root, "Settings");
-            if (dataflow && settingsTab) break;
+            tabs = dashboardTabs(reader, pkg);
+            if (tabs == BOTH_TABS && activity.hasWindowFocus()) break;
             SystemClock.sleep(150);
         }
         // Record only display and assertion flags. Never dump the contents of
         // the dashboard or any other window into a diagnostic log.
-        require(dataflow && settingsTab && !activity.isFinishing(), "Optimized dashboard did not appear" +
+        require(tabs == BOTH_TABS && activity.hasWindowFocus() && !activity.isFinishing(), "Optimized dashboard did not appear" +
                 " interactive=" + app.getSystemService(PowerManager.class).isInteractive() +
                 " locked=" + app.getSystemService(KeyguardManager.class).isKeyguardLocked() +
-                " focused=" + activity.hasWindowFocus() + " target=" + target +
-                " dataflow=" + dataflow + " settings=" + settingsTab);
+                " focused=" + activity.hasWindowFocus() + " target=" + (tabs >= 0) +
+                " dataflow=" + (tabs >= 0 && (tabs & DATAFLOW) != 0) +
+                " settings=" + (tabs >= 0 && (tabs & SETTINGS) != 0));
         JobInfo job = app.getSystemService(JobScheduler.class).getPendingJob(104);
         require(job != null && job.isPersisted(), "Missing background refresh after update");
 
