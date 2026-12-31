@@ -1,5 +1,10 @@
 package app.hyprtrack
 
+import android.Manifest
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.JsonReader
@@ -11,15 +16,16 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.client.android.Intents
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import com.journeyapps.barcodescanner.CaptureActivity
 import java.io.File
 import java.security.MessageDigest
 import java.time.ZoneId
 import java.util.Base64
 import java.util.Collections
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
@@ -42,6 +48,62 @@ class DashboardProbe {
         ui.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
 
     private fun tab(label: String) = ui.onNode(hasClickAction() and hasText(label))
+
+    private fun startStandalone(app: Tracker) {
+        for (action in listOf("Get started", "Continue", "Skip for now", "Finish setup")) {
+            await(action) { present(hasText(action) and hasClickAction()) }
+            tab(action).assertIsDisplayed().performClick()
+        }
+        await("standalone onboarding") {
+            app.prefs.getBoolean("setupComplete", false) && present(hasText("Tracking is off"))
+        }
+        check(!app.hasUsageAccess() && Connect.state.value.devices.isEmpty())
+    }
+
+    private fun pairFromSettings(app: Tracker, qr: String, ready: () -> Unit) {
+        ui.onNodeWithTag("tab-Settings").assertIsDisplayed().performClick()
+        tab("Connected devices").performScrollTo().assertIsDisplayed().performClick()
+        val local = ui.onNode(hasText("Local network only") and hasClickAction())
+        local.performScrollTo().assertIsDisplayed().performClick()
+        await("local network enabled") { Connect.state.value.mode == "local" }
+        local.assertIsSelected()
+        val inst = InstrumentationRegistry.getInstrumentation()
+        inst.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
+        await("camera permission") {
+            app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        }
+        // This emulator has no rear camera. Only substitute the capture result,
+        // decoded from this Linux peer's PNG. Leave the permission gate, scanner
+        // contract, confirmation, device identity and two-way network path intact.
+        val captured = Intent().putExtra(Intents.Scan.RESULT, qr)
+            .putExtra(Intents.Scan.RESULT_FORMAT, "QR_CODE")
+        val result = Instrumentation.ActivityResult(Activity.RESULT_OK, captured)
+        val monitor = inst.addMonitor(CaptureActivity::class.java.name, result, true)
+        try {
+            fun scan() {
+                tab("Scan desktop QR code").performScrollTo().assertIsEnabled().assertIsDisplayed().performClick()
+                await("desktop identity") { present(hasText("Pair with $desktop?")) }
+                ui.onNodeWithText("Pair with $desktop?").assertIsDisplayed()
+            }
+            scan()
+            tab("Cancel").assertIsDisplayed().performClick()
+            ui.onNodeWithText("Pair with $desktop?").assertDoesNotExist()
+            check(Connect.state.value.devices.isEmpty())
+            ready()
+            scan()
+            check(monitor.hits == 2)
+            tab("Pair").assertIsDisplayed().performClick()
+            await("desktop confirmation", 55_000) {
+                present(hasText("Paired. Choose the desktop above your report.")) &&
+                    Connect.state.value.devices.singleOrNull()?.online == true
+            }
+        } finally {
+            inst.removeMonitor(monitor)
+            captured.removeExtra(Intents.Scan.RESULT)
+        }
+        ui.onNodeWithContentDescription("Back").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithTag("tab-Today").assertIsDisplayed().performClick()
+    }
 
     private fun secure(expected: Boolean) {
         val flags = ui.runOnIdle { ui.activity.window.attributes.flags }
@@ -143,8 +205,9 @@ class DashboardProbe {
         check(!storage.exists() && Connect.state.value.devices.isEmpty() && runBlocking { app.years() }.isEmpty())
         check(!identity.exists() && !measurements.exists())
         val qr = invitation(app.cacheDir.resolve("probe.png"))
+        startStandalone(app)
         SyntheticHistory.seed(app, 2)
-        check(app.prefs.edit().putBoolean("setupComplete", true).putString("range", "Yesterday").commit())
+        check(app.prefs.edit().putString("range", "Yesterday").commit())
         runBlocking { app.refresh(force = true) }
         val date = app.state.value.today.minusDays(1)
         val original = runBlocking { app.range(date, date) }.single()
@@ -157,13 +220,9 @@ class DashboardProbe {
         check(original.total == phone * MINUTE)
         val localTime = duration(phone * MINUTE)
         try {
-            runBlocking {
-                check(Connect.change(operation("mode").put("mode", "local"))) { "Local mode failed" }
+            pairFromSettings(app, qr) {
                 identity.publish(JSONObject().put("id", phoneId(storage)).put("date", date.toString())
                     .put("zone", ZoneId.systemDefault().id).toString())
-                check(withTimeoutOrNull(60_000L) { Connect.change(operation("pair").put("qr", qr)) } == true) {
-                    "Linux pairing failed or timed out"
-                }
             }
             await("paired Linux selector") {
                 val peer = Connect.state.value.devices.singleOrNull()
@@ -203,7 +262,7 @@ class DashboardProbe {
             reveal(hasText("Both") and hasText("${shared}m"))
             reveal(hasTestTag("combined-app-desktop-0")).assertTextContains(editor).assertTextContains("23m")
             secure(true)
-            measurements.publish("dashboard=verified phone_min=$phone desktop_min=23 overlap_min=$shared combined_min=$combined secure=1")
+            measurements.publish("dashboard=verified phone_min=$phone desktop_min=23 overlap_min=$shared combined_min=$combined secure=1 skipped=1 cancelled=1 paired_from_settings=1")
 
             val disconnected = "Desktop disconnected. Showing this phone."
             await("Linux revocation and phone fallback", 30_000) {
