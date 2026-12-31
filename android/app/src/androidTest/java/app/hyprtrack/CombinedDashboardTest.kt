@@ -162,6 +162,12 @@ class CombinedDashboardTest {
         ui.onNode(hasText("Phone only") and hasText("14m")).assertIsDisplayed()
         ui.onNode(hasText("Both") and hasText("6m")).assertIsDisplayed()
         ui.onNode(hasText("Desktop only") and hasText("24m")).assertIsDisplayed()
+        val viewport = reportList().getUnclippedBoundsInRoot()
+        val heading = ui.onNodeWithText("By hour").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val lastKey = ui.onNode(hasText("Desktop only") and hasText("24m")).getUnclippedBoundsInRoot()
+        check(heading.top >= viewport.top - 1.dp && lastKey.bottom <= viewport.bottom + 1.dp) {
+            "Selected hour must show its heading and all three readings together"
+        }
         captureBoth("hour")
         // A theme change should preserve the hour under inspection.
         ui.onNode(hasText("Both") and hasText("6m")).assertIsDisplayed()

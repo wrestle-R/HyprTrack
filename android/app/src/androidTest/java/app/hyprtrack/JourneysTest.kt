@@ -615,6 +615,11 @@ class JourneysTest {
             capture("09-dataflow")
             tab("Apps")
             show("Find an app")
+            val viewport = activityList().getUnclippedBoundsInRoot()
+            for (label in listOf("Apps", "Timeline", "Installed", "Excluded")) {
+                val tab = ui.onNode(hasText(label) and hasClickAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
+                check(tab.left >= viewport.left && tab.right <= viewport.right) { "Clipped Activity filter: $label" }
+            }
             capture("10-activity")
             timeline(::capture)
             openNotes()

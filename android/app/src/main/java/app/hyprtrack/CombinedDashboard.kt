@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -21,7 +20,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected as tabSelected
 import androidx.compose.ui.text.font.FontWeight
@@ -47,15 +45,7 @@ import androidx.compose.ui.unit.*
         val labelSize = if (compact) 12.sp else 14.sp
 
         @Composable fun tab(label: String, active: Boolean, id: Int, combined: Boolean, width: Modifier) {
-            Box(width.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
-                .background(if (active) sheet else Color.Transparent)
-                .selectable(active, role = Role.Tab, onClick = { choose(id, combined) })
-                .padding(horizontal = if (compact) 2.dp else 4.dp, vertical = 5.dp),
-                contentAlignment = Alignment.Center) {
-                Text(label, Modifier.fillMaxWidth(), fontSize = labelSize, fontWeight = FontWeight.SemiBold,
-                    lineHeight = if (compact) 15.sp else 18.sp, textAlign = TextAlign.Center,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (active) accent else hint)
-            }
+            ReportTab(label, active, compact, width) { choose(id, combined) }
         }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(3.dp).selectableGroup()) {
@@ -280,62 +270,64 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
         Gap(12)
         val summary = "${point.label}, ${duration(requireNotNull(focus.combined))} total, " +
             "${duration(focus.phone-shared)} phone only, ${duration(shared)} both, ${duration(focus.desktop-shared)} desktop only"
-        Canvas(Modifier.fillMaxWidth().height(123.dp).testTag("combined-chart")
-            .inspect(bins.size, 1, index, "Combined screen time ${title.lowercase()}", summary) { selection = it }) {
-            val step = size.width / bins.size
-            val width = minOf(step * .72f, 34.dp.toPx())
-            val maxHeight = size.height - 11.dp.toPx()
-            for (line in 0..2) {
-                val y = size.height - maxHeight * line/2f
-                drawLine(grid, Offset(0f,y), Offset(size.width,y), 1.dp.toPx())
-            }
-            bins.forEachIndexed { i, bin ->
-                val a = bin.amount
-                val both = requireNotNull(a.simultaneous)
-                val sum = requireNotNull(a.combined)
-                val center = (i + .5f) * step
-                val left = center - width / 2f
-                val h = if (sum > 0L) maxOf(2.dp.toPx(), maxHeight * (sum.toFloat() / high)) else 0f
-                val y = size.height - h
-                if (h > 0f) {
-                    val radius = CornerRadius(minOf(3.dp.toPx(), width/2f, h/2f))
-                    var bottom = size.height
-                    for (segment in 0..2) {
-                        val time = when (segment) { 0 -> a.phone-both; 1 -> both; else -> a.desktop-both }
-                        if (time == 0L) continue
-                        val color = when (segment) { 0 -> colors.phone; 1 -> colors.both; else -> colors.desktop }
-                        val top = bottom - h * (time.toFloat() / sum)
-                        clipRect(left,top,left+width,bottom) {
-                            drawRoundRect(color, Offset(left,y), Size(width,h), radius,
-                                alpha = if (!selected || i == index) 1f else .36f)
-                        }
-                        bottom = top
-                    }
-                }
-                if (index == i && (selected || sum > 0L))
-                    drawCircle(marker, 2.4.dp.toPx(), Offset(center, y - 5.5.dp.toPx()))
-            }
-        }
-        Gap(6)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Leave room for all three values when the key stacks vertically.
+            val plotHeight = (maxWidth / 2.65f).coerceIn(76.dp, 123.dp)
+            val inline = maxWidth < 284.dp * scale
             val ticks = if (maxWidth < 245.dp * scale || range.count > 1) listOf(0, bins.lastIndex)
                 else listOf(0, 6, 12, 18, 23)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                for (i in ticks) Text(bins[i].tick, fontSize = 12.sp, color = hint)
+            Column(Modifier.fillMaxWidth()) {
+                Canvas(Modifier.fillMaxWidth().height(plotHeight).testTag("combined-chart")
+                    .inspect(bins.size, 1, index, "Combined screen time ${title.lowercase()}", summary) { selection = it }) {
+                    val step = size.width / bins.size
+                    val width = minOf(step * .72f, 34.dp.toPx())
+                    val maxHeight = size.height - 11.dp.toPx()
+                    for (line in 0..2) {
+                        val y = size.height - maxHeight * line/2f
+                        drawLine(grid, Offset(0f,y), Offset(size.width,y), 1.dp.toPx())
+                    }
+                    bins.forEachIndexed { i, bin ->
+                        val a = bin.amount
+                        val both = requireNotNull(a.simultaneous)
+                        val sum = requireNotNull(a.combined)
+                        val center = (i + .5f) * step
+                        val left = center - width / 2f
+                        val h = if (sum > 0L) maxOf(2.dp.toPx(), maxHeight * (sum.toFloat() / high)) else 0f
+                        val y = size.height - h
+                        if (h > 0f) {
+                            val radius = CornerRadius(minOf(3.dp.toPx(), width/2f, h/2f))
+                            var bottom = size.height
+                            for (segment in 0..2) {
+                                val time = when (segment) { 0 -> a.phone-both; 1 -> both; else -> a.desktop-both }
+                                if (time == 0L) continue
+                                val color = when (segment) { 0 -> colors.phone; 1 -> colors.both; else -> colors.desktop }
+                                val top = bottom - h * (time.toFloat() / sum)
+                                clipRect(left,top,left+width,bottom) {
+                                    drawRoundRect(color, Offset(left,y), Size(width,h), radius,
+                                        alpha = if (!selected || i == index) 1f else .36f)
+                                }
+                                bottom = top
+                            }
+                        }
+                        if (index == i && (selected || sum > 0L))
+                            drawCircle(marker, 2.4.dp.toPx(), Offset(center, y - 5.5.dp.toPx()))
+                    }
+                }
+                Gap(6)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    for (i in ticks) Text(bins[i].tick, fontSize = 12.sp, color = hint)
+                }
+                Gap(14)
+                Note(if (selected) "Time in this interval" else if (range.count == 1) "Day total" else "Period total")
+                Gap(4)
+                @Composable fun keys(width: Modifier) {
+                    DeviceKey("Phone only", detail.phone - common, colors.phone, width, inline)
+                    DeviceKey("Both", common, colors.both, width, inline)
+                    DeviceKey("Desktop only", detail.desktop - common, colors.desktop, width, inline)
+                }
+                if (inline) Column(verticalArrangement = Arrangement.spacedBy(5.dp)) { keys(Modifier.fillMaxWidth()) }
+                else Row(Modifier.fillMaxWidth()) { keys(Modifier.weight(1f)) }
             }
-        }
-        Gap(14)
-        Note(if (selected) "Time in this interval" else if (range.count == 1) "Day total" else "Period total")
-        Gap(4)
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val inline = maxWidth < 284.dp * scale
-            @Composable fun keys(width: Modifier) {
-                DeviceKey("Phone only", detail.phone - common, colors.phone, width, inline)
-                DeviceKey("Both", common, colors.both, width, inline)
-                DeviceKey("Desktop only", detail.desktop - common, colors.desktop, width, inline)
-            }
-            if (inline) Column(verticalArrangement = Arrangement.spacedBy(5.dp)) { keys(Modifier.fillMaxWidth()) }
-            else Row(Modifier.fillMaxWidth()) { keys(Modifier.weight(1f)) }
         }
     }
 }

@@ -161,6 +161,34 @@ class DeviceTabsTest {
         ui.runOnIdle { assertEquals(listOf(0 to false, 0 to true), choices) }
     }
 
+    @Test fun narrowActivityShowsEveryChoiceAtNormalAndDoubleTextSize() {
+        var scale by mutableFloatStateOf(1f)
+        var view by mutableStateOf("Apps")
+        ui.setContent {
+            HyprTheme {
+                val density = Density(LocalDensity.current.density, scale)
+                CompositionLocalProvider(LocalDensity provides density) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+                        Box(Modifier.width(240.dp).testTag("tabs")) {
+                            ActivityViews(false, view) { view = it }
+                        }
+                    }
+                }
+            }
+        }
+        for (size in listOf(1f, 2f)) {
+            ui.runOnIdle { scale = size }
+            for (label in listOf("Apps", "Timeline", "Installed", "Excluded")) {
+                control(label).tap()
+                control(label).assertIsSelected()
+                val layouts = mutableListOf<TextLayoutResult>()
+                ui.onNodeWithText(label, useUnmergedTree = true)
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                assertFalse("Truncated $label at scale $size", layouts.single().hasVisualOverflow)
+            }
+        }
+    }
+
     @Test fun longNamesStayTappableInANarrowContainerAtDoubleFontScale() {
         val first = "North studio " + "workstation".repeat(7)
         val second = "South studio " + "workstation".repeat(7)

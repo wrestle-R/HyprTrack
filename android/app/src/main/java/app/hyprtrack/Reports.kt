@@ -46,6 +46,7 @@ internal fun percent(part: Long, total: Long): String {
     Note("${changeSentence(total, previous.total, ::duration)} for ${range.previous.label}$cutoff.", color = accent)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun Overview(
     s: State, report: Report, range: ReportRange, previous: Report?, priorNote: String?,
     categories: Map<String, Classification>, remote: Boolean, wide: Boolean,
@@ -67,8 +68,8 @@ internal fun percent(part: Long, total: Long): String {
     }
     Split(wide, {
         Panel {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Note("Screen time", Modifier.weight(1f))
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Note("Screen time", Modifier.padding(end = 12.dp))
                 Note(range.label)
             }
             Gap(3)
