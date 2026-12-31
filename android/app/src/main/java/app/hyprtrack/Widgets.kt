@@ -31,7 +31,6 @@ import androidx.glance.state.PreferencesGlanceStateDefinition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -134,18 +133,6 @@ fun updateWidgets(context: Context, snapshot: State) {
 
 // Glance can keep a session running across a goal, theme or break change.
 private val widgetChanges = MutableStateFlow<WidgetSettings?>(null)
-
-// The disposable host and editor share a reading even when Android refreshes the phone.
-@Volatile private var widgetTestState: StateFlow<State>? = null
-
-internal val Tracker.widgetState: StateFlow<State>
-    get() = if (BuildConfig.DEBUG) widgetTestState ?: state else state
-
-internal fun withWidgetTestState(source: StateFlow<State>, test: () -> Unit) {
-    check(BuildConfig.DEBUG && widgetTestState == null)
-    widgetTestState = source
-    try { test() } finally { widgetTestState = null }
-}
 
 internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact

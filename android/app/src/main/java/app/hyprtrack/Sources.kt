@@ -25,22 +25,26 @@ fun Context.appLabels(): Map<String, String> {
     return list.associate { it.activityInfo.packageName to it.loadLabel(pm).toString() }
 }
 
-private val screenEvents = intArrayOf(
-    UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.SCREEN_INTERACTIVE,
-    UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP
-)
-private val trackingTypes = screenEvents + intArrayOf(
-    UsageEvents.Event.ACTIVITY_RESUMED, UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED,
-    UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN
-)
-
 // Android 15 can discard irrelevant records before sending events to the app.
 // Older systems need the same selection on this side of the process boundary.
 internal fun Context.trackingEvents(start: Long, end: Long, screenOnly: Boolean = false): UsageEvents? {
     val stats = getSystemService(UsageStatsManager::class.java)
     if (Build.VERSION.SDK_INT < 35) return stats.queryEvents(start, end)
-    val types = if (screenOnly) screenEvents else trackingTypes
-    return stats.queryEvents(UsageEventsQuery.Builder(start, end).setEventTypes(*types).build())
+    val query = UsageEventsQuery.Builder(start, end)
+    if (screenOnly) {
+        query.setEventTypes(
+            UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.SCREEN_INTERACTIVE,
+            UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP
+        )
+    } else {
+        query.setEventTypes(
+            UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.SCREEN_INTERACTIVE,
+            UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP,
+            UsageEvents.Event.ACTIVITY_RESUMED, UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED,
+            UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN
+        )
+    }
+    return stats.queryEvents(query.build())
 }
 
 fun Context.readUsage(date: LocalDate, zone: ZoneId, end: Long, floor: Long): Day? =
@@ -70,7 +74,7 @@ private fun Context.readEvents(
     return usage(date, zone, end, sequence {
         val item = UsageEvents.Event()
         while (data.getNextEvent(item)) {
-            if (item.timeStamp < start || screenOnly && item.eventType !in screenEvents) continue
+            if (item.timeStamp < start) continue
             val change = when (item.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> Change.OPEN
                 UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> Change.CLOSE
@@ -82,8 +86,12 @@ private fun Context.readEvents(
                 UsageEvents.Event.DEVICE_STARTUP -> Change.STARTUP
                 else -> continue
             }
-            yield(if (screenOnly) Event(item.timeStamp, change)
-                else Event(item.timeStamp, change, item.packageName.orEmpty(), item.className.orEmpty()))
+            if (screenOnly) {
+                when (change) {
+                    Change.SLEEP, Change.WAKE, Change.SHUTDOWN, Change.STARTUP -> yield(Event(item.timeStamp, change))
+                    else -> continue
+                }
+            } else yield(Event(item.timeStamp, change, item.packageName.orEmpty(), item.className.orEmpty()))
         }
     }, floor, onWake)
 }
