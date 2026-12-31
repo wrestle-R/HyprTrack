@@ -71,10 +71,26 @@ internal class StoryArt(context: Context) {
         pen.letterSpacing = if (bold) -.023f else -.006f
         pen.textSize = size
         val measured = pen.measureText(value)
-        if (measured>width) pen.textSize = max(size*.58f,size*width/measured)
-        val label = if (pen.measureText(value)>width+1f)
-            TextUtils.ellipsize(value,pen,width,TextUtils.TruncateAt.END).toString() else value
-        drawText(label,x,y-(pen.ascent()+pen.descent())*.5f,pen)
+        val baseline = -(pen.ascent()+pen.descent())*.5f
+        if (measured <= width) {
+            drawText(value,x,y+baseline,pen)
+            return
+        }
+        // Re-measuring at a new font size rounds the advances again. Even a
+        // two-pixel difference used to turn a six-digit total into "203,4…".
+        // Scale the measured run about its alignment point instead. Only
+        // unusually long labels should ever need an ellipsis.
+        val scale = (width - 1f) / measured
+        val floor = .58f
+        val shorten = scale < floor && value.length > 12
+        val factor = if (shorten) floor else scale
+        val label = if (shorten) TextUtils.ellipsize(value,pen,(width-1f)/floor,
+            TextUtils.TruncateAt.END).toString() else value
+        withSave {
+            translate(x,y)
+            scale(factor,factor)
+            drawText(label,0f,baseline,pen)
+        }
     }
     private fun Canvas.left(value:String,x:Float,y:Float,size:Float,color:Int,width:Float,bold:Boolean=true) =
         write(value,x,y,size,color,width,bold,Paint.Align.LEFT)
@@ -157,7 +173,7 @@ internal class StoryArt(context: Context) {
                 reveal(if (status == null) subtitle else 1f) {
                     write(status ?: story?.intro.orEmpty(),180f,18f,20f,plum,325f,false)
                     if (status == null && story?.busiest != null)
-                        write("${duration(story.busiest.total)} of ${story.usage}",180f,46f,18f,plum,316f,false)
+                        write("${duration(story.busiest.total)} of ${story.dailyUsage}",180f,46f,18f,plum,316f,false)
                 }
             }
             return@withSave
@@ -289,8 +305,9 @@ internal class StoryArt(context: Context) {
             }
             Chapter.MONTHS, Chapter.CLOCK -> {
                 val monthly = chapter == Chapter.MONTHS
-                val bins = if (monthly) story.months else r.hours
-                val peak = if (monthly) story.peakMonth else r.peak
+                val bins = if (monthly) story.months else story.hours
+                val peak = if (monthly) story.peakMonth else story.peakHour
+                val usage = if (monthly) story.dailyUsage else story.hourUsage
                 val selected = selection ?: peak
                 val interval = if (monthly) "month" else "hour"
                 art {
@@ -308,9 +325,11 @@ internal class StoryArt(context: Context) {
                     }
                     reveal(subtitle) {
                         val range = if (monthly) "in $year" else "until ${hour(selected+1)}"
-                        val label = if (bins[selected] == 0L) "No recorded ${story.usage}" else "${duration(bins[selected])} $range"
+                        val label = if (bins[selected] == 0L) "No recorded $usage" else "${duration(bins[selected])} $range"
                         write(label,180f,38f,25f,fg)
-                        write("Tap a bar to explore each $interval.",180f,83f,18f,fg,317f,false)
+                        val hint = if (story.overlap == null) "Tap a bar to explore each $interval."
+                            else "${usage.replaceFirstChar { it.uppercase() }} · Tap a bar."
+                        write(hint,180f,83f,18f,fg,317f,false)
                     }
                 }
             }
@@ -332,7 +351,7 @@ internal class StoryArt(context: Context) {
                 copy {
                     reveal(appear) {
                         write("Your weekly rhythm",180f,-79f,36f,fg)
-                        write("Average ${story.usage} per active day",180f,-36f,18f,fg,322f,false)
+                        write("Average ${story.dailyUsage} per active day",180f,-36f,18f,fg,322f,false)
                     }
                     reveal(subtitle) {
                         write(duration(rhythm.weekday),94f,24f,42f,aqua,153f)
@@ -546,7 +565,7 @@ internal class StoryArt(context: Context) {
                     left(item.name,33f,rowH*.20f,38f,plum,w-66)
                     left(item.value,29f,rowH*.51f,94f,plum,w-(if(bar) 249 else 61))
                     left(item.detail,33f,rowH*.83f,33f,plum,w-65,false)
-                    if (bar) bars(story.report.hours,story.report.peak,303f,156f,196f,100f,1f,plum,cream)
+                    if (bar) bars(story.hours,story.peakHour,303f,156f,196f,100f,1f,plum,cream)
                 }
             }
             metric(first+42f,rowY,second,lemon,metrics[0])
@@ -568,7 +587,7 @@ internal class StoryArt(context: Context) {
         val kind = if (story.active.isNotEmpty()) "active" else "recorded"
         left(if (days.size==1) "$kind day" else "$kind days",w*.465f,79f,42f,plum,w*.48f)
         if (days.isEmpty()) return
-        val stamps=days.associate { it.date to story.chartValue(it) }
+        val stamps=days.associate { it.date to it.total }
         val peak=stamps.values.max().coerceAtLeast(1)
         val count=(days.last().date.toEpochDay()-days.first().date.toEpochDay()).toInt()+1
         val rows=when { count>49 -> 7; count>16 -> 3; else -> 1 }
@@ -590,17 +609,11 @@ internal class StoryArt(context: Context) {
         val last=days.last().date
         val monthly=first.month!=last.month
         val totals=days.groupBy { if(monthly) it.date.monthValue else it.date.dayOfMonth }
-            .mapValues { (_,entries) -> entries.sumOf(story::chartValue) }
+            .mapValues { (_,entries) -> entries.sumOf { it.total } }
         val range=if(monthly) first.monthValue..last.monthValue else first.dayOfMonth..last.dayOfMonth
         val title=if(monthly) "Monthly" else "Daily"
         left("$title ${story.chartLabel}",36f,54f,42f,text,530f)
-        val annotation = when {
-            story.overlap != null -> "Each device counted separately"
-            story.pickups != null && story.active.isNotEmpty() -> "${prettyNumber(story.pickups.toLong())} phone pickups"
-            story.focusDays.isNotEmpty() && story.active.isNotEmpty() -> "${duration(story.report.focused)} in focus"
-            else -> ""
-        }
-        write(annotation,width-37f,54f,33f,text,width-620f,false,Paint.Align.RIGHT)
+        write(story.chartNote,width-37f,54f,33f,text,width-620f,false,Paint.Align.RIGHT)
         val step=(width-70)/range.count()
         val peak=totals.values.max().coerceAtLeast(1)
         range.forEachIndexed { i,d ->

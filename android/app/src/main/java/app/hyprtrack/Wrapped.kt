@@ -45,6 +45,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
 import java.io.File
+import java.time.LocalDate
 
 @Composable fun WrappedLink(open: ()->Unit) {
     val context = LocalContext.current
@@ -87,25 +88,24 @@ internal suspend fun saveImage(context: Context, image:Bitmap, year:Int) = withC
     }
 }
 
-private suspend fun share(context:Context, image:Bitmap) {
+internal suspend fun snapshotIntent(context:Context, image:Bitmap): Intent {
     val uri=withContext(Dispatchers.IO) {
         val folder=File(context.cacheDir,"wrapped").apply { mkdirs() }
         val file=File(folder,"HyprTrack-${java.util.UUID.randomUUID()}.png")
         try {
             file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
-            FileProvider.getUriForFile(context,"app.hyprtrack.snapshot",file)
+            FileProvider.getUriForFile(context,"${context.packageName}.snapshot",file)
         } catch (e:Exception) {
             file.delete()
             throw e
         }
     }
-    val intent=Intent(Intent.ACTION_SEND).apply {
+    return Intent(Intent.ACTION_SEND).apply {
         type="image/png"
         putExtra(Intent.EXTRA_STREAM,uri)
         clipData=ClipData.newUri(context.contentResolver,"Wrapped",uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    context.launchSafely(Intent.createChooser(intent,"Share Wrapped"))
 }
 
 @Composable private fun reduceWrappedMotion(): Boolean {
@@ -147,13 +147,15 @@ private suspend fun share(context:Context, image:Bitmap) {
     Column(Modifier.fillMaxSize().background(base).safeDrawingPadding()) {
         DeviceYear(s,year) { effective,report,remote ->
             val overlap = LocalOverlap.current.takeIf { remote }
-            val story = remember(report,year,effective.labels,effective.focusEnabled,version,remote,overlap) {
+            val series = LocalCombinedSeries.current.takeIf { overlap != null }
+            val through = minOf(effective.today, LocalDate.of(year,12,31))
+            val story = remember(report,year,effective.labels,effective.focusEnabled,version,remote,overlap,series,through) {
                 val classes = buildMap {
                     for ((id,_) in report.apps) {
                         app.prefs.getString("class:$id",null)?.let { put(id,it) }
                     }
                 }
-                YearStory(report,year,effective.labels,effective.focusEnabled,classes,overlap,remote)
+                YearStory(report,year,effective.labels,effective.focusEnabled,classes,overlap,remote,series,through)
             }
             // Changing device or losing the connection disposes every chart and
             // bitmap. Only control state is saveable, never the annual report.
@@ -325,7 +327,7 @@ private suspend fun share(context:Context, image:Bitmap) {
                     liveRegion=LiveRegionMode.Polite
                     if (playable) onLongClick("Read story") { reading=true; true }
                     if (chapter.barCount>0) {
-                        val current=selection ?: if (chapter==Chapter.CLOCK) story.report.peak else story.peakMonth
+                        val current=selection ?: if (chapter==Chapter.CLOCK) story.peakHour else story.peakMonth
                         val label=if (chapter==Chapter.CLOCK) "hour" else "month"
                         customActions=buildList {
                             if(current>0) add(CustomAccessibilityAction("Previous $label") { inspect(current-1);true })
@@ -394,7 +396,7 @@ private suspend fun share(context:Context, image:Bitmap) {
                 if(save) {
                     saveImage(ctx,image,story.year)
                     Toast.makeText(ctx,"Saved to Pictures / HyprTrack",Toast.LENGTH_SHORT).show()
-                } else share(ctx,image)
+                } else ctx.launchSafely(Intent.createChooser(snapshotIntent(ctx,image),"Share Wrapped"))
             } catch (e:CancellationException) { throw e }
               catch (_: Exception) { Toast.makeText(ctx,"Couldn't export your snapshot.",Toast.LENGTH_LONG).show() }
             finally { busy=false }

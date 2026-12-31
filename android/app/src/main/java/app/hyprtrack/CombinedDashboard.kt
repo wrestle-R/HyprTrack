@@ -124,9 +124,9 @@ private fun points(range: ReportRange, series: List<Overlap>): List<Point> {
     }
 }
 
-private data class DeviceColors(val phone: Color, val both: Color, val desktop: Color)
+internal data class DeviceColors(val phone: Color, val both: Color, val desktop: Color)
 
-@Composable private fun deviceColors() = DeviceColors(accent,
+@Composable internal fun deviceColors() = DeviceColors(accent,
     if (sheet.luminance() < .35f) Color(0xffbaa7ff) else Color(0xff6745a7),
     MaterialTheme.colorScheme.secondary)
 

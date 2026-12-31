@@ -28,7 +28,7 @@ func (h desktop) Save([]byte)           {}
 func (h desktop) Changed()              {}
 func (h desktop) Query(q string) string { return reports.Query(h.path, q) }
 
-// No LAN listener or discovery. The public service must actually be used.
+// The public probes must actually use the selected service.
 type offline struct{}
 
 func (offline) Endpoint() string                               { return "" }
@@ -36,6 +36,29 @@ func (offline) AuthURL() string                                { return "" }
 func (offline) Accept() (net.Conn, error)                      { return nil, net.ErrClosed }
 func (offline) Dial(context.Context, string) (net.Conn, error) { return nil, net.ErrClosed }
 func (offline) Close() error                                   { return nil }
+
+// AVD forwards this address to host loopback. The phone uses the regular
+// on-link dialer. Only the disposable Linux peer knows about the emulator.
+// No test port is exposed to other machines on the runner's network.
+type emulatorLAN struct{ net.Listener }
+
+func (l emulatorLAN) Endpoint() string {
+	return fmt.Sprintf("10.0.2.2:%d", l.Addr().(*net.TCPAddr).Port)
+}
+func (emulatorLAN) AuthURL() string                                { return "" }
+func (emulatorLAN) Dial(context.Context, string) (net.Conn, error) { return nil, net.ErrClosed }
+
+func localTransport(ctx context.Context, _ engine.Options) (engine.Transport, error) {
+	if os.Getenv("PROBE_PATH") != "local" {
+		return offline{}, nil
+	}
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	context.AfterFunc(ctx, func() { l.Close() })
+	return emulatorLAN{l}, nil
+}
 
 type transport struct{ engine.AuthorizedTransport }
 
@@ -50,6 +73,10 @@ func (t transport) Accept() (net.Conn, error) {
 		if path == "turn" && !turn {
 			c.Close()
 			return nil, errors.New("selected ICE pair was not relayed")
+		}
+		if path == "peer" && (turn || c.LocalAddr().Network() != "webrtc") {
+			c.Close()
+			return nil, errors.New("peer WebRTC required, relay refused")
 		}
 		switch c.LocalAddr().Network() {
 		case "pipe":
@@ -90,7 +117,12 @@ func main() {
 	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("HYPRTRACK_SIGNAL_URL") != "https://hyprtrack-connect.vidyoyo.workers.dev" {
 		panic("manual probe only")
 	}
-	direct.SignalURL = os.Getenv("HYPRTRACK_SIGNAL_URL")
+	mode := "direct"
+	if os.Getenv("PROBE_PATH") == "local" {
+		mode = "local"
+	} else {
+		direct.SignalURL = os.Getenv("HYPRTRACK_SIGNAL_URL")
+	}
 	dir := os.Args[1]
 	path := filepath.Join(dir, "fixture.db")
 	db, err := sql.Open("sqlite", path)
@@ -105,7 +137,7 @@ func main() {
 	check(err)
 	check(db.Close())
 	node := engine.New(desktop{path}, "Linux fixture", true, map[string]engine.Factory{
-		"local": func(context.Context, engine.Options) (engine.Transport, error) { return offline{}, nil },
+		"local": localTransport,
 		"direct": func(ctx context.Context, o engine.Options) (engine.Transport, error) {
 			t, err := direct.Start(ctx, o)
 			if err != nil {
@@ -119,12 +151,12 @@ func main() {
 		b, _ := json.Marshal(map[string]string{"op": op, "id": id, "request": request})
 		return node.Command(string(b))
 	}
-	b, _ := json.Marshal(map[string]string{"op": "mode", "mode": "direct"})
+	b, _ := json.Marshal(map[string]string{"op": "mode", "mode": mode})
 	if node.Command(string(b)) != "{}" {
-		panic("direct unavailable")
+		panic("requested connection unavailable")
 	}
 	var invitation struct{ QR string }
-	wait("Worker", 30*time.Second, func() bool {
+	wait("invitation", 30*time.Second, func() bool {
 		return json.Unmarshal([]byte(command("invite", "", "")), &invitation) == nil && invitation.QR != ""
 	})
 	check(qr.WriteFile(invitation.QR, qr.Medium, 1000, filepath.Join(dir, "qr.png")))
@@ -142,6 +174,17 @@ func main() {
 		panic("approval failed")
 	}
 	fmt.Println("Accepted the expected phone")
+	wait("selected route", 20*time.Second, func() bool {
+		var s struct {
+			Devices []struct {
+				ID, Route string
+				Online    bool
+			}
+		}
+		return json.Unmarshal([]byte(command("status", "", "")), &s) == nil &&
+			len(s.Devices) == 1 && s.Devices[0].ID == expected.ID && s.Devices[0].Online && s.Devices[0].Route == mode
+	})
+	fmt.Println("Peer confirmed the selected connection mode:", mode)
 	request, _ := json.Marshal(map[string]any{"v": 1, "kind": "day", "from": expected.Date, "through": expected.Date, "zone": expected.Zone})
 	wait("phone report", 20*time.Second, func() bool {
 		var result struct{ Days []struct{ MS int64 } }

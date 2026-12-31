@@ -21,7 +21,7 @@ import java.time.LocalDate
 
 @Composable internal fun AppDetail(
     s: State, report: Report, range: ReportRange, id: String, tag: Classification?,
-    remote: Boolean, wide: Boolean, close: () -> Unit
+    remote: Boolean, wide: Boolean, networkFirst: Boolean, close: () -> Unit
 ) {
     val name = s.label(id)
     val editable = !remote && !id.startsWith('#')
@@ -34,6 +34,10 @@ import java.time.LocalDate
     val counts = report.sessionCounts[id]
     val completeCounts = days.all { id !in it.apps || id in it.sessionCounts }
     val completeSessions = days.all { id !in it.apps || it.sessions != null }
+    val sessionCount = if (completeCounts) counts?.toString() ?: "Unknown" else "Partial"
+    val averageSession = if (completeCounts && counts != null && counts > 0 && time != null)
+        duration(time / counts) else "Unknown"
+    val longest = sessions.maxOfOrNull { it.second.duration }?.let(::duration) ?: "Unknown"
     val first = sessions.minByOrNull { it.second.start }
     val last = sessions.maxByOrNull { it.second.end }
     val classification = tag ?: Classification()
@@ -46,55 +50,68 @@ import java.time.LocalDate
             Badge(if (remote) "#remote" else id, name)
             Column(Modifier.weight(1f)) {
                 Title(name, 21)
+                if (remote) Note(if (id.startsWith("desktop:")) "Desktop · Read only" else "This phone · Read only")
                 if (!remote && name != id && !id.startsWith('#')) Note(id)
             }
+        }
+        val transfers: @Composable () -> Unit = { AppTransfers(report, id, range) }
+        val controls: @Composable () -> Unit = {
+            if (editable) AppControls(s, id, classification, days, close)
+            else if (!remote) Panel { Note("Android grouped these transfers. Individual apps cannot be identified.") }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 30.dp, top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
-                Split(wide, {
+                val usage: @Composable () -> Unit = {
                     Panel {
                         Note(range.label)
                         Gap(12)
-                        PairOfMetrics("Total usage", time?.let(::duration) ?: "No reading", "Daily average",
+                        val usageTime = time?.let(::duration) ?: "No reading"
+                        if (range.count == 1) PairOfMetrics("Total usage", usageTime, "Sessions", sessionCount)
+                        else PairOfMetrics("Total usage", usageTime, "Daily average",
                             if (time != null && usageDays > 0) duration(time / usageDays) else "Unknown")
                         if (time != null && report.total > 0L) {
                             Gap(14)
                             Meter(fraction(time, report.total))
                             Gap(6)
-                            Note("${percent(time, report.total)} of screen time · $usageDays of ${range.count} days recorded")
+                            val coverage = if (range.count > 1) " · $usageDays of ${range.count} days recorded" else ""
+                            Note("${percent(time, report.total)} of screen time$coverage")
                         }
+                        if (time == null) return@Panel
                         Rule()
-                        PairOfMetrics("Sessions", if (completeCounts) counts?.toString() ?: "Unknown" else "Partial",
-                            "Average session", if (completeCounts && counts != null && counts > 0 && time != null)
-                                duration(time / counts) else "Unknown")
-                        Gap(12)
-                        Metric("Longest session", sessions.maxOfOrNull { it.second.duration }?.let(::duration) ?: "Unknown")
+                        if (range.count > 1) {
+                            Metric("Sessions", sessionCount)
+                            Gap(12)
+                        }
+                        PairOfMetrics("Average session", averageSession, "Longest session", longest)
                         if (first != null && last != null) {
                             Gap(12)
-                            Note("First recorded use")
-                            Text(first.first.stamp(first.second.start, true))
-                            Gap(10)
-                            Note("Last recorded use")
-                            Text(last.first.stamp(last.second.end, true))
+                            if (range.count == 1) {
+                                PairOfMetrics("First use", first.first.stamp(first.second.start),
+                                    "Last use", last.first.stamp(last.second.end))
+                            } else {
+                                Note("First recorded use")
+                                Text(first.first.stamp(first.second.start, true))
+                                Gap(10)
+                                Note("Last recorded use")
+                                Text(last.first.stamp(last.second.end, true))
+                            }
                         }
                         if (!completeSessions || first == null) {
                             Gap(8)
                             Note("Only saved sessions can show start and end times or the longest visit.")
                         }
                     }
-                }, {
-                    if (editable) AppControls(s, id, classification, days, close)
-                    else Panel {
-                        Title("About this entry", 20)
-                        Gap(8)
-                        Note(if (remote) "This report is read-only. App settings are managed on the source device."
-                            else "Android grouped these transfers. Individual apps cannot be identified.")
-                    }
-                })
+                }
+                when {
+                    networkFirst -> Split(wide, transfers, usage)
+                    remote -> Split(wide, usage, transfers)
+                    else -> Split(wide, usage, controls)
+                }
             }
             item {
-                Split(wide, {
+                Split(wide && !remote, {
+                    if (time == null) return@Split
                     Panel {
                         Title("Hourly distribution", 20)
                         Gap(12)
@@ -106,10 +123,12 @@ import java.time.LocalDate
                         }
                     }
                 }, {
-                    AppTransfers(report, id)
+                    if (!remote) {
+                        if (networkFirst) controls() else transfers()
+                    }
                 })
             }
-            if (!id.startsWith('#')) item {
+            if (!id.startsWith('#') && (!remote || range.count > 1 && time != null)) item {
                 Panel {
                     Title("Usage trends", 20)
                     Gap(6)
@@ -120,9 +139,10 @@ import java.time.LocalDate
                     val history = if (range == historyRange) report.days else observedDays(historyRange)
                     Note(historyRange.label)
                     if (history == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else CalendarTrend(historyRange, history, listOf(Interval.WEEK, Interval.MONTH),
+                    else CalendarTrend(historyRange, history, listOf(Interval.DAY, Interval.WEEK, Interval.MONTH),
                         "App usage over time") { day ->
-                        day.apps[id] ?: 0L.takeIf { day.hasUsageReading && ARCHIVE !in day.apps }
+                        day.apps[id] ?: 0L.takeIf { day.hasUsageReading && ARCHIVE !in day.apps &&
+                            !(id.startsWith("desktop:") && "desktop:#other" in day.apps) }
                     }
                 }
             }
@@ -130,7 +150,7 @@ import java.time.LocalDate
     }
 }
 
-@Composable private fun AppTransfers(report: Report, id: String) {
+@Composable private fun AppTransfers(report: Report, id: String, range: ReportRange) {
     Panel {
         Title("Data usage", 20)
         Gap(8)
@@ -138,6 +158,7 @@ import java.time.LocalDate
         if (traffic == null) Note("No transfers were reported for this app.")
         else {
             Title(formatBytes(traffic.total), 27, color = accent)
+            Note(range.label)
             Gap(12)
             PairOfMetrics("Downloaded", formatBytes(traffic.rx), "Uploaded", formatBytes(traffic.tx))
             val wifi = report.days.mapNotNull { it.wifi?.get(id) }

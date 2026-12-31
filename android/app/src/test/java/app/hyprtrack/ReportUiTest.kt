@@ -8,6 +8,40 @@ import org.junit.Test
 class ReportUiTest {
     private val today = LocalDate.of(2024, 3, 1)
 
+    @Test fun pairedInsightsUseTheVerifiedTimelineAndSuppressUncertainClaims() {
+        val todayRange = ReportRange(today, today)
+        val quiet = Overlap(0L, 0L, 0L, 0L)
+        val total = Overlap(20 * MINUTE, 15 * MINUTE, 10 * MINUTE, 25 * MINUTE)
+        val bins = listOf(total) + List(23) { quiet }
+        val facts = combinedFacts(todayRange, total, bins)
+        assertTrue(facts.any { "50% of phone time" in it.text })
+        assertTrue(facts.any { "25m between midnight" in it.text })
+        assertTrue(combinedFacts(todayRange, total, null).isEmpty())
+        assertTrue(combinedFacts(todayRange, total.copy(simultaneous = null), bins).isEmpty())
+        assertTrue(combinedFacts(todayRange, total, List(24) { quiet }).isEmpty())
+        val week = ReportRange.selected("Last 7 days", today)
+        val summary = combinedFacts(week, total, List(6) { quiet } + total)
+        assertTrue(summary.any { "1 of 7 days" in it.text })
+        assertFalse(summary.any { "midnight" in it.text })
+    }
+
+    @Test fun appDetailKeepsTheSelectedDevicesDenominatorAndSessionList() {
+        val range = ReportRange(today, today)
+        val zone = ZoneId.of("UTC")
+        val start = today.start(zone)
+        val phone = Day(today, zoneId = zone.id).withSessions(listOf(
+            AppSession("notes", start, start + 12 * MINUTE)
+        ))
+        val stored = Day(today, apps = mapOf("desktop:#other" to 17 * MINUTE), zoneId = zone.id)
+        val live = stored.withSessions(listOf(AppSession("desktop:notes", start, start + 17 * MINUTE)))
+        val source = DesktopSource("test", listOf(stored), listOf(phone, phone.copy(date = today.minusDays(1))), 0)
+        val detail = TimelineDetail(day = mergeDesktopDay(live, phone, true), desktop = live)
+        assertEquals(listOf(phone), source.appDays("notes", range, detail))
+        assertEquals(listOf(live), source.appDays("desktop:notes", range, detail))
+        assertEquals(listOf(stored), source.appDays("desktop:#other", range, detail))
+        assertEquals(listOf(stored), source.appDays("desktop:notes", range, null))
+    }
+
     @Test fun sharesRoundToTheNearestPercentWithoutLosingShortIntervals() {
         assertEquals("65%", percent(126, 194))
         assertEquals("0%", percent(0, 1000))

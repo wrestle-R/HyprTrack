@@ -20,26 +20,34 @@ The Android 1.1.0 test builds use synthetic activity and have no public release.
 
 On an Android 15 x86_64 emulator the first signed candidate upgraded 1.0 in place, with an identical certificate and a matching installed APK checksum. At the welcome screen the process used 0.10 seconds of CPU over 60.08 seconds, ending at 34.9 MiB PSS. In the background it used 0.09 seconds over 60.12 seconds, ending at 34.2 MiB. Those samples do not measure battery drain or a day of tracking.
 
+### Combined and widgets
+
+The [report tests](https://github.com/wrestle-R/HyprTrack/actions/runs/53010681936) passed on a compact Android 10 phone, Android 13 tablet and Android 16 phone. They check shared minutes, partial network coverage, app names that match across devices, the large-text selector, returning from the launcher and dropping an active report after revocation.
+
+The widget suite renders all seven designs from local fixtures and checks the launcher host, screen-reader labels and two copies with independent settings. A separate Android 15 Pixel Launcher session exercised all 16 combinations of 1–4 rows and columns on Screen time, canceling an edit, changing a goal, and starting and finishing a Focus session. The reminder arrived about 50 seconds late during one run. Alarms are inexact.
+
 ### Android to Linux
 
-The [manual test](../../.github/workflows/android-probe.yml) uses a fresh Android 16 emulator and a Linux companion with its LAN listener disabled. It decodes a synthetic desktop QR image, checks the phone identity, reads reports both ways and verifies revocation. The Linux peer can restrict its ICE candidates to force the encrypted Worker relay. Android runs its ordinary transport in both cases.
+The [connection workflow](../../.github/workflows/android-probe.yml) decodes a generated desktop QR image, checks the Android peer’s identity, reads reports both ways, then revokes access. A 22-minute phone history and 23-minute desktop history shared 11 minutes. Both reads returned **34 minutes combined**. The first two replies totaled 532 bytes of JSON. Rechecking unchanged data took 88 bytes. These figures exclude requests, protocol headers and encryption overhead.
 
-The following two runs used commit [ed9d04f](https://github.com/wrestle-R/HyprTrack/commit/ed9d04f64e2c287a7c7e6e383dfd77b2c212c150). Both read the phone report on Linux, retrieved desktop sessions on Android and confirmed revocation.
+| Route | Pairing | Day median / p95 | First combined | Unchanged | Android CPU for 21 day queries |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Local network](https://github.com/wrestle-R/HyprTrack/actions/runs/53009762854) | 1.08 s | 2.89 / 12.89 ms | 10.62 ms | 6.90 ms | 25 ms |
+| [Peer WebRTC](https://github.com/wrestle-R/HyprTrack/actions/runs/53012430022) | 5.10 s | 3.87 / 6.34 ms | 8.68 ms | 8.20 ms | 22 ms |
+| [TURN WebRTC](https://github.com/wrestle-R/HyprTrack/actions/runs/53007800887) | 12.23 s | 16.23 / 20.02 ms | 49.86 ms | 41.41 ms | 37 ms |
+| [Encrypted WebSocket](https://github.com/wrestle-R/HyprTrack/actions/runs/53009012482) | 17.22 s | 27.13 / 35.35 ms | 86.21 ms | 62.98 ms | 42 ms |
 
-| Route | Setup including approval | Median | p95 | Android CPU for 21 requests |
-| --- | ---: | ---: | ---: | ---: |
-| [TURN WebRTC](https://github.com/wrestle-R/HyprTrack/actions/runs/52995135429) | 12.14 s | 16.80 ms | 19.81 ms | 44 ms |
-| [Encrypted Worker fallback](https://github.com/wrestle-R/HyprTrack/actions/runs/52995139677) | 17.69 s | 99.76 ms | 104.67 ms | 51 ms |
-
-Each test made 21 warm requests for a 304-byte day report. Both peers ran on the same GitHub runner and used the public relay infrastructure. Setup excludes camera scanning and time spent waiting for a person to approve pairing. A mobile carrier, different physical devices or a different relay location can change the result.
+Each row used an Android 16 emulator and its Linux host on a fresh GitHub runner. Day timings cover 21 warm requests for a 321-byte report. Combined timings cover one read and one unchanged refresh, including the Android overlap calculation. Pairing excludes camera use and a human approval delay. The local route uses the [emulator’s host alias](https://developer.android.com/studio/run/emulator-networking-address) to reach a loopback listener. Public routes disable that listener. The peer test refuses both relays. The WebSocket case deliberately makes direct ICE candidates unusable. Results can change with radio conditions, network topology and relay location.
 
 ### Embedded Tailscale
+
+The [Android 16 test](https://github.com/wrestle-R/HyprTrack/actions/runs/53010356311) ran two embedded tsnet peers in the app process with off-device packets blocked. A local test authority approved synthetic login challenges. The peers paired in 940 ms. Restarting one peer from its Keystore-protected settings restored its identity and connectivity in 1,231 ms. Revocation stopped both directions. The 21 requests each way used 22 ms of process CPU. Median / p95 was 0.51 / 0.76 ms from the phone and 0.39 / 1.34 ms in reverse. Process PSS rose from 56.2 to 86.3 MiB. That includes both peers, the test authority, a relay and instrumentation. The test authority is absent from production builds.
 
 On Linux, run `sh ci/probe/network.sh` from the Android directory. Each case creates a private network namespace without an internet route. It uses embedded tsnet with an isolated test authority and a tiny synthetic request. The suite confirms pairing, restart with the same identity and revocation. In 21 requests per condition, median / p95 was 73.11 / 73.40 ms with 35 ms delay each way and 2 Mbit/s, 191.04 / 191.24 ms with 90 ms and 512 kbit/s, and 73.00 / 73.32 ms under 35 ms delay and a 2% loss model. These samples test reconnection logic and transport, not a real Tailscale account or mobile carrier.
 
 ### Database size
 
-The [desktop benchmark](../../connect/reports/benchmark.md) used synthetic databases from 10 MiB to 5 GiB. The single-day dashboard response stayed at 1,150 bytes. On 5 GiB the median query took 13.52 ms and p95 took 18.07 ms. The 100 MiB repeat missed the 50 ms target at p95. The benchmark includes both runs and the slower monthly queries.
+The [desktop benchmark](../../connect/reports/benchmark.md) used synthetic databases from 10 MiB to 5 GiB. The current single-day response stayed at 1,167 bytes. At 5 GiB the median query took 9.89 ms and p95 took 10.82 ms. The same test measured 211.07 ms and 216.23 ms for 30 days. Earlier laptop runs missed some latency targets. A year of summaries took 318 ms using Smart storage and 2.49 s with every sample retained. Requesting intervals in shorter date ranges reduced the time to serve 17,263 pairs from 6.02 s to 363 ms before network latency.
 
 ### What still needs hardware
 

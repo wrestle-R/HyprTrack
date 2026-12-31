@@ -209,17 +209,64 @@ internal fun percent(part: Long, total: Long): String {
     })
 }
 
+@Composable private fun SharedTime(range: ReportRange, total: Overlap, series: List<Overlap>?) {
+    val shared = total.simultaneous
+    if (shared == null || total.combined == null || series == null) {
+        Title("Overlap unavailable", 20)
+        Gap(8)
+        Note("Choose a shorter range with detailed activity on both devices, or select one device above.")
+        return
+    }
+    val modes = listOf("Together", "Phone only", "Desktop only")
+    var mode by remember { mutableStateOf(modes.first()) }
+    val colors = deviceColors()
+    val color = when (mode) {
+        "Phone only" -> colors.phone
+        "Desktop only" -> colors.desktop
+        else -> colors.both
+    }
+    Title("Time by device", 21)
+    Gap(4)
+    Note(range.label)
+    Options(modes, mode) { mode = it }
+    Gap(12)
+    key(mode) {
+        val readings = remember(range, series, mode) {
+            series.mapIndexed { i, point ->
+                val value = point.simultaneous?.let {
+                    when (mode) {
+                        "Phone only" -> point.phone - it
+                        "Desktop only" -> point.desktop - it
+                        else -> it
+                    }
+                }
+                if (range.count == 1) Reading(hourWindow(i), hour(i), value)
+                else {
+                    val date = range.from.plusDays(i.toLong())
+                    Reading(date.shortName(), date.shortDate(), value)
+                }
+            }
+        }
+        SeriesChart(readings, "$mode by " + if (range.count == 1) "hour" else "day", color = color)
+        Rule()
+        PairOfMetrics(mode, duration(readings.sumOf { it.amount ?: 0L }), "Combined", duration(total.combined))
+    }
+}
+
 @Composable internal fun Insights(
     s: State, report: Report, range: ReportRange, previous: Report?, priorNote: String?,
     categories: Map<String, Classification>,
     remote: Boolean, wide: Boolean, inspect: (String) -> Unit
 ) {
-    val facts = remember(report, previous, s.today, s.labels, categories) {
-        reportFacts(report, previous, s.today, categories, s::label)
+    val combined = LocalOverlap.current
+    val series = LocalCombinedSeries.current
+    val facts = remember(report, previous, s.today, s.labels, categories, combined, series, range) {
+        if (combined == null) reportFacts(report, previous, s.today, categories, s::label)
+        else combinedFacts(range, combined, series)
     }
     val days = report.days.filter { it.hasUsageReading }
     Split(wide, {
-        Panel {
+        if (combined != null) Panel { SharedTime(range, combined, series) } else Panel {
             Title(if (range.count > 1) "Weekly rhythm" else "Hourly rhythm", 22)
             Gap(4)
             Note(range.label)
@@ -267,7 +314,7 @@ internal fun percent(part: Long, total: Long): String {
             val options = listOfNotNull("Pickups".takeIf { report.pickups != null },
                 "Unlocks".takeIf { report.unlocks != null })
             var metric by remember(options) { mutableStateOf(options.first()) }
-            Title("Screen events", 21)
+            Title(if (combined == null) "Screen events" else "Phone events", 21)
             Options(options, metric) { metric = it }
             val counts = days.mapNotNull { if (metric == "Pickups") it.pickupHours else it.unlockHours }
             if (counts.isNotEmpty()) {

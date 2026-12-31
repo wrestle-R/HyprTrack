@@ -1,8 +1,39 @@
 # Desktop Connect report benchmarks
 
-On December 31, 2026, the same dashboard request returned **1,150 bytes of JSON** on every synthetic history, including the 5 GiB database. At 5 GiB the final local read took 13.52 ms at the median and 18.07 ms at p95. The request and response together took 1,264 bytes including the two Connect frame headers.
+The current one-day dashboard returned **1,167 bytes of JSON** from both the 10 MiB and 5 GiB synthetic histories. The app asks the device that owns the database to run the query. It never copies the SQLite file.
 
-## Local query time
+## Current provider on an isolated Linux machine
+
+The Dec 31, 2026 run used [f95a9d3](https://github.com/wrestle-R/HyprTrack/commit/f95a9d3abba95264ac5b88008c16f4537a392150) on Debian amd64 with four virtual CPUs, Go 1.27.5 and two Go workers. Times below are median / p95 for 21 reads after the first read, in milliseconds. Each dashboard exchange was 1,281 bytes including the request and frame headers. The 10 MiB history has only 11 days of records.
+
+| Target | First day query | Day | Week | 30 days |
+|---|---:|---:|---:|---:|
+| 10 MiB | 11.38 | 9.07 / 9.91 | 47.10 / 48.40 | 74.54 / 77.64 |
+| 100 MiB | 9.47 | 9.07 / 9.95 | 47.99 / 50.98 | 199.91 / 204.53 |
+| 500 MiB | 10.19 | 8.96 / 9.53 | 49.40 / 50.83 | 204.35 / 207.78 |
+| 1 GiB | 10.52 | 10.50 / 13.76 | 50.14 / 50.84 | 202.00 / 207.70 |
+| 5 GiB | 11.01 | 9.89 / 10.82 | 52.20 / 53.20 | 211.07 / 216.23 |
+
+At 5 GiB the process used 10.79 ms of CPU per day query and 222.08 ms per 30-day query. The 30-day reply had 24,907 bytes of JSON. Fast DEFLATE reduced it to 6,538 bytes. The default level took it to 5,841 bytes. The connection leaves small replies uncompressed. Process peak RSS for the sweep was 29.28 MiB.
+
+## A full year on the same machine
+
+The [year test](year_scale_test.go) checks each date and interval against a schedule generated independently of the query. It grows a fresh 375 MiB fixture and then applies the collector’s Smart storage maintenance as of January 1, 2026. These are single runs. Elapsed time includes all pages on the provider, excluding network latency, client decoding and drawing.
+
+| Request for 2025 | Pages | Records | Elapsed | CPU | JSON bytes |
+|---|---:|---:|---:|---:|---:|
+| Keep everything, summaries | 12 | 365 | 2,492 ms | 2,573 ms | 303,294 |
+| Smart storage, summaries | 12 | 365 | 318 ms | 340 ms | 289,497 |
+| All intervals, same year requested on every page | 17 | 17,263 | 6,016 ms | 6,946 ms | 519,242 |
+| All intervals, Android’s shorter date ranges | 19 | 17,263 | 363 ms | 406 ms | 519,391 |
+
+Android divides selections longer than a month into groups of at most 20 days. The desktop then scans only that group for the next interval page. The test checked the same 17,263 start and end pairs in order. Two extra round trips can matter on a slow connection. Smart storage withheld the annual overlap because older intervals had been summarized. It still provided the 365 daily totals and 1,426 detailed intervals for the last 30 days.
+
+The full year of uncompressed history missed the two-second goal even before network and display costs. The Smart storage timing measures the desktop query portion of Wrapped.
+
+## Earlier laptop measurements
+
+The original day report used 1,150 bytes before the provider exposed the difference between missing activity and a recorded zero. The laptop and isolated machine have different hardware and workloads. Their timings do not measure a code change in isolation.
 
 Each cell shows median / p95 in milliseconds for 21 calls after one separately timed warm-up. Each call opens its own read-only SQLite snapshot. Times include parsing, SQL, aggregation, labels and JSON encoding. Compression runs outside the timer. Timeline and intervals measure the first page of a seven-day request.
 
@@ -18,7 +49,7 @@ Each cell shows median / p95 in milliseconds for 21 calls after one separately t
 
 On the first run the dashboard met the 50 ms local target at p95 on all five sizes. **The 30-day query missed 500 ms at both 500 MiB and 1 GiB**, even at the median. The 10 MiB fixture covered only 11 of the 30 days. The machine had other workloads, and timings varied within and between runs. These measurements do not establish that larger histories are faster.
 
-### Repeat with the final provider
+### Repeat after time-zone and cancellation changes
 
 The second sweep included cancellation support and the final time-zone and identifier handling. It generated a new database at the same sizes. The 100 MiB case missed both latency targets at p95. On that size, the 30-day median was under 500 ms. Both runs are shown because machine load varied, so the difference between runs cannot be attributed to the code changes.
 
@@ -68,6 +99,7 @@ Run from the desktop Connect module on Linux with Python 3 and at least 6 GiB fr
 
 ```sh
 GOMAXPROCS=2 go test -mod=readonly -run '^TestScale$' -count=1 -v -timeout=20m ./reports -args -scale
+GOMAXPROCS=2 go test -p 2 -mod=readonly -run '^TestYearScale$' -count=1 -v -timeout=10m ./reports -args -year-scale
 GOMAXPROCS=2 go test -mod=readonly -run '^$' -bench '^BenchmarkWeek$' -benchtime=21x -benchmem -count=1 ./reports
 ```
 

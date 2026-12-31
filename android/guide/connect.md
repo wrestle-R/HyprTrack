@@ -15,7 +15,11 @@ The desktop companion can run at login. The main dashboard can close. An approve
 
 On **Today**, the big number counts each minute once. If you used a laptop for 8 hours, a phone for 3 hours and both for 1 of those hours, the total is 10 hours. The smaller device totals still show all 8 and 3 hours. Tap a bar to see how much of that hour was phone only, both or desktop only. **Reset** brings back the full breakdown. Change the date range for a longer view.
 
-Top apps stays grouped by device. The same app can be active on both screens. Dataflow adds bytes, even during simultaneous use, and flags dates without readings. If either device lacks the intervals needed to check overlap, the dashboard shows each device separately.
+**Insights** splits your time into **Together**, **Phone only** and **Desktop only**. Tap a bar or drag across the chart to read an hour or a day. Each app’s percentage refers to screen time on the device named beside it. If either device lacks the intervals needed to check overlap, you’ll see device totals without a combined estimate.
+
+**Dataflow** adds bytes, even during simultaneous use. It shows how many days each device reported, flags partial totals and distinguishes zero traffic from a missing reading. Choose **This phone** for Wi-Fi and mobile totals. The desktop does not label traffic by those categories.
+
+For **Wrapped**, select **Combined** above the story. When every day has matching detail, calendar comparisons and the exported chart use the same combined time as Today. Otherwise the story labels the sum as device time. An app can be active on both screens. App shares and yearly hour rankings use device time.
 
 ## Inspect an hour or a session
 
@@ -35,7 +39,7 @@ An expiring invitation carries a certificate fingerprint, an ephemeral challenge
 
 Android encrypts the device settings with a Keystore-backed AES-GCM key in app-private, backup-excluded storage. The desktop uses its system keyring. Analytics do not enter that settings file. Queries read local data and send only the requested period. Daily breakdowns include up to 12 apps and 10 network entries, with remaining totals grouped as Other. Remote rankings across many days can therefore be incomplete. The phone’s own history uses its full app breakdown.
 
-**Combined screen time** merges absolute activity intervals and counts the union once. Detailed app breakdowns still show each device’s contribution. If history was summarized, the reported intervals disagree with the totals, or the clocks differ materially, the dashboard withholds the combined duration and overlap. Screen time measures recorded activity. It can include periods when a screen was left on. Two devices with a shared clock error cannot establish absolute accuracy.
+**Combined screen time** merges absolute activity intervals and counts the union once. Android checks each day against the two summaries in the phone’s time zone. For periods over 31 days, the phone requests intervals in groups of at most 20 days to [avoid repeatedly scanning a whole year](../../connect/reports/benchmark.md). If history was summarized, the reported intervals disagree with the totals, or the clocks differ materially, the dashboard withholds the combined duration and overlap. Screen time measures recorded activity. It can include periods when a screen was left on. Two devices with a shared clock error cannot establish absolute accuracy.
 
 The phone drops remote reports when the screen leaves composition or the connection ends. A disconnected desktop view falls back to local history. The companion clears its phone report on disconnect. Network failure detection takes time. A deliberate Wrapped export is the exception to live-only viewing. Widgets, automatic exports and local storage never use remote reports.
 

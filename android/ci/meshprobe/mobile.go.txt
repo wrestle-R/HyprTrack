@@ -1,0 +1,33 @@
+//go:build meshprobe
+
+package mobile
+
+import (
+	"strings"
+
+	"github.com/wrestle-R/HyprTrack/android/connect/engine"
+	"github.com/wrestle-R/HyprTrack/android/connect/mesh"
+)
+
+// The probe has its own factories. Neither normal transport registration nor
+// a caller-supplied control URL is available through this binding.
+type MeshProbe struct{ control *mesh.Probe }
+
+func StartMeshProbe() (*MeshProbe, error) {
+	c, err := mesh.NewProbe()
+	if err != nil {
+		return nil, err
+	}
+	return &MeshProbe{c}, nil
+}
+
+func (p *MeshProbe) Open(host Host, name string, desktop bool) *Node {
+	return &Node{engine.New(host, name, desktop, p.control.Factories())}
+}
+
+func (p *MeshProbe) Approve(challenge string) bool {
+	return strings.HasPrefix(challenge, "https://login.tailscale.com/auth/") && p.control.CompleteAuth(challenge)
+}
+
+func (p *MeshProbe) Nodes() int { return p.control.NumNodes() }
+func (p *MeshProbe) Close()     { p.control.Close() }

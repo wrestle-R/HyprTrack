@@ -1,0 +1,92 @@
+//go:build meshprobe
+
+package mesh
+
+import (
+	"context"
+	"io"
+	"log"
+	"net"
+	"net/http/httptest"
+
+	"github.com/wrestle-R/HyprTrack/android/connect/engine"
+	"tailscale.com/derp/derpserver"
+	"tailscale.com/net/stun"
+	"tailscale.com/tailcfg"
+	"tailscale.com/tstest/integration/testcontrol"
+	"tailscale.com/types/key"
+	"tailscale.com/types/logger"
+)
+
+type Probe struct {
+	*testcontrol.Server
+	close func()
+}
+
+// Like smoke_test.go, but the app process has no testing.TB for stuntest.
+func NewProbe() (*Probe, error) {
+	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		var buf [2048]byte
+		for {
+			n, src, err := udp.ReadFromUDPAddrPort(buf[:])
+			if err != nil {
+				return
+			}
+			if tx, err := stun.ParseBindingRequest(buf[:n]); err == nil {
+				udp.WriteToUDPAddrPort(stun.Response(tx, src), src)
+			}
+		}
+	}()
+
+	// testcontrol also uses the standard logger on some error paths.
+	writer := log.Writer()
+	log.SetOutput(io.Discard)
+	relay := derpserver.New(key.NewNode(), logger.Discard)
+	tls := httptest.NewUnstartedServer(derpserver.Handler(relay))
+	tls.Config.ErrorLog = logger.StdLogger(logger.Discard)
+	tls.StartTLS()
+	const host = "127.0.0.1"
+	control := &testcontrol.Server{
+		Logf: logger.Discard, RequireAuth: true,
+		// Only the shape of the challenge. CompleteAuth consumes it in memory.
+		ExplicitBaseURL: "https://login.tailscale.com",
+		DERPMap: &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{
+			1: {RegionID: 1, RegionCode: "test", Nodes: []*tailcfg.DERPNode{{
+				Name: "n1", RegionID: 1, HostName: host, IPv4: host, IPv6: "none",
+				STUNPort: udp.LocalAddr().(*net.UDPAddr).Port, STUNTestIP: host,
+				DERPPort: tls.Listener.Addr().(*net.TCPAddr).Port, InsecureForTests: true,
+			}}},
+		}},
+	}
+	control.HTTPTestServer = httptest.NewServer(control)
+	return &Probe{control, func() {
+		control.HTTPTestServer.Close()
+		relay.Close()
+		tls.Close()
+		udp.Close()
+		log.SetOutput(writer)
+	}}, nil
+}
+
+func (p *Probe) Close() { p.close() }
+
+func (p *Probe) Factories() map[string]engine.Factory {
+	return map[string]engine.Factory{
+		"local": func(context.Context, engine.Options) (engine.Transport, error) { return disabledLAN{}, nil },
+		"tailscale": func(ctx context.Context, o engine.Options) (engine.Transport, error) {
+			return start(ctx, o, p.HTTPTestServer.URL)
+		},
+	}
+}
+
+type disabledLAN struct{}
+
+func (disabledLAN) Endpoint() string                               { return "" }
+func (disabledLAN) AuthURL() string                                { return "" }
+func (disabledLAN) Accept() (net.Conn, error)                      { return nil, net.ErrClosed }
+func (disabledLAN) Dial(context.Context, string) (net.Conn, error) { return nil, net.ErrClosed }
+func (disabledLAN) Close() error                                   { return nil }
