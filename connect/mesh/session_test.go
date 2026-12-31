@@ -93,7 +93,15 @@ func TestPairedReportsOverEmbeddedNetwork(t *testing.T) {
 	phoneID, computerID := get(p).ID, get(d).ID
 	joined := make(chan string, 1)
 	go func() { joined <- p.Command(string(req)) }()
-	wait("pairing", func() bool { pending := get(d).Pending; return len(pending) == 1 && pending[0].ID == phoneID })
+	wait("pairing", func() bool {
+		select {
+		case <-joined:
+			t.Fatal("pairing ended before desktop confirmation")
+		default:
+		}
+		pending := get(d).Pending
+		return len(pending) == 1 && pending[0].ID == phoneID
+	})
 	if d.Command(`{"op":"accept","id":"`+phoneID+`"}`) != "{}" || <-joined != "{}" {
 		t.Fatal("confirmation failed")
 	}
@@ -138,4 +146,41 @@ func TestPairedReportsOverEmbeddedNetwork(t *testing.T) {
 		t.Fatal("report persisted in settings")
 	}
 	t.Log("Revocation denied further queries. No report marker in either settings snapshot.")
+}
+
+func TestEndpointWait(t *testing.T) {
+	for _, scenario := range []string{"ready", "disabled", "sign-in", "canceled"} {
+		t.Run(scenario, func(t *testing.T) {
+			life, stop := context.WithCancel(t.Context())
+			defer stop()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			tr := &transport{ctx: life, updated: make(chan struct{})}
+			done := make(chan error, 1)
+			go func() { done <- tr.waitForEndpoint(ctx) }()
+			select {
+			case <-done:
+				t.Fatal("connection attempt ended before transition")
+			case <-time.After(20 * time.Millisecond):
+			}
+			switch scenario {
+			case "ready":
+				tr.publish("ts1-1", "")
+			case "disabled":
+				stop()
+			case "sign-in":
+				tr.publish("", "https://login.tailscale.com/auth/fixture")
+			case "canceled":
+				cancel()
+			}
+			select {
+			case err := <-done:
+				if (err == nil) != (scenario == "ready") {
+					t.Fatal("wrong readiness")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("stuck waiting for state")
+			}
+		})
+	}
 }

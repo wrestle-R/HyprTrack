@@ -44,6 +44,7 @@ type transport struct {
 	mu             sync.Mutex
 	server         *tsnet.Server
 	endpoint, auth string
+	updated        chan struct{}
 	streams        map[*stream]struct{}
 	dials          sync.WaitGroup
 }
@@ -88,7 +89,7 @@ func start(ctx context.Context, opts engine.Options, controlURL string) (*transp
 	ctx, cancel := context.WithCancel(ctx)
 	t := &transport{
 		ctx: ctx, cancel: cancel, changed: opts.Changed,
-		done: make(chan struct{}), listening: make(chan struct{}),
+		done: make(chan struct{}), listening: make(chan struct{}), updated: make(chan struct{}),
 		streams: make(map[*stream]struct{}),
 	}
 	go t.run(name+hex.EncodeToString(id[:5]), opts.Desktop, controlURL, state)
@@ -230,6 +231,10 @@ func (t *transport) publish(endpoint, auth string) {
 	t.mu.Lock()
 	changed := t.endpoint != endpoint || t.auth != auth
 	t.endpoint, t.auth = endpoint, auth
+	if changed {
+		close(t.updated)
+		t.updated = make(chan struct{})
+	}
 	t.mu.Unlock()
 	if changed && t.changed != nil {
 		t.changed()
@@ -252,6 +257,41 @@ func endpoint(id tailcfg.NodeID) string {
 	return "ts1-" + strconv.FormatInt(int64(id), 10)
 }
 
+// Login may finish before the node has received its first network map.
+// Wait on state changes only. A pending login, shutdown or expired QR must
+// never leave a goroutine waiting for an address.
+func (t *transport) waitForEndpoint(ctx context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.endpoint != "" {
+		return nil
+	}
+	timeout := time.NewTimer(10 * time.Second)
+	defer timeout.Stop()
+	for t.endpoint == "" {
+		if t.auth != "" {
+			return errUnavailable
+		}
+		updated := t.updated
+		t.mu.Unlock()
+		var err error
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-t.ctx.Done():
+			err = errUnavailable
+		case <-timeout.C:
+			err = errUnavailable
+		case <-updated:
+		}
+		t.mu.Lock()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (t *transport) Dial(ctx context.Context, address string) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -259,6 +299,9 @@ func (t *transport) Dial(ctx context.Context, address string) (net.Conn, error) 
 	id, err := strconv.ParseInt(strings.TrimPrefix(address, "ts1-"), 10, 64)
 	if err != nil || id <= 0 || address != endpoint(tailcfg.NodeID(id)) {
 		return nil, errors.New("invalid Tailscale endpoint")
+	}
+	if err := t.waitForEndpoint(ctx); err != nil {
+		return nil, err
 	}
 	t.mu.Lock()
 	s := t.server
