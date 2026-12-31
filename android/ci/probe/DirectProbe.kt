@@ -1,0 +1,87 @@
+package app.hyprtrack
+
+import android.graphics.BitmapFactory
+import android.os.Debug
+import android.os.Process
+import android.os.SystemClock
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import kotlinx.coroutines.*
+import mobile.Mobile
+import org.json.JSONObject
+import org.junit.Rule
+import org.junit.Test
+import java.time.ZoneId
+
+// Copied into the instrumented build only by the manual Worker check.
+class DirectProbe {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    @Test fun androidToLinux() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.tracker
+        check(BuildConfig.DEBUG && BuildConfig.DIRECT_CONFIGURED)
+        check(InstrumentationRegistry.getArguments().getString("disposable") == "true")
+        ui.waitUntil(15000) { app.state.value.ready && Connect.visible }
+        check(!app.hasUsageAccess() && !app.prefs.getBoolean("setupComplete", false))
+        val image = app.cacheDir.resolve("probe.png")
+        val bitmap = requireNotNull(BitmapFactory.decodeFile(image.path))
+        image.delete()
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        bitmap.recycle()
+        val qr = MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(w,h,pixels)))).text
+        val invite = checkedInvite(qr)
+        check(invite.getString("mode") == "direct" && invite.optString("local").isEmpty())
+        val server = invite.getString("id")
+        check(app.prefs.edit().putBoolean("setupComplete", true).commit())
+        SyntheticHistory.seed(app, 2)
+        runBlocking { app.refresh(force = true) }
+        val storage = PairStorage(app.noBackupFilesDir, "test.hyprtrack.probe")
+        val bridge = PhoneHost(app, storage)
+        val node = Mobile.open(bridge, "Android fixture", false)
+        fun cmd(q: JSONObject) = JSONObject(node.command(q.toString()))
+        fun status() = cmd(operation("status"))
+        val metrics = app.filesDir.resolve("measurements")
+        try {
+            val expected = JSONObject().put("id", status().getString("id"))
+                .put("date", app.state.value.today.minusDays(1).toString())
+                .put("zone", ZoneId.systemDefault().id)
+            app.filesDir.resolve("identity").writeText(expected.toString())
+            val start = SystemClock.elapsedRealtime()
+            check(!cmd(operation("mode").put("mode","direct")).has("error"))
+            check(!cmd(operation("pair").put("qr",qr)).has("error")) { "Direct pairing failed" }
+            val elapsed = SystemClock.elapsedRealtime() - start
+            check(status().getJSONArray("devices").getJSONObject(0).getString("route") == "direct")
+            val request = JSONObject().put("kind","day").put("from","2025-01-05")
+                .put("through","2025-01-05").put("v",1).put("zone","UTC")
+            val query = operation("query",server).put("request",request.toString())
+            var bytes = 0
+            val cpu = Process.getElapsedCpuTime()
+            val samples = List(21) {
+                val before = SystemClock.elapsedRealtimeNanos()
+                val reply = cmd(query)
+                val us = (SystemClock.elapsedRealtimeNanos() - before) / 1000
+                check(reply.getJSONArray("days").getJSONObject(0).getLong("ms") == 23 * MINUTE)
+                check("never transmit" !in reply.toString())
+                bytes = reply.toString().toByteArray().size
+                us
+            }.sorted()
+            val used = Process.getElapsedCpuTime() - cpu
+            val pss = Debug.getPss()
+            metrics.writeText("setup_ms=$elapsed n=21 bytes=$bytes median_us=" + samples[10] +
+                " p95_us=" + samples[19] + " cpu_ms=$used pss_kib=$pss")
+            ui.waitUntil(30000) { !status().getJSONArray("devices").getJSONObject(0).getBoolean("online") }
+            check(cmd(query).has("error"))
+        } finally {
+            node.close()
+            bridge.retire()
+            storage.clear()
+        }
+    }
+}

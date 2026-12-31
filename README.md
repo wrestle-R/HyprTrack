@@ -34,4 +34,4 @@ curl -fsSL https://gethyprtrack.vercel.app/install.sh | HYPRTRACK_ALLOW_UNSIGNED
 
 [Download the Windows installer (.exe)](https://gethyprtrack.vercel.app/windows) or use the [PowerShell command](https://gethyprtrack.vercel.app/docs/windows). The installer is unsigned. Open HyprTrack from Start and turn on **Settings → General → Record at login** when you’re ready. For app downloads and uploads, open **Dataflow → Enable per-app usage** and approve the network helper for this recorder session. Without approval you’ll still see adapter totals.
 
-[Website](https://gethyprtrack.vercel.app) · [Setup and permissions](https://gethyprtrack.vercel.app/docs/collector) · [Background usage](https://gethyprtrack.vercel.app/docs/performance) · [Release files](https://gethyprtrack.vercel.app/releases)
+[Android app](android/) · [Website](https://gethyprtrack.vercel.app) · [Setup and permissions](https://gethyprtrack.vercel.app/docs/collector) · [Background usage](https://gethyprtrack.vercel.app/docs/performance) · [Release files](https://gethyprtrack.vercel.app/releases)

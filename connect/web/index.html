@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>HyprTrack Connect</title>
+  <link rel="icon" href="/hyprtrack.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/dashboard.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap row">
+      <h1><img src="/hyprtrack.svg" alt="" width="36" height="36">HyprTrack Connect</h1>
+      <div id="machine"></div>
+    </div>
+  </header>
+  <main class="wrap">
+    <p id="message" role="alert">Opening Connect…</p>
+    <div id="setup" hidden>
+      <section aria-labelledby="method">
+        <h2 id="method">Connection</h2>
+        <fieldset id="methods" aria-labelledby="method">
+          <label>
+            <input type="radio" name="mode" value="off">
+            <span><strong>Off</strong>Stop sharing and keep paired devices.</span>
+          </label>
+          <label>
+            <input type="radio" name="mode" value="local">
+            <span><strong>Local network only</strong>Use the same Wi-Fi or hotspot. No external services.</span>
+          </label>
+          <label>
+            <input type="radio" name="mode" value="direct">
+            <span><strong>Direct internet</strong>Use local Wi-Fi when possible. A signaling service helps devices find each other over the internet.<span id="directNote" hidden>This build has no signaling service.</span></span>
+          </label>
+          <label>
+            <input type="radio" name="mode" value="tailscale">
+            <span><strong>Embedded Tailscale</strong>Sign in on both devices to use the same private Tailscale network away from home.<span id="meshNote" hidden>This build has no Tailscale support.</span></span>
+          </label>
+        </fieldset>
+        <a id="auth" target="_blank" rel="noreferrer noopener" hidden>Sign in to Tailscale</a>
+        <label class="startup">
+          <input id="login" type="checkbox">
+          <span><strong>Start Connect at login</strong><span id="loginNote">Only runs when a connection mode is on.</span></span>
+        </label>
+        <details>
+          <summary>What can other devices see?</summary>
+          <p>Paired phones can read your desktop activity and network totals while this computer is awake, even when locked. Closing this page or HyprTrack keeps sharing on. Choose Off to stop.</p>
+          <p>Local discovery uses your network. Direct internet and Tailscale services may see device addresses and connection times. Reports travel encrypted and stay in memory on the viewing device.</p>
+        </details>
+      </section>
+      <section aria-labelledby="paired">
+        <div class="row">
+          <h2 id="paired">Connected devices</h2>
+          <button id="invite" class="primary" disabled>Pair a phone</button>
+        </div>
+        <div id="pending" aria-live="polite"></div>
+        <div id="pair" hidden>
+          <div class="scan">
+            <img id="code" alt="One-time pairing code">
+            <div>
+              <h3>Scan with HyprTrack</h3>
+              <p>In HyprTrack on your phone, open Settings and choose Connected devices. Select the same mode, scan the code and confirm the phone here.</p>
+              <strong id="expiry"></strong>
+            </div>
+          </div>
+        </div>
+        <div id="empty">
+          <svg viewBox="0 0 176 90" width="176" height="90" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="12" width="94" height="59" rx="7"/>
+            <path d="M2 77h108M143 69h8"/>
+            <rect x="127" y="12" width="40" height="65" rx="7"/>
+            <path class="pulse" d="M31 44h18l7-16 9 30 6-14h15m8 0h4m8 0h4m8 0h4m8 0h4m8 0h6"/>
+          </svg>
+          <h3>No paired phones</h3>
+          <p id="hint"></p>
+        </div>
+        <div id="devices"></div>
+        <div id="bulk" class="actions" hidden>
+          <button id="pauseAll">Disconnect all</button>
+          <button id="revokeAll" class="danger">Revoke all</button>
+        </div>
+        <p class="note">While this computer is awake, paired phones can read reports even if the screen is locked. Choose Off to stop sharing.</p>
+      </section>
+    </div>
+    <section id="view" hidden aria-labelledby="phone">
+      <button id="back">Back to devices</button>
+      <div class="row title">
+        <h2 id="phone" tabindex="-1"></h2>
+        <div class="actions">
+          <select id="range" aria-label="Phone report period">
+            <option value="1">Day</option>
+            <option value="7">7 days</option>
+            <option value="30">30 days</option>
+          </select>
+          <input id="date" type="date" aria-label="Last day">
+          <button id="today">Today</button>
+        </div>
+      </div>
+      <p id="availability" role="status"></p>
+      <div id="report"></div>
+    </section>
+    <dialog id="dialog">
+      <form id="edit" autocomplete="off">
+        <h2 id="dialogTitle"></h2>
+        <p id="question"></p>
+        <input id="name" type="text" maxlength="64" aria-label="Device name" autocomplete="off" spellcheck="false">
+        <div class="actions">
+          <button type="button" id="cancel">Cancel</button>
+          <button type="submit" id="confirm"></button>
+        </div>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

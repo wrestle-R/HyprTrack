@@ -1,0 +1,151 @@
+// Run only in the disposable, manually triggered Android connection test.
+// The runner transfers a QR image and the expected public phone identity.
+// Reports in both directions must go over the selected network connection.
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"time"
+
+	qr "github.com/skip2/go-qrcode"
+	"github.com/wrestle-R/HyprTrack/android/connect/direct"
+	"github.com/wrestle-R/HyprTrack/android/connect/engine"
+	"github.com/wrestle-R/HyprTrack/connect/reports"
+)
+
+type desktop struct{ path string }
+
+func (h desktop) Load() []byte          { return nil }
+func (h desktop) Save([]byte)           {}
+func (h desktop) Changed()              {}
+func (h desktop) Query(q string) string { return reports.Query(h.path, q) }
+
+// No LAN listener or discovery. The public service must actually be used.
+type offline struct{}
+
+func (offline) Endpoint() string                               { return "" }
+func (offline) AuthURL() string                                { return "" }
+func (offline) Accept() (net.Conn, error)                      { return nil, net.ErrClosed }
+func (offline) Dial(context.Context, string) (net.Conn, error) { return nil, net.ErrClosed }
+func (offline) Close() error                                   { return nil }
+
+type transport struct{ engine.AuthorizedTransport }
+
+func (t transport) Accept() (net.Conn, error) {
+	c, err := t.AuthorizedTransport.Accept()
+	if err == nil {
+		switch c.LocalAddr().Network() {
+		case "pipe":
+			fmt.Println("Encrypted Worker relay accepted")
+		case "webrtc":
+			if os.Getenv("PROBE_PATH") == "relay" {
+				panic("relay was required")
+			}
+			fmt.Println("WebRTC DataChannel accepted")
+		default:
+			c.Close()
+			return nil, errors.New("unexpected stream")
+		}
+	}
+	return c, err
+}
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+func wait(label string, limit time.Duration, ready func() bool) {
+	end := time.Now().Add(limit)
+	for time.Now().Before(end) {
+		if ready() {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	panic("Timed out waiting for " + label)
+}
+func main() {
+	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("HYPRTRACK_SIGNAL_URL") != "https://hyprtrack-connect.vidyoyo.workers.dev" {
+		panic("manual probe only")
+	}
+	direct.SignalURL = os.Getenv("HYPRTRACK_SIGNAL_URL")
+	dir := os.Args[1]
+	path := filepath.Join(dir, "fixture.db")
+	db, err := sql.Open("sqlite", path)
+	check(err)
+	for _, schema := range []string{"../collector/network-schema.sql", "reports/testdata/desktop.sql"} {
+		b, err := os.ReadFile(schema)
+		check(err)
+		_, err = db.Exec(string(b))
+		check(err)
+	}
+	_, err = db.Exec("INSERT INTO activity_samples(sampled_at,ended_at,app_class,window_title,window_full) VALUES('2025-01-05T08:00:00Z','2025-01-05T08:23:00Z','editor','never transmit','never transmit')")
+	check(err)
+	check(db.Close())
+	node := engine.New(desktop{path}, "Linux fixture", true, map[string]engine.Factory{
+		"local": func(context.Context, engine.Options) (engine.Transport, error) { return offline{}, nil },
+		"direct": func(ctx context.Context, o engine.Options) (engine.Transport, error) {
+			t, err := direct.Start(ctx, o)
+			if err != nil {
+				return nil, err
+			}
+			return transport{t.(engine.AuthorizedTransport)}, nil
+		},
+	})
+	defer node.Close()
+	command := func(op, id, request string) string {
+		b, _ := json.Marshal(map[string]string{"op": op, "id": id, "request": request})
+		return node.Command(string(b))
+	}
+	b, _ := json.Marshal(map[string]string{"op": "mode", "mode": "direct"})
+	if node.Command(string(b)) != "{}" {
+		panic("direct unavailable")
+	}
+	var invitation struct{ QR string }
+	wait("Worker", 30*time.Second, func() bool {
+		return json.Unmarshal([]byte(command("invite", "", "")), &invitation) == nil && invitation.QR != ""
+	})
+	check(qr.WriteFile(invitation.QR, qr.Medium, 1000, filepath.Join(dir, "qr.png")))
+	check(os.Rename(filepath.Join(dir, "qr.png"), filepath.Join(dir, "scan.png")))
+	var expected struct{ ID, Date, Zone string }
+	wait("Android identity", 55*time.Second, func() bool {
+		data, err := os.ReadFile(filepath.Join(dir, "identity"))
+		return err == nil && json.Unmarshal(data, &expected) == nil && regexp.MustCompile("^[A-Za-z0-9_-]{43}$").MatchString(expected.ID)
+	})
+	wait("pinned Android handshake", 55*time.Second, func() bool {
+		var s struct{ Pending []struct{ ID string } }
+		return json.Unmarshal([]byte(command("status", "", "")), &s) == nil && len(s.Pending) == 1 && s.Pending[0].ID == expected.ID
+	})
+	if command("accept", expected.ID, "") != "{}" {
+		panic("approval failed")
+	}
+	fmt.Println("Accepted the expected phone")
+	request, _ := json.Marshal(map[string]any{"v": 1, "kind": "day", "from": expected.Date, "through": expected.Date, "zone": expected.Zone})
+	wait("phone report", 20*time.Second, func() bool {
+		var result struct{ Days []struct{ MS int64 } }
+		return json.Unmarshal([]byte(command("query", expected.ID, string(request))), &result) == nil && len(result.Days) == 1 && result.Days[0].MS > 0
+	})
+	fmt.Println("Android report read on Linux")
+	wait("end of Android measurements", 60*time.Second, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "complete"))
+		return err == nil
+	})
+	if command("revoke", expected.ID, "") != "{}" {
+		panic("revoke failed")
+	}
+	var result struct{ Error string }
+	check(json.Unmarshal([]byte(command("query", expected.ID, string(request))), &result))
+	if result.Error == "" {
+		panic("revoked phone still accessible")
+	}
+	fmt.Println("Revocation verified")
+}

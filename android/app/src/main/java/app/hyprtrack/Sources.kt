@@ -24,7 +24,9 @@ fun Context.appLabels(): Map<String, String> {
 }
 
 fun Context.readUsage(date: LocalDate, zone: ZoneId, end: Long, floor: Long): Day? {
-    val start = maxOf(date.start(zone) - 12 * 60 * MINUTE, floor)
+    // Look back far enough to capture the owner and lock state at midnight.
+    // No package name or activity from before an erase boundary is consulted.
+    val start = maxOf(date.start(zone) - 24 * 60 * MINUTE, floor)
     if (start >= end) return null
     val data = getSystemService(UsageStatsManager::class.java).queryEvents(start, end) ?: return null
     return usage(date, zone, end, sequence {
@@ -33,27 +35,29 @@ fun Context.readUsage(date: LocalDate, zone: ZoneId, end: Long, floor: Long): Da
             val change = when (item.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> Change.OPEN
                 UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> Change.CLOSE
-                UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.KEYGUARD_SHOWN -> Change.LOCK
-                UsageEvents.Event.SCREEN_INTERACTIVE, UsageEvents.Event.KEYGUARD_HIDDEN -> Change.UNLOCK
-                UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP -> Change.RESET
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE -> Change.SLEEP
+                UsageEvents.Event.SCREEN_INTERACTIVE -> Change.WAKE
+                UsageEvents.Event.KEYGUARD_SHOWN -> Change.GUARD
+                UsageEvents.Event.KEYGUARD_HIDDEN -> Change.HIDDEN
+                UsageEvents.Event.DEVICE_SHUTDOWN -> Change.SHUTDOWN
+                UsageEvents.Event.DEVICE_STARTUP -> Change.STARTUP
                 else -> continue
             }
             if (item.timeStamp >= start) yield(Event(item.timeStamp, change, item.packageName.orEmpty(), item.className.orEmpty()))
         }
-    })
+    }, floor)
 }
 
-// Only query public aggregate counters. Never identify a SIM, interface or endpoint.
+// Summary buckets cover one UID and state. Group the contributions once per
+// transport. Never count a shared UID for each installed package behind it.
 fun Context.readNetwork(start: Long, end: Long): NetworkDay? {
     if (end <= start) return null
-    val totals = mutableMapOf<String, Transfer>()
     val ids = mutableMapOf<Int, String>()
-    var observed = 0
     val stats = getSystemService(NetworkStatsManager::class.java)
-    for ((mask, type) in listOf(1 to ConnectivityManager.TYPE_WIFI, 2 to ConnectivityManager.TYPE_MOBILE)) {
+    fun read(type: Int): Map<String, Transfer>? {
         val data = mutableMapOf<String, Transfer>()
         try {
-            val query = stats.querySummary(type, null, start, end) ?: continue
+            val query = stats.querySummary(type, null, start, end) ?: return null
             query.use {
                 val b = NetworkStats.Bucket()
                 while (it.getNextBucket(b)) {
@@ -62,14 +66,23 @@ fun Context.readNetwork(start: Long, end: Long): NetworkDay? {
                         val packages = packageManager.getPackagesForUid(b.uid)
                         packages?.singleOrNull() ?: if (packages.isNullOrEmpty()) "#other" else "#shared"
                     }
-                    data[key] = (data[key] ?: Transfer()) + Transfer(b.rxBytes.coerceAtLeast(0), b.txBytes.coerceAtLeast(0))
+                    val item = Transfer(b.rxBytes.coerceAtLeast(0), b.txBytes.coerceAtLeast(0))
+                    data[key] = (data[key] ?: Transfer()) + item
                 }
             }
-            data.forEach { (id, bytes) -> totals[id] = (totals[id] ?: Transfer()) + bytes }
-            observed = observed or mask
+            return data
+        } catch (_: SecurityException) {
+            return null
+        } catch (_: android.os.RemoteException) {
+            return null
         } catch (_: RuntimeException) {
-            // Android distributions and carrier policies vary by transport.
+            // Some devices expose only one of these transports.
+            return null
         }
     }
-    return if (observed == 0) null else NetworkDay(observed, totals)
+    val wifi = read(ConnectivityManager.TYPE_WIFI)
+    val mobile = read(ConnectivityManager.TYPE_MOBILE)
+    if (wifi == null && mobile == null) return null
+    val mask = (if (wifi != null) 1 else 0) or (if (mobile != null) 2 else 0)
+    return NetworkDay(mask, listOfNotNull(wifi, mobile).combined(), wifi, mobile, start, end)
 }
