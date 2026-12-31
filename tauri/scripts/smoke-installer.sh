@@ -3,20 +3,9 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_OS:-} == Linux ]] || exit 2
 cd "$(dirname "$0")/../.."
+source tauri/scripts/smoke-home.sh
 scratch=$(mktemp -d)
-cleanup() {
-  # The session bus exits before the document portal releases its FUSE mount.
-  # Never descend into the mount. Surface a persistent leak as a failed check.
-  for delay in 0.1 0.2 0.5 1 2 3; do
-    if ! mountpoint -q "$scratch/runtime/doc" &&
-       rm -rf --one-file-system -- "$scratch" 2>/dev/null; then
-      return
-    fi
-    sleep "$delay"
-  done
-  rm -rf --one-file-system -- "$scratch"
-}
-trap cleanup EXIT
+trap 'cleanup_smoke_home "$scratch"' EXIT
 mkdir -p "$scratch/home" "$scratch/runtime"
 chmod 700 "$scratch/runtime"
 env -i PATH="/usr/bin:/bin" HOME="$scratch/home" XDG_RUNTIME_DIR="$scratch/runtime" \

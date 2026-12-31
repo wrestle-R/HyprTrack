@@ -22,8 +22,9 @@ app_bin="$(readlink -f -- "$1")"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 collector_src="$(cd -- "$script_dir/../../collector" && pwd)"
 
+source "$script_dir/smoke-home.sh"
 temp="$(mktemp -d)"
-trap 'rm -rf -- "$temp"' EXIT
+trap 'cleanup_smoke_home "$temp"' EXIT
 
 home_dir="$temp/home"
 runtime_dir="$temp/runtime"
