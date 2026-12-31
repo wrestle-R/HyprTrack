@@ -146,6 +146,9 @@ class JourneysTest {
                 }
             }
             if (!moved) break
+            // ScrollBy can enqueue a coroutine before the list requests
+            // layout. Give that work a frame before reading bounds again.
+            ui.mainClock.advanceTimeByFrame()
             ui.waitForIdle()
         }
         node.assertIsDisplayed().assertIsEnabled().performClick()
@@ -264,10 +267,16 @@ class JourneysTest {
     private fun activityList() = ui.onNode(hasScrollToIndexAction() and
         SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
 
+    private fun scrollActivityTo(index: Int) {
+        activityList().performScrollToIndex(index)
+        ui.mainClock.advanceTimeByFrame()
+        ui.waitForIdle()
+    }
+
     private fun openNotes() {
         show("Find an app")
         val notes = hasText("Field Notes") and hasClickAction()
-        if (!exists(notes)) activityList().performScrollToIndex(1)
+        if (!exists(notes)) scrollActivityTo(1)
         tap(notes)
         show("Total usage")
         show("14") // Two Field Notes sessions per day in the selected week.
@@ -276,12 +285,12 @@ class JourneysTest {
     private fun timeline(capture: (String) -> Unit = {}) {
         tap("Timeline")
         val chart = hasContentDescription("Filter sessions by hour")
-        if (!exists(chart)) activityList().performScrollToIndex(1)
+        if (!exists(chart)) scrollActivityTo(1)
         find(chart).performSemanticsAction(SemanticsActions.SetProgress) { it(9f) }
         show("Show all hours")
         capture("10b-timeline")
         tap("Show all hours")
-        activityList().performScrollToIndex(0)
+        scrollActivityTo(0)
         tap("Apps")
     }
 

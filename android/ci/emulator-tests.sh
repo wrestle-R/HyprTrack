@@ -21,6 +21,42 @@ if [[ "$api" == 37 ]]; then
 fi
 adb install packages/debug/app-debug.apk
 adb install packages/androidTest/debug/app-debug-androidTest.apk
+
+# Android can report success before it finishes stopping the instrumented
+# process. The next method needs its own process. Never replay a failed test.
+await_test_exit() {
+    timeout -k 2 10 adb shell '
+        command -v pidof >/dev/null || exit 1
+        previous=$(pidof app.hyprtrack)
+        [ -n "$previous" ] || exit 0
+        n=0
+        while [ "$n" -lt 50 ]; do
+            sleep 0.1
+            [ "$(pidof app.hyprtrack)" = "$previous" ] || exit 0
+            n=$((n+1))
+        done
+        exit 1'
+}
+
+test_diagnostics() {
+    local target="$1"
+    timeout -k 2 10 adb logcat -b crash -b main -d -s AndroidRuntime:E libc:F DEBUG:F HTJourney:I HTWidgetHost:I \
+        AppWidgetHostView:W GlanceAppWidget:W | tail -180 > "evidence/$target-error.log" || true
+    # Keep exception types, process events and OS exit reasons only. A crash
+    # before JUnit starts can leave the instrumentation output empty.
+    {
+        timeout -k 2 10 adb logcat -d -v raw -s TestRunner:E ComposeInternal:E \
+            | grep -Eo '([a-zA-Z0-9_$]+\.)+[a-zA-Z0-9_$]+(Exception|Error)' | tail -12 || true
+        timeout -k 2 10 adb logcat -d -b events -s am_crash am_kill am_anr am_proc_died am_proc_start \
+            | grep -F 'app.hyprtrack,' | grep -Eo 'am_(crash|kill|anr|proc_died|proc_start)[[:space:]]*: \[[0-9]+,[0-9]+' \
+            | tail -12 || true
+        if [[ "$api" -ge 30 ]]; then
+            timeout -k 2 10 adb shell dumpsys activity exit-info app.hyprtrack \
+                | grep -Eo '(pid|status|reason|subreason)=[0-9]+( \([ A-Z_0-9-]+\))?' | head -24 || true
+        fi
+    } > "evidence/$target-process.txt"
+}
+
 run_test() {
     local target="$1"
     echo "Running $target"
@@ -29,9 +65,13 @@ run_test() {
     if ! timeout -k 10 180 adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" \
         app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "evidence/$target.log" ||
         ! grep -Eq '^OK \([1-9][0-9]* tests?\)$' "evidence/$target.log"; then
-        adb logcat -b crash -b main -d -s AndroidRuntime:E libc:F DEBUG:F HTJourney:I HTWidgetHost:I \
-            AppWidgetHostView:W GlanceAppWidget:W | tail -180 > "evidence/$target-error.log" || true
+        test_diagnostics "$target"
         echo "Instrumentation did not pass for $target" >&2
+        return 1
+    fi
+    if ! await_test_exit; then
+        test_diagnostics "$target"
+        echo "Test process did not exit cleanly after $target" >&2
         return 1
     fi
 }
