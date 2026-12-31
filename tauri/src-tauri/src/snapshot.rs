@@ -1,4 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
+#[cfg(target_os = "linux")]
 use gtk::gdk_pixbuf::{prelude::PixbufLoaderExt, PixbufLoader};
 use std::io::Write;
 use tauri::Manager;
@@ -19,6 +20,7 @@ fn decode(payload: &str) -> Result<Vec<u8>, String> {
     Ok(png)
 }
 
+#[cfg(target_os = "linux")]
 // GTK clipboard ownership must be acquired on the window thread.
 #[tauri::command]
 pub fn copy_snapshot(payload: String) -> Result<(), String> {
@@ -30,6 +32,22 @@ pub fn copy_snapshot(payload: String) -> Result<(), String> {
     let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
     clipboard.set_image(&image);
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn copy_snapshot(payload: String) -> Result<(), String> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG};
+    use objc2_foundation::NSData;
+    let image = NSData::with_bytes(&decode(&payload)?);
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    // SAFETY: AppKit exports this immutable PNG type on all supported systems.
+    if board.setData_forType(Some(&image), unsafe { NSPasteboardTypePNG }) {
+        Ok(())
+    } else {
+        Err("The pasteboard could not accept the snapshot.".into())
+    }
 }
 
 #[tauri::command]

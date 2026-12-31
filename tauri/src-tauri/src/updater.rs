@@ -24,7 +24,7 @@ pub struct AppInfo {
 fn runtime_info() -> AppInfo {
     AppInfo {
         version: env!("CARGO_PKG_VERSION"),
-        update_supported: std::env::var_os("APPIMAGE").is_some(),
+        update_supported: cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some(),
         has_existing_activity: false,
     }
 }
@@ -200,6 +200,7 @@ mod tests {
             .unwrap();
         let updater = app
             .updater_builder()
+            .target("linux-x86_64")
             .executable_path(&target)
             .timeout(Duration::from_secs(5))
             .build()

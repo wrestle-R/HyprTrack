@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "targets": ["app"],
+    "macOS": { "minimumSystemVersion": "13.0" },
+    "shortDescription": "Local screen time and network usage for macOS",
+    "longDescription": "Track foreground apps and process traffic in your own SQLite database."
+  }
+}

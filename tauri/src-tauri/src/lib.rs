@@ -1,5 +1,8 @@
 mod analytics;
+#[cfg(target_os = "linux")]
 mod desktop_integration;
+#[cfg(target_os = "macos")]
+mod mac_login;
 mod network;
 mod snapshot;
 mod storage;
@@ -12,6 +15,7 @@ use analytics::{
     read_activity, read_applications, read_insights, read_overview, ActivityData, ApplicationsData,
     InsightsData, MappingRule, OverviewData,
 };
+#[cfg(target_os = "linux")]
 use desktop_integration::configure_appimage_desktop_integration;
 use storage::{prepare_database, MigrationResult};
 use tauri::{
@@ -20,14 +24,18 @@ use tauri::{
     AppHandle, Emitter, Manager, State, WindowEvent,
 };
 
+#[cfg(target_os = "linux")]
 const COLLECTOR_SCRIPT_BYTES: &[u8] = include_bytes!("../../../collector/hyprtrack-monitor.py");
+#[cfg(target_os = "linux")]
 const COLLECTOR_SCRIPT_NAME: &str = "hyprtrack-monitor.py";
 const COLLECTOR_DATABASE_NAME: &str = "hyprtrack.db";
+#[cfg(target_os = "linux")]
 macro_rules! companion {
     ($name:literal) => {
         ($name, include_bytes!(concat!("../../../collector/", $name)))
     };
 }
+#[cfg(target_os = "linux")]
 const COLLECTOR_COMPANIONS: &[(&str, &[u8])] = &[
     companion!("hyprtrack_network.py"),
     companion!("network-schema.sql"),
@@ -198,6 +206,7 @@ struct TrayAvailable;
 
 // libappindicator panics if it cannot load its shared library. Only try
 // building a tray when the desktop can actually display one.
+#[cfg(target_os = "linux")]
 fn supports_tray() -> bool {
     use gtk::{gio, glib::variant::ToVariant};
     let has_host = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
@@ -228,6 +237,11 @@ fn supports_tray() -> bool {
             })
 }
 
+#[cfg(target_os = "macos")]
+fn supports_tray() -> bool {
+    true
+}
+
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show window", true, None::<&str>)?;
     let hide = MenuItem::with_id(app, "hide", "Hide window", true, None::<&str>)?;
@@ -254,6 +268,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn old_app_data_database_candidate() -> Option<PathBuf> {
+    None
+}
+
 fn home_dir() -> Result<PathBuf, String> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -261,18 +280,25 @@ fn home_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| "HOME is unavailable; cannot resolve HyprTrack paths.".to_string())
 }
 
+#[cfg(target_os = "linux")]
 fn collector_dir() -> Result<PathBuf, String> {
     Ok(home_dir()?.join(".local/bin/hyprtrack/collector"))
 }
 
+#[cfg(target_os = "linux")]
 fn collector_script_path() -> Result<PathBuf, String> {
     Ok(collector_dir()?.join(COLLECTOR_SCRIPT_NAME))
 }
 
 fn collector_database_path() -> Result<PathBuf, String> {
-    Ok(collector_dir()?.join(COLLECTOR_DATABASE_NAME))
+    #[cfg(target_os = "macos")]
+    let root = home_dir()?.join("Library/Application Support/com.hyprtrack.desktop");
+    #[cfg(target_os = "linux")]
+    let root = collector_dir()?;
+    Ok(root.join(COLLECTOR_DATABASE_NAME))
 }
 
+#[cfg(target_os = "linux")]
 fn old_app_data_database_candidate() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("HYPRTRACK_LEGACY_DB").map(PathBuf::from) {
         return path.is_file().then_some(path);
@@ -286,6 +312,7 @@ fn old_app_data_database_candidate() -> Option<PathBuf> {
     candidate.is_file().then_some(candidate)
 }
 
+#[cfg(target_os = "linux")]
 fn install_collector_script() -> Result<PathBuf, String> {
     let script_path = collector_script_path()?;
     let Some(parent) = script_path.parent() else {
@@ -345,16 +372,18 @@ pub fn run() {
                 "HyprTrack Desktop v{} is running.",
                 env!("CARGO_PKG_VERSION")
             );
-            if let Err(error) = configure_appimage_desktop_integration() {
-                eprintln!("HyprTrack could not install its application launcher: {error}");
+            #[cfg(target_os = "linux")]
+            {
+                if let Err(error) = configure_appimage_desktop_integration() {
+                    eprintln!("HyprTrack could not install its application launcher: {error}");
+                }
+
+                let collector_script = install_collector_script().map_err(std::io::Error::other)?;
+                eprintln!(
+                    "HyprTrack collector script is available at {}.",
+                    collector_script.display()
+                );
             }
-
-            let collector_script = install_collector_script().map_err(std::io::Error::other)?;
-            eprintln!(
-                "HyprTrack collector script is available at {}.",
-                collector_script.display()
-            );
-
             let database_path = collector_database_path().map_err(std::io::Error::other)?;
             let migration =
                 prepare_database(&database_path, old_app_data_database_candidate().as_deref())
@@ -381,6 +410,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            mac_login::mac_login,
             get_wrapped,
             snapshot::copy_snapshot,
             snapshot::save_snapshot,
@@ -399,5 +430,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building HyprTrack Desktop");
 
-    app.run(|_, _| {});
+    app.run(|_app, _event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = _event {
+            show_main_window_impl(_app);
+        }
+    });
 }

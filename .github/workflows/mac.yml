@@ -1,0 +1,59 @@
+name: Mac integration
+on:
+  push:
+    branches: [main, "mac-*-tests"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tauri/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri/src-tauri
+      - name: Install test dependencies
+        run: |
+          python3 -m pip install pyinstaller==6.16.0 pyobjc-framework-Cocoa==11.1 pyobjc-framework-Quartz==11.1 pyobjc-framework-ApplicationServices==11.1
+          npm ci --prefix tauri
+      - name: Exercise native desktop readers
+        run: |
+          PYTHONPATH=collector python3 - <<'PY'
+          import macos, subprocess
+          print("Foreground available", bool(macos.read_focus()))
+          data = subprocess.check_output(["/usr/bin/nettop", "-n", "-P", "-x", "-L", "1", "-J", "bytes_in,bytes_out"], text=True, timeout=10)
+          print("Counter headers", data.splitlines()[0])
+          print("Parsed processes", len(macos.counters(data)))
+          PY
+      - run: cargo test --locked --manifest-path tauri/src-tauri/Cargo.toml
+      - name: Package and exercise login
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: bash tauri/scripts/ci-mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HyprTrack-Mac-CI-${{ runner.arch }}
+          path: ${{ runner.temp }}/HyprTrack.zip
+          if-no-files-found: error
+          retention-days: 3

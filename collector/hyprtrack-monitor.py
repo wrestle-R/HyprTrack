@@ -17,7 +17,8 @@ from pathlib import Path
 from threading import Event, Thread
 
 
-DEFAULT_DATABASE = Path(__file__).resolve().with_name("hyprtrack.db")
+DEFAULT_DATABASE = (Path.home() / "Library/Application Support/com.hyprtrack.desktop/hyprtrack.db"
+                    if sys.platform == "darwin" else Path(__file__).resolve().with_name("hyprtrack.db"))
 CHECKPOINT_INTERVAL = 15
 MAX_RECONNECT_DELAY = 5.0
 SUSPEND_GAP_SECONDS = 5.0
@@ -922,7 +923,8 @@ def _run(
             # Linux niceness is per thread. Only the network worker and its
             # capture child yield priority when the desktop is busy.
             with contextlib.suppress(OSError):
-                os.nice(4)
+                if sys.platform != "darwin":
+                    os.nice(4)
             run_network_worker(db_path, stop_event)
 
         network_worker = Thread(
@@ -941,7 +943,10 @@ def _run(
                 if checkpoint_interrupted:
                     tracker.interrupt()
                     checkpoint_interrupted = False
-                if backend == "hyprland":
+                if backend == "macos":
+                    import macos
+                    macos.listen(tracker, stop_event, checkpoint_interval, clock)
+                elif backend == "hyprland":
                     listen_for_events(tracker, stop_event, checkpoint_interval, clock)
                 else:
                     from linux_focus import listen
@@ -992,7 +997,7 @@ def parse_args():
     from linux_focus import BACKENDS
 
     parser = argparse.ArgumentParser(
-        description="Record active Linux windows in the HyprTrack SQLite database."
+        description="Record active desktop windows in the HyprTrack SQLite database."
     )
     parser.add_argument(
         "--db",
@@ -1005,7 +1010,11 @@ def parse_args():
         action="store_true",
         help="Record one sample and exit.",
     )
-    parser.add_argument("--backend", choices=("auto", *BACKENDS), default="auto")
+    if sys.platform == "darwin":
+        parser.add_argument("--login", choices=("enable", "disable", "status"))
+        parser.set_defaults(backend="macos")
+    else:
+        parser.add_argument("--backend", choices=("auto", *BACKENDS), default="auto")
     parser.add_argument("--diagnose", action="store_true", help="Print backend and test focus without writing history or printing titles.")
     return parser.parse_args()
 
@@ -1014,6 +1023,20 @@ def main() -> int:
     # The long-running desktop collector starts without command-line options.
     args = parse_args() if len(sys.argv) > 1 else None
     try:
+        if sys.platform == "darwin":
+            import macos
+            if args and args.login:
+                print(macos.login(args.login))
+                return 0
+            if args and (args.diagnose or args.once):
+                value = macos.read_focus()
+                if args.diagnose:
+                    print("Backend: macos. Focus available." if value else "No focus. Check the desktop session.")
+                    return 0 if value else 1
+                return 0 if value and record_sample(args.db, lambda: value[1:]) else 1
+            os.umask(0o077)
+            run(args.db if args else DEFAULT_DATABASE, backend="macos")
+            return 0
         if not args and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
             run(DEFAULT_DATABASE)
             return 0

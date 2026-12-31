@@ -1,3 +1,4 @@
+import { isMac } from "./mac-recording"
 import { memo, useDeferredValue, useEffect, useId, useMemo, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowDown01Icon, ArrowUp01Icon, InternetIcon } from "@hugeicons/core-free-icons"
@@ -72,7 +73,10 @@ export const DataflowPage = memo(function DataflowPage({ range, refreshVersion }
 
     <TransferChart data={data} series={series} setSeries={setSeries} measured={measured} />
 
-    {data.health.state !== "recording" ? <details className="panel dataflow-setup" open={data.health.state === "setup_required"}>
+    {data.health.state !== "recording" && isMac ? <div className="panel dataflow-setup">
+      <p>Turn on Record at login in Settings → General. macOS reports process traffic with nettop. Very short connections may be missed.</p>
+      {data.health.state === "error" && <p>{data.health.detail}</p>}
+    </div> : data.health.state !== "recording" ? <details className="panel dataflow-setup" open={data.health.state === "setup_required"}>
       <summary>Get Dataflow recording <span>One setup, then your usual collector command.</span></summary>
       <p>{data.health.detail}</p><p>Launch the updated HyprTrack app once to export the collector files. Install NetHogs with TCP and UDP support, ACL tools and setcap from your distribution. The setup script grants a private NetHogs copy capture permissions for your user.</p>
       <pre><code>{'sudo bash ~/.local/bin/hyprtrack/collector/setup-network.sh "$(id -un)"'}</code></pre>

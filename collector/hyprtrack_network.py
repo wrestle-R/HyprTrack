@@ -13,6 +13,7 @@ import signal
 import socket
 import sqlite3
 import subprocess
+import sys
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -752,6 +753,11 @@ def run_network_worker(db_path, stop_event):
                 initialized = True
             flush_deferred(FLUSH_TIMEOUT)
             maintain_history()
+            if sys.platform == "darwin":
+                import macos
+                set_status(db_path, "starting", "Reading macOS process counters.")
+                macos.capture(db_path, stop_event, maintain_history)
+                continue
             if not CAPTURE_PATH.is_file() or not os.access(CAPTURE_PATH, os.X_OK):
                 offline_report_due = 0
                 set_status(db_path, "setup_required", "Set up the native collector to start recording internet usage.")
