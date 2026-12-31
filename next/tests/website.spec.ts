@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { INSTALL } from "../lib/site";
+import { INSTALL, MAC_INSTALL } from "../lib/site";
 
 const chapters = ["start","collector","appearance","mappings","shortcuts","updating","privacy","performance","mac","troubleshooting"];
 
@@ -28,7 +28,7 @@ test("home and every handbook chapter render without browser errors", async ({pa
 test("responsive layouts keep the page and major text inside the viewport",async({page}) => {
   for (const width of [320,360,480,640,768,1024,1280,1440,1920]) {
     await page.setViewportSize({width,height:900});
-    for (const path of ["/","/docs/updating","/docs/collector","/releases"]) {
+    for (const path of ["/","/docs/updating","/docs/collector","/docs/mac","/releases"]) {
       await page.goto(path);
       await page.evaluate(() => document.fonts.ready);
       expect(await page.evaluate(() => document.documentElement.scrollWidth),`${path} at ${width}px`).toBeLessThanOrEqual(width + 1);
@@ -157,7 +157,7 @@ test("unknown chapters return a useful 404 and metadata routes work",async({page
 });
 
 test("key pages and both appearances pass automated accessibility checks",async({page}) => {
-  for (const path of ["/","/docs/start","/docs/shortcuts","/releases"]) {
+  for (const path of ["/","/docs/start","/docs/shortcuts","/docs/mac","/releases"]) {
     await page.goto(path);
     const results = await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa"]).analyze();
     expect(results.violations.map(v => ({id:v.id,nodes:v.nodes.map(n => n.target)})),path).toEqual([]);
@@ -266,7 +266,7 @@ test("the original landing layout leads with the day dial and explains platform 
   await expect(hero.getByRole("heading",{level:1})).toHaveAccessibleName("Time leaves a trace.");
   await expect(hero.getByRole("slider",{name:/Drag through a day/})).toBeVisible();
   await expect(hero.locator("em")).toHaveText("trace.");
-  await expect(page.locator("#download")).toContainText("Linux x86_64 is available now. Mac is in testing and Windows is planned.");
+  await expect(page.locator("#download")).toContainText("Available on Linux x86_64 and Mac. Windows is planned.");
   await expect(page.locator(".product-chrome")).toContainText("v2.4.0");
 });
 
@@ -282,4 +282,29 @@ test("previous release notes can be read and closed with the keyboard",async({pa
   await expect(link).toHaveAttribute("href",/releases\/tag\/v2\.3\.0$/);
   await page.keyboard.press("Space");
   await expect(link).toBeHidden();
+});
+
+test("Mac commands carry explicit consent and link to the matching release assets", async ({page, context, request}) => {
+  await context.grantPermissions(["clipboard-read","clipboard-write"]);
+  expect(MAC_INSTALL).toBe("curl -fsSL https://gethyprtrack.vercel.app/install.sh | HYPRTRACK_ALLOW_UNSIGNED_MAC=1 bash -s -- --autostart");
+  for (const path of ["/", "/releases", "/docs/mac"]) {
+    await page.goto(path);
+    await expect(page.getByText(MAC_INSTALL, {exact:true})).toBeVisible();
+    await expect(page.getByText(/Apple Developer ID/)).toBeVisible();
+    await page.getByRole("button", {name:"Copy Mac / Apple Silicon or Intel commands"}).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(MAC_INSTALL);
+    if (path === "/") continue;
+    for (const [label, href, file] of [
+      ["Apple Silicon", "/mac", "HyprTrack.Desktop_2.4.0_aarch64.dmg"],
+      ["Intel", "/intel", "HyprTrack.Desktop_2.4.0_x64.dmg"],
+      ["Mac checksums", "/macsums", "SHA256SUMS"],
+    ]) {
+      await expect(page.getByRole("link", {name:label, exact:true})).toHaveAttribute("href",href);
+      const response = await request.get(href, {maxRedirects:0});
+      expect(response.status()).toBe(307);
+      expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.4.0/" + file);
+    }
+  }
+  await expect(page.locator("#login")).toContainText("After a restart");
+  await expect(page.locator("#first")).toContainText("Open Anyway");
 });

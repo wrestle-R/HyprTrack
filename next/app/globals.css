@@ -224,6 +224,9 @@
   .code-header button { display: flex; align-items: center; gap: 6px; padding: 5px; background: transparent; border: none; color: var(--subtle); font-size: 11px; white-space: nowrap; }
   .code-header button:hover { color: var(--accent); }
   .code-block pre { padding: 25px 22px 30px; margin: 0; overflow-x: auto; font: 11px/2.2 ui-monospace, SFMono-Regular, Consolas, monospace; scrollbar-width: thin; scrollbar-color: var(--subtle) var(--surface); }
+  .install-terminal p + .code-block { margin-top: 24px; }
+  .install-terminal p a { text-decoration: underline; text-underline-offset: .2em; }
+  .install-terminal pre, .doc-section .code-block pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .install-terminal > .text-link { margin-top: 22px; font-size: 13px; }
   .install-terminal > p { color: var(--subtle); font-size: 12px; max-width: 420px; margin-top: 16px; }
   .site-footer { display: grid; grid-template-columns: 1fr 1fr auto auto; align-items: center; gap: 40px; border-top: 1px solid var(--rule); padding-block: 36px 42px; }

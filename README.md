@@ -8,7 +8,7 @@ I built this dashboard because I'd spend all day on my laptop and still have no 
 
 It's called **Hypr**Track because it was only supposed to work on Hyprland. Now I'm trying to get it working on every desktop. The name stuck. I'm not creative enough to come up with a better one and I don't care enough to try.
 
-**[Linux](https://gethyprtrack.vercel.app/releases)** is available on x86_64. **[Mac](https://gethyprtrack.vercel.app/docs/mac)** is in testing on Apple Silicon and Intel. Windows is planned for later.
+**[Linux](https://gethyprtrack.vercel.app/releases)** is available on x86_64. **[Mac](https://gethyprtrack.vercel.app/docs/mac)** runs on Apple Silicon and Intel. Windows is planned for later.
 
 ## Install on Linux
 
@@ -20,4 +20,12 @@ curl -fsSL https://gethyprtrack.vercel.app/install.sh | bash -s -- --autostart
 
 You'll need x86_64 Linux with glibc, GTK 3, WebKitGTK 4.1 and Python 3.10+. GNOME and Plasma on Wayland need a [desktop bridge](collector/LINUX.md).
 
-[Website](https://gethyprtrack.vercel.app) · [Setup and permissions](https://gethyprtrack.vercel.app/docs/collector) · [Background usage](https://gethyprtrack.vercel.app/docs/performance) · [Release files](https://github.com/wrestle-R/HyprTrack/releases/latest)
+## Install on Mac
+
+This build has no Apple Developer ID or notarization. [Read the Mac setup notes](https://gethyprtrack.vercel.app/docs/mac) before opting in. The same script picks the right build for your Mac, checks the download and starts recording now and at login.
+
+```sh
+curl -fsSL https://gethyprtrack.vercel.app/install.sh | HYPRTRACK_ALLOW_UNSIGNED_MAC=1 bash -s -- --autostart
+```
+
+[Website](https://gethyprtrack.vercel.app) · [Setup and permissions](https://gethyprtrack.vercel.app/docs/collector) · [Background usage](https://gethyprtrack.vercel.app/docs/performance) · [Release files](https://gethyprtrack.vercel.app/releases)

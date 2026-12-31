@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { LINUX_FILES, REPO, VERSION } from "./lib/site";
+import { LINUX_FILES, MAC_FILES, MAC_VERSION, REPO, VERSION } from "./lib/site";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
@@ -8,6 +8,11 @@ const nextConfig: NextConfig = {
       ...LINUX_FILES.map(({path, file}) => ({
         source: path,
         destination: `${REPO}/releases/download/v${VERSION}/${file}`,
+        permanent: false,
+      })),
+      ...MAC_FILES.map(({path, file}) => ({
+        source: path,
+        destination: `${REPO}/releases/download/macos-v${MAC_VERSION}/${file}`,
         permanent: false,
       })),
       { source: "/docs/getting-started", destination: "/docs/start", permanent: true },

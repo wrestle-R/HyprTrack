@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { CodeBlock } from "./code-block";
-import { INSTALL, REPO, RELEASE, SITE_URL, VERSION } from "@/lib/site";
+import { INSTALL, MAC_FILES, MAC_INSTALL, MAC_VERSION, REPO, RELEASE, SITE_URL, VERSION } from "@/lib/site";
 
 function Section({ number, title, id, children }: { number: string; title: string; id: string; children: React.ReactNode }) {
   return <section className="doc-section" id={id}><h2><span>{number}</span>{title}</h2>{children}</section>;
@@ -41,7 +41,7 @@ export const DOC_HEADINGS: Record<string,[string,string]> = {
 export function DocContent({slug}:{slug:string}) {
   switch(slug) {
     case "start": return <>
-      <Section number="01" title="Check your setup" id="requirements"><p>Use an <strong>x86_64 Linux desktop</strong> with glibc, GTK 3, WebKitGTK 4.1 and Python 3.10 or newer. Hyprland, Sway and niri have native integrations. Install Python Xlib for X11 or wlrctl for compatible wlroots sessions. GNOME and Plasma on Wayland require Python GObject and an optional bridge. <a href={`${REPO}/blob/main/collector/LINUX.md`}>Find the steps for your desktop</a>.</p><p>The desktop app shows the dashboard. A separate Python collector records your active windows. Neither needs an account or a web server.</p></Section>
+      <Section number="01" title="Check your setup" id="requirements"><p>On a Mac? Follow the <Link href="/docs/mac">Mac setup guide</Link>.</p><p>Use an <strong>x86_64 Linux desktop</strong> with glibc, GTK 3, WebKitGTK 4.1 and Python 3.10 or newer. Hyprland, Sway and niri have native integrations. Install Python Xlib for X11 or wlrctl for compatible wlroots sessions. GNOME and Plasma on Wayland require Python GObject and an optional bridge. <a href={`${REPO}/blob/main/collector/LINUX.md`}>Find the steps for your desktop</a>.</p><p>The desktop app shows the dashboard. A separate Python collector records your active windows. Neither needs an account or a web server.</p></Section>
       <Section number="02" title="Install and launch" id="download">
         <p>Check the <a href="/install.sh">installer</a>, then run this from a desktop terminal as your own user. It verifies the v{VERSION} AppImage checksum and installs it at <code>~/.local/bin/hyprtrack-desktop.AppImage</code>.</p>
         <CodeBlock code={INSTALL} label="Install / Linux" />
@@ -51,7 +51,7 @@ export function DocContent({slug}:{slug:string}) {
       <Section number="03" title="Check your first session" id="recording">
         <p>Switch apps, then refresh Overview. If you installed without autostart, run the recorder in a terminal first.</p>
         <CodeBlock code={collector} label="Manual recording" />
-        <p>See <Link href="/docs/collector">login and permissions</Link> for the GNOME and Plasma bridges and how to stop automatic recording. The <Link href="/docs/mac">Mac build</Link> is still in testing.</p>
+        <p>See <Link href="/docs/collector">login and permissions</Link> for the GNOME and Plasma bridges and how to stop automatic recording.</p>
       </Section>
       <Section number="04" title="Make it feel like home" id="preferences"><p>Pick a palette in Settings → General. In Focus, search for productive apps and set the minimum session length. Explore Applications for rankings and Activity for grouped sessions.</p><p>Your settings live on your machine. A new theme or mapping changes how the dashboard reads your history; it leaves the original activity records intact.</p></Section>
     </>;
@@ -84,7 +84,7 @@ export function DocContent({slug}:{slug:string}) {
       <Section number="02" title="Make them your own" id="customize"><p>Capture a shortcut in Keybindings and save your changes. The app checks for duplicates and unsupported combinations. Clearing a binding disables that action’s shortcut.</p><p>Super / Meta shortcuts are intentionally unsupported because Hyprland uses them for global bindings. Use Ctrl or Alt combinations for app-local actions.</p></Section>
     </>;
     case "updating": return <>
-      <Section number="01" title="Back up the things you keep" id="backup"><p>Quit the desktop app before replacing it. Use Quit in the tray menu if available. The Python collector can keep recording. Save both your activity database and desktop preferences so you have a complete fallback.</p><p>The following commands use the SQLite CLI (<code>sqlite</code> on Arch). The SQLite backup handles a live collector safely. Run the preference copy after quitting the desktop app.</p><CodeBlock code={backup} label="Back up activity and preferences" /><p>The integrity result should be <code>ok</code>. The backup directory contains <code>activity.db</code> and <code>desktop-preferences</code>.</p></Section>
+      <Section number="01" title="Back up the things you keep" id="backup"><p>On macOS, follow the <Link href="/docs/mac#update">Mac update instructions</Link>. The paths below are for Linux.</p><p>Quit the desktop app before replacing it. Use Quit in the tray menu if available. The Python collector can keep recording. Save both your activity database and desktop preferences so you have a complete fallback.</p><p>The following commands use the SQLite CLI (<code>sqlite</code> on Arch). The SQLite backup handles a live collector safely. Run the preference copy after quitting the desktop app.</p><CodeBlock code={backup} label="Back up activity and preferences" /><p>The integrity result should be <code>ok</code>. The backup directory contains <code>activity.db</code> and <code>desktop-preferences</code>.</p></Section>
       <Section number="02" title="Replace the AppImage" id="replace">
         <p>Check Settings → Updates first. If you need a manual install, quit the app, back up your data and check the version before replacing the file. This command installs v{VERSION} even if you already have a newer or locally modified build.</p>
         <CodeBlock code={update} label="Replace and enable login" />
@@ -94,7 +94,7 @@ export function DocContent({slug}:{slug:string}) {
   "PRAGMA integrity_check; SELECT COUNT(*) FROM activity_samples;"`} label="Check the database" /><p>The integrity check should report <code>ok</code>. After the updated collector restarts, older detailed rows can become permanent daily app totals in activity_daily_summaries. Compare detailed and archived totals together; the raw row count alone can decrease during compaction. Keep the backup until you are satisfied with the update.</p></Section>
     </>;
     case "privacy": return <>
-      <Section number="01" title="On your machine" id="storage"><p>HyprTrack Desktop stores application classes, window titles, and session timestamps locally. It requires no account, web server, or network service to record and display your activity.</p><p>The collector database lives here:</p><CodeBlock code={database} label="Activity database" /><p>Desktop preferences, mappings, and keybindings live in the application data directory:</p><CodeBlock code="~/.local/share/com.hyprtrack.desktop" label="Desktop preferences" /><p>Adding a mapping changes the displayed label. Raw titles remain until their detailed records expire.</p><h3>History storage</h3><p>Open Settings → History to choose a preset. After upgrading, launch the new app and restart the collector or sign out and back in. Cleanup uses midnight in India.</p><ul><li><strong>Smart storage</strong> keeps three calendar months of detailed screen time and 30 days of detailed network usage. Daily app totals and coverage remain available indefinitely.</li><li><strong>Keep everything</strong> preserves all remaining history and future details. Previously summarized sessions cannot be recovered.</li><li><strong>Privacy mode</strong> permanently removes eligible records and summaries older than three calendar months at cleanup. Back up first if you may want them later.</li></ul><p>Wrapped opens in the sidebar on December 30 and 31 in India. App rankings and streaks use available daily totals and sessions. Hourly patterns require detailed sessions. Missing records can shorten your streak or change rankings. The last page lets you copy an image or save a PNG to Downloads. The image includes your most used app and usage totals. It excludes window titles.</p></Section>
+      <Section number="01" title="On your machine" id="storage"><p>HyprTrack Desktop stores application classes, window titles, and session timestamps locally. It requires no account, web server, or network service to record and display your activity.</p><p>See <Link href="/docs/mac#login">where the Mac keeps your history</Link>. On Linux, the collector database lives here.</p><CodeBlock code={database} label="Activity database" /><p>Desktop preferences, mappings, and keybindings live in the application data directory:</p><CodeBlock code="~/.local/share/com.hyprtrack.desktop" label="Desktop preferences" /><p>Adding a mapping changes the displayed label. Raw titles remain until their detailed records expire.</p><h3>History storage</h3><p>Open Settings → History to choose a preset. After upgrading, launch the new app and restart the collector or sign out and back in. Cleanup uses midnight in India.</p><ul><li><strong>Smart storage</strong> keeps three calendar months of detailed screen time and 30 days of detailed network usage. Daily app totals and coverage remain available indefinitely.</li><li><strong>Keep everything</strong> preserves all remaining history and future details. Previously summarized sessions cannot be recovered.</li><li><strong>Privacy mode</strong> permanently removes eligible records and summaries older than three calendar months at cleanup. Back up first if you may want them later.</li></ul><p>Wrapped opens in the sidebar on December 30 and 31 in India. App rankings and streaks use available daily totals and sessions. Hourly patterns require detailed sessions. Missing records can shorten your streak or change rankings. The last page lets you copy an image or save a PNG to Downloads. The image includes your most used app and usage totals. It excludes window titles.</p></Section>
       <Section number="02" title="Read the record yourself" id="inspect"><p>The data is ordinary SQLite. Use the CLI to inspect recent samples without opening the desktop app:</p><CodeBlock code={`sqlite3 ${database} \\
   "SELECT sampled_at, ended_at, app_class, window_title FROM activity_samples ORDER BY sampled_at DESC LIMIT 20;"`} label="Inspect recent activity" /><p>For a consistent copy while the collector is running, use SQLite’s backup operation. <Link href="/docs/updating">The update guide</Link> includes the commands.</p></Section>
       <Section number="03" title="About this website" id="website"><p>This website is a separate Next.js site hosted on Vercel. It does not connect to your desktop app or access your activity database. App screenshots and the interactive day dial use sample data.</p><p>The website saves only your appearance choice in this browser’s local storage. No analytics or third-party tracking scripts are included. Vercel handles normal web requests and hosting logs.</p><p>HyprTrack’s desktop app and this website are <a href={REPO}>open source</a> under the MIT license.</p></Section>
@@ -111,7 +111,7 @@ export function DocContent({slug}:{slug:string}) {
         </table>
         <p>RAM is median resident memory sampled once a second. CPU time sums both recorder threads. The second minute had one focus change per second. These are short measurements, not limits for other machines or desktops.</p>
       </Section>
-      <Section number="02" title="Mac test build" id="mac">
+      <Section number="02" title="Mac recorder" id="mac">
         <p>On a macOS 15 Apple Silicon runner the recorder showed 58.1 MiB of resident memory and 0.21 seconds of accumulated CPU time about 13 seconds into startup. That snapshot excludes the dashboard and separate nettop processes. It does not measure battery drain or steady-state CPU usage.</p>
       </Section>
       <Section number="03" title="What changes the cost" id="cost">
@@ -125,13 +125,25 @@ du -h ~/.local/bin/hyprtrack/collector/hyprtrack.db*`} label="Linux / memory and
       </Section>
     </>;
     case "mac": return <>
-      <Section number="01" title="Test builds only" id="availability">
-        <p>The public installer is for Linux. Apple Silicon and Intel builds stay in GitHub Actions while we prepare Apple signing and notarization. There is no public Mac installer yet.</p>
+      <Section number="01" title="Choose how to install" id="availability">
+        <p>HyprTrack v{MAC_VERSION} requires macOS 13 or later. We tested both Apple Silicon and Intel on macOS 15. The recorder comes with the app.</p>
+        <p><strong>This build has no Apple Developer ID or notarization.</strong> The installer checks the disk image against the release checksum and verifies the app’s ad hoc signature. These checks cannot establish the developer’s identity. Only run the command if you trust the source.</p>
+        <CodeBlock code={MAC_INSTALL} label="Mac / Apple Silicon or Intel" />
+        <p>The <a href="/install.sh">installer</a> detects your chip, opens the app and enables recording at login. Leave off <code>-s -- --autostart</code> to open just the dashboard. It uses Applications or your home Applications folder if you lack write access.</p>
+        <p>Prefer to install it yourself? Choose About This Mac from the Apple menu. If it lists an Apple chip, use the Apple Silicon image. For an Intel processor, use the Intel image.</p>
+        <div className="hero-actions">{MAC_FILES.map(({label,path}) => <a key={path} className="text-link" href={path}>{label}</a>)}</div>
+        <p>Compare the output of <code>shasum -a 256</code> on your downloaded file with Mac checksums. Open the disk image, drag HyprTrack Desktop into Applications, eject the disk and open the installed copy.</p>
       </Section>
-      <Section number="02" title="Record at login" id="login">
-        <p>In the test app, open Settings → General → Record at login. Enabling it starts a per-user launch agent. It can keep recording after the dashboard quits and starts again at the next sign-in. Check System Settings → General → Login Items &amp; Extensions if macOS requests approval.</p>
-        <p>App names work without Accessibility permission. Window titles are optional and require Accessibility permission for the recorder. HyprTrack does not request Screen Recording. Dataflow samples process counters using macOS nettop, so short-lived processes can be missed.</p>
-        <p>Use Stop recording and remove login item in Settings before moving or deleting the app. History stays in <code>~/Library/Application Support/com.hyprtrack.desktop/hyprtrack.db</code>.</p>
+      <Section number="02" title="First launch" id="first">
+        <p>If macOS says it can’t verify the developer, check that you downloaded this release and trust it. After you try to open the app, go to System Settings → Privacy &amp; Security and look for Open Anyway next to HyprTrack. See <a href="https://support.apple.com/en-us/102445">Apple’s guidance</a>. If the checksum fails or macOS warns about malware, stop.</p>
+      </Section>
+      <Section number="03" title="Record at login" id="login">
+        <p>Open Settings → General → Record at login. The recorder runs for your user even when the dashboard is closed. After a restart, it starts when you sign in. Allow background activity in System Settings → General → Login Items if macOS asks.</p>
+        <p>App names work without Accessibility access. Window titles need optional Accessibility access for the recorder. HyprTrack doesn’t request Screen Recording. Dataflow samples process counters with nettop, so it can miss brief connections.</p>
+        <p>Choose Stop recording and remove login item in Settings before moving or deleting the app. Your history stays in <code>~/Library/Application Support/com.hyprtrack.desktop/hyprtrack.db</code>.</p>
+      </Section>
+      <Section number="04" title="Update the Mac app" id="update">
+        <p>Mac updates are manual. Stop recording in Settings, quit the dashboard and back up <code>~/Library/Application Support/com.hyprtrack.desktop</code>. Add <code>--replace</code> to the end of the command above to install v{MAC_VERSION} and resume recording at login. This can replace a newer version, so check your installed version first.</p>
       </Section>
     </>;
     case "troubleshooting": return <>

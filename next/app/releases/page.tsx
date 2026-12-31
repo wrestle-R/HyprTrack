@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CodeBlock } from "@/components/code-block";
-import { INSTALL, LINUX_FILES, RELEASE, REPO, VERSION } from "@/lib/site";
+import { INSTALL, LINUX_FILES, MAC_FILES, MAC_INSTALL, MAC_VERSION, RELEASE, REPO, VERSION } from "@/lib/site";
 
 export const metadata:Metadata = {title:"Releases",description:"What’s new in HyprTrack Desktop. Download the latest release and keep your existing history.",alternates:{canonical:"/releases"}};
 
@@ -39,6 +39,28 @@ export default function Releases() {
           <a className="text-link" href={RELEASE}>Release files</a>
           <Link className="text-link" href="/docs/updating">Update safely</Link>
         </div>
+      </div>
+    </article>
+    <article className="release-entry" id="mac">
+      <div>
+        <div className="release-version">
+          <strong>v{MAC_VERSION}</strong>
+          <span className="current">Mac</span>
+          <time dateTime="2026-12-31">31 Dec 2026</time>
+        </div>
+        <nav className="release-files" aria-label="Mac disk images and checksums">
+          {MAC_FILES.map(({label,path}) => <a key={path} className="text-link" href={path}>{label}</a>)}
+        </nav>
+      </div>
+      <div>
+        <h2>HyprTrack on Mac</h2>
+        <ul>
+          <li>The installer chooses Apple Silicon or Intel, checks the disk image and opens HyprTrack.</li>
+          <li>Record app time and network traffic after you sign in. Window titles are optional.</li>
+          <li>This build has no Apple Developer ID or notarization. Read the <Link href="/docs/mac">first launch instructions</Link> before opting in.</li>
+        </ul>
+        <CodeBlock label="Mac / Apple Silicon or Intel" code={MAC_INSTALL} />
+        <p className="release-requirements">Requires macOS 13 or later. Tested on macOS 15. <Link href="/docs/mac#update">Update an existing installation</Link>.</p>
       </div>
     </article>
     <section className="archive" id="archive" aria-labelledby="archive-title">

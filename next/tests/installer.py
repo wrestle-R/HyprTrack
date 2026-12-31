@@ -134,11 +134,65 @@ class Install(unittest.TestCase):
         self.install("--disable-autostart")
         self.assertEqual(self.entry.read_text(),"custom")
 
-    def test_unavailable_platform(self):
-        (self.root/'uname').write_text('#!/bin/sh\necho Darwin\n')
-        (self.root/'uname').chmod(0o755)
-        self.assertIn('Mac build', self.install(ok=False))
-        self.assertFalse(self.bin.parent.exists())
+    def mac(self, cpu="arm64", system="15.3"):
+        self.env.update(HYPRTRACK_ALLOW_UNSIGNED_MAC="1", TMPDIR=str(self.root))
+        for name, body in {
+            "uname": f'if [ "$1" = -s ]; then echo Darwin; else echo {cpu}; fi',
+            "sw_vers": f'echo {system}',
+            "shasum": "exec sha256sum",
+            "curl": '''echo "$*" >> "$HOME/downloads"
+case "${!#}" in
+  */SHA256SUMS) cp "$HOME/sums" "${!#}" ;;
+  *.dmg) cp "$HOME/fixture" "${!#}" ;;
+  *) exit 99 ;;
+esac''',
+        }.items():
+            path = self.root / name
+            path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
+            path.chmod(0o755)
+
+    def test_mac_requires_explicit_consent_before_downloading(self):
+        self.mac()
+        del self.env["HYPRTRACK_ALLOW_UNSIGNED_MAC"]
+        self.assertIn("HYPRTRACK_ALLOW_UNSIGNED_MAC=1", self.install("--autostart", ok=False))
+        self.assertFalse((self.root/"downloads").exists())
+        self.assertFalse((self.root/"Applications").exists())
+
+    def test_unsupported_mac_stops_before_downloading(self):
+        self.mac(cpu="ppc")
+        self.assertIn("Intel or Apple Silicon", self.install(ok=False))
+        self.mac(system="12.5")
+        self.assertIn("macOS 13", self.install(ok=False))
+        self.assertFalse((self.root/"downloads").exists())
+
+    def test_mac_checksums_and_architecture(self):
+        app = self.root / "Applications/HyprTrack Desktop.app"
+        app.mkdir(parents=True)
+        sentinel = app / "sentinel"
+        sentinel.write_text("original")
+        for cpu, arch in [("arm64", "aarch64"), ("x86_64", "x64")]:
+            self.mac(cpu=cpu)
+            name = f"HyprTrack.Desktop_2.4.0_{arch}.dmg"
+            entry = f"{hashlib.sha256(APP).hexdigest()}  {name}\n"
+            for manifest in ("", entry + entry, entry.replace(name, "other.dmg"), f"{'0'*64}  {name}\n"):
+                with self.subTest(cpu=cpu, manifest=manifest):
+                    (self.root/"sums").write_text(manifest)
+                    self.assertIn("Checksum failed", self.install("--replace", ok=False))
+                    downloads = (self.root/"downloads").read_text().splitlines()
+                    url = "https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.4.0/"
+                    self.assertIn(url + "SHA256SUMS", downloads[-2])
+                    self.assertIn(url + name, downloads[-1])
+                    self.assertEqual(sentinel.read_text(), "original")
+                    self.assertEqual(list(self.root.glob("hyprtrack.*")), [])
+
+    def test_mac_preserves_linked_app(self):
+        self.mac()
+        app = self.root / "Applications/HyprTrack Desktop.app"
+        app.parent.mkdir()
+        app.symlink_to(self.root/"unrelated")
+        self.assertIn("linked app", self.install("--replace", ok=False))
+        self.assertTrue(app.is_symlink())
+        self.assertFalse((self.root/"downloads").exists())
 
 if __name__ == "__main__":
     unittest.main()
