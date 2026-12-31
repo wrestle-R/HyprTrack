@@ -17,7 +17,7 @@ On **Today**, the big number counts each minute once. If you used a laptop for 8
 
 **Insights** splits your time into **Together**, **Phone only** and **Desktop only**. Tap a bar or drag across the chart to read an hour or a day. Each app’s percentage refers to screen time on the device named beside it. If either device lacks the intervals needed to check overlap, you’ll see device totals without a combined estimate.
 
-**Dataflow** adds bytes, even during simultaneous use. It shows how many days each device reported, flags partial totals and distinguishes zero traffic from a missing reading. Choose **This phone** for Wi-Fi and mobile totals. The desktop does not label traffic by those categories.
+**Dataflow** adds bytes, even during simultaneous use. Paired reports use decimal units on both screens. One GB is 1,000 MB. HyprTrack adds the original byte counts before rounding. It shows how many days each device reported, flags partial totals and distinguishes zero traffic from a missing reading. Choose **This phone** for Wi-Fi and mobile totals. The desktop does not label traffic by those categories.
 
 For **Wrapped**, select **Combined** above the story. When every day has matching detail, calendar comparisons and the exported chart use the same combined time as Today. Otherwise the story labels the sum as device time. An app can be active on both screens. App shares and yearly hour rankings use device time.
 

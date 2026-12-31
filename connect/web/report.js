@@ -5,9 +5,19 @@ export function duration(ms) {
   return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '')
 }
 
+// Match formatBytes in Android's Design.kt for phone and combined reports.
+// Scale the original byte count before rounding, including at unit boundaries.
+const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+const fraction = new Intl.NumberFormat('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+
 export function bytes(value) {
-  const unit = Math.min(4, Math.floor(Math.log(Math.max(1, value)) / Math.log(1024)))
-  return (value / 1024 ** unit).toFixed(unit ? 1 : 0) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][unit]
+  let unit = 0
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000
+    unit++
+  }
+  const amount = unit === 0 || value >= 100 ? Math.round(value) : fraction.format(value)
+  return amount + ' ' + units[unit]
 }
 
 export function el(tag, text = '', cls = '') {

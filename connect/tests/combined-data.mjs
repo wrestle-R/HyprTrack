@@ -2,6 +2,22 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
+import {bytes} from '../web/report.js'
+
+test('phone and combined Dataflow match Android units and precision', () => {
+  // Format a sample day and each side separately. The total is calculated
+  // from the byte counts, before rounding either device's reading.
+  const phone = 418_000_000 + 42_000_000
+  const desktop = 1_390_000_000 + 201_000_000
+  assert.equal(bytes(phone), '460 MB')
+  assert.equal(bytes(desktop), '1.6 GB')
+  assert.equal(bytes(phone + desktop), '2.1 GB')
+  for (const [value, expected] of [
+    [0, '0 B'], [999, '999 B'], [1_000, '1.0 KB'], [1_450, '1.5 KB'],
+    [1_000_000, '1.0 MB'], [42_000_000, '42.0 MB'], [100_000_000, '100 MB'],
+    [1e12, '1.0 TB'], [1e15, '1.0 PB'],
+  ]) assert.equal(bytes(value), expected)
+})
 
 const minute = 60_000
 const date = '2024-02-29'
