@@ -6,7 +6,17 @@ export XDG_RUNTIME_DIR=$(mktemp -d)
 export HOME="$XDG_RUNTIME_DIR" XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland
 export XDG_DATA_HOME="$HOME/.local/share" XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
 export GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1
-trap 'kill "${client:-}" "${wm:-}" 2>/dev/null || true; rm -rf -- "$HOME"' EXIT
+cleanup() {
+  # The compositor writes to its private home while it exits.
+  for pid in "${client:-}" "${wm:-}"; do
+    if [[ -n "$pid" ]]; then
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
+  rm -rf -- "$HOME"
+}
+trap cleanup EXIT
 dir="$XDG_DATA_HOME/gnome-shell/extensions"
 mkdir -p "$dir"
 cp -r collector/bridges/gnome "$dir/focus@hyprtrack.local"
