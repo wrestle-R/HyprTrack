@@ -51,6 +51,8 @@ Use **Start Connect at login** or the commands `hyprtrack-connect enable-login` 
 | macOS | `~/Library/LaunchAgents/com.hyprtrack.connect.plist` |
 | Windows | `HyprTrack Connect` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
 
+If you move the executable, turn **Start Connect at login** off and back on from the new copy. On Linux, do the same if a previous build registered a path containing `%` or `=`. The Linux test runs the generated file with GIO, including folders containing those characters.
+
 Some bare Wayland compositors skip XDG autostart. For those sessions run the absolute path to the binary with `serve` from the compositor's startup configuration, and remove that command to opt out. Connect never edits a compositor configuration. Keep the installation path stable across updates. After moving it, disable and re-enable login at the new path.
 
 ## Privacy and recovery
@@ -69,6 +71,8 @@ python3 tests/cli-smoke.py dist/linux-amd64/hyprtrack-connect
 ```
 
 Install zbarimg for the QR test. The test pairs two real engine instances through a loopback-only transport, exercises authorization in both directions and uses a disposable credential store. The Linux smoke test substitutes a private home directory and browser opener.
+
+On hosted Windows and Mac runners, [the login check](tests/packaged-login.py) runs the built companion from a path containing spaces. It reads the per-user Windows startup command or the Mac launch agent, replays it before pairing, checks that no listener or credentials remain, then removes the test entry. It checks both Mac architectures. A full desktop sign-out and restart still needs a separate test.
 
 The optional browser test requires Node, playwright-core, Chromium and zbarimg. Use an installed Playwright package or set `NODE_PATH` to its node_modules directory. Set `CONNECT_CHROMIUM` if Chromium is outside Playwright's default location.
 

@@ -19,6 +19,9 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onStart
 import org.json.JSONObject
 
+// Protocol v1 accepts at most one leap year (both dates inclusive).
+private const val CONNECT_RANGE_DAYS = 366
+
 val LocalOverlap = compositionLocalOf<Overlap?> { null }
 internal val LocalCombinedSeries = compositionLocalOf<List<Overlap>?> { null }
 
@@ -57,7 +60,7 @@ internal suspend fun loadPeer(
     zone: ZoneId = ZoneId.systemDefault(), query: suspend (JSONObject) -> JSONObject
 ): LiveReport {
     val count = ChronoUnit.DAYS.between(from, through).toInt() + 1
-    require(count in 1..366)
+    require(count in 1..CONNECT_RANGE_DAYS)
     var reliableClock = true
     suspend fun fetch(kind: String, cursor: Int, first: LocalDate = from, last: LocalDate = through): JSONObject {
         val request = JSONObject().put("kind", kind).put("v", 1).put("zone", zone.id)
@@ -192,6 +195,11 @@ internal suspend fun loadPeer(
             }
         }
         if (!active && selected != null) return@Column
+        if (selected != null && ChronoUnit.DAYS.between(from, through) >= CONNECT_RANGE_DAYS) {
+            Note("Connected reports cover up to $CONNECT_RANGE_DAYS days. Choose a shorter range or tap This phone to keep these dates.",
+                Modifier.padding(vertical = 12.dp))
+            return@Column
+        }
         key(from, through, selected?.id, selected?.lastConnected, both, if (selected == null) 0 else status.generation, attempt) {
             var phone by remember { mutableStateOf<List<Day>?>(null) }
             var failed by remember { mutableStateOf(false) }
@@ -201,9 +209,13 @@ internal suspend fun loadPeer(
             // the range subscription and releases it while the app is hidden.
             LaunchedEffect(active) {
                 if (!active || selected != null && !both) return@LaunchedEffect
-                try { app.observeRange(from, through).collect { phone = it } }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { failed = true }
+                // Ledger does its reads on IO. Its first emission can resume
+                // an unconfined Compose collector on the Room worker.
+                withContext(Dispatchers.Main.immediate) {
+                    try { app.observeRange(from, through).collect { phone = it } }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { failed = true }
+                }
             }
             val rows = phone
             if (selected != null && (!both || rows != null)) {
@@ -216,17 +228,22 @@ internal suspend fun loadPeer(
                         year == null && (manual || through == s.today)
                     }.onStart { emit(false) }.collectLatest { manual ->
                         try {
-                            live = withContext(Dispatchers.IO) {
+                            val report = withContext(Dispatchers.IO) {
                                 loadPeer(from, through, rows, pages) { request -> Connect.query(selected.id, request) }
                             }
-                            if (manual) manualRefresh++
-                            failed = false
+                            withContext(Dispatchers.Main.immediate) {
+                                live = report
+                                if (manual) manualRefresh++
+                                failed = false
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
                             pages.clear()
-                            live = null
-                            failed = true
+                            withContext(Dispatchers.Main.immediate) {
+                                live = null
+                                failed = true
+                            }
                         }
                     }
                 }

@@ -9,12 +9,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
+import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
+import androidx.core.os.BundleCompat
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.GlanceId
@@ -137,10 +139,11 @@ internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val app = context.tracker
-        if (!app.state.value.ready) app.refresh()
+        val readings = app.widgetState
+        if (!readings.value.ready) app.refresh()
         val number = GlanceAppWidgetManager(app).getAppWidgetId(id)
         val initialIcons = if (kind == WidgetKind.Apps) withContext(Dispatchers.IO) {
-            app.widgetIcons(readWidget(kind, app.state.value, app.widgetSettings()))
+            app.widgetIcons(readWidget(kind, readings.value, app.widgetSettings()))
         } else emptyMap()
         provideContent {
             val size = LocalSize.current
@@ -148,7 +151,7 @@ internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
             val category = options.getInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY)
             val hidden = category and AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD != 0
             val look = WidgetLook.decode(currentState<Preferences?>()?.get(widgetLookKey))
-            val raw by app.state.collectAsState()
+            val raw by readings.collectAsState()
             val changes by widgetChanges.collectAsState()
             val settings = remember(changes,raw.timer) { app.widgetSettings() }
             val reading = remember(hidden, raw, settings) { readWidget(kind,raw,settings,hidden) }
@@ -159,9 +162,10 @@ internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
                 else if (ids.toSet() != initialIcons.keys || value !== initialIcons)
                     value = withContext(Dispatchers.IO) { app.widgetIcons(reading) }
             }
-            val alternatives = if (Build.VERSION.SDK_INT >= 31)
-                options.getParcelableArrayList<android.util.SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
-                    ?.size?.coerceAtLeast(1) ?: 2 else 2
+            val alternatives = if (Build.VERSION.SDK_INT >= 31) {
+                BundleCompat.getParcelableArrayList(options, AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
+                    ?.size?.coerceAtLeast(1) ?: 2
+            } else 2
             // Avoid rerasterizing when the import time changes but the visible minute,
             // chart, timer and appearance are identical.
             val views = remember(size, reading, look, alternatives, icons, settings.theme,

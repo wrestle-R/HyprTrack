@@ -21,17 +21,27 @@ type startupFile struct {
 	marker  string
 }
 
+func desktopArg(arg string) string {
+	// Escape Exec quoting first, then the Desktop Entry string layer.
+	quoted := strings.NewReplacer("\\", `\\`, "\"", `\"`, "$", `\$`, "\x60", "\\\x60", "%", "%%").Replace(arg)
+	return `"` + strings.ReplaceAll(quoted, `\`, `\\`) + `"`
+}
+
 func fileEntry(platform, base, exe string) (startupFile, error) {
 	if !filepath.IsAbs(exe) || !filepath.IsAbs(base) || strings.ContainsAny(exe, "\r\n\x00") {
 		return startupFile{}, errLogin
 	}
 	switch platform {
 	case "linux":
-		// Escape Exec quoting first, then the Desktop Entry string layer.
-		quoted := strings.NewReplacer("\\", `\\`, "\"", `\"`, "$", `\$`, "\x60", "\\\x60", "%", "%%").Replace(exe)
-		quoted = strings.ReplaceAll(quoted, `\`, `\\`)
+		command := desktopArg(exe) + " serve"
+		if strings.ContainsAny(exe, "%=") {
+			// GIO looks up argv[0] before expanding %% and the desktop
+			// entry spec forbids '=' there. Pass the path as an argument
+			// to a constant command. Never interpolate it into shell code.
+			command = "/bin/sh -c " + desktopArg(`exec "$@"`) + " hyprtrack-connect " + command
+		}
 		return startupFile{filepath.Join(base, "autostart", "hyprtrack-connect.desktop"),
-			"[Desktop Entry]\nType=Application\nName=HyprTrack Connect\nExec=\"" + quoted + "\" serve\nTerminal=false\n",
+			"[Desktop Entry]\nType=Application\nName=HyprTrack Connect\nExec=" + command + "\nTerminal=false\n",
 			"\nName=HyprTrack Connect\n"}, nil
 	case "darwin":
 		var path strings.Builder

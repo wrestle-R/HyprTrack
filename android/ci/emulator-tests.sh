@@ -1,17 +1,39 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Older system images identify the emulator with ro.kernel.qemu. Check
+# before installing anything or changing any of the disposable device's state.
+if [[ "${GITHUB_ACTIONS:-}" != true || "$(adb get-serialno)" != emulator-* ]]; then
+    echo "The Android suite requires a disposable Actions emulator" >&2
+    exit 1
+fi
+if [[ "$(adb shell getprop ro.boot.qemu | tr -d '\r')" != 1 &&
+      "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" != 1 ]]; then
+    echo "Android did not identify itself as an emulator" >&2
+    exit 1
+fi
+mkdir -p evidence
+api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+pages=$(adb shell getconf PAGE_SIZE | tr -d '\r')
+echo "api=$api page_bytes=$pages" | tee evidence/runtime.txt
+[[ "$api" == "${EXPECTED_API:?Missing expected Android API}" ]]
+if [[ "$api" == 37 ]]; then
+    [[ "$pages" == 16384 ]] || { echo "Expected a 16 KB system image" >&2; exit 1; }
+fi
 adb install packages/debug/app-debug.apk
 adb install packages/androidTest/debug/app-debug-androidTest.apk
-mkdir -p evidence
 run_test() {
     local target="$1"
     echo "Running $target"
-    if ! timeout -k 10 180 adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner |tee "evidence/$target.log"; then
-        adb logcat -d -s HTJourney:I TestRunner:I AndroidRuntime:E | tail -100 > "evidence/$target-error.log"
-        echo "Instrumentation failed to finish for $target" >&2
-        exit 1
+    # am instrument can exit 0 when the test process dies. Preserve crash
+    # diagnostics before another test clears them or the runner exits.
+    if ! timeout -k 10 180 adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" \
+        app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "evidence/$target.log" ||
+        ! grep -Eq '^OK \([1-9][0-9]* tests?\)$' "evidence/$target.log"; then
+        adb logcat -b crash -b main -d -s AndroidRuntime:E libc:F DEBUG:F HTJourney:I HTWidgetHost:I \
+            AppWidgetHostView:W GlanceAppWidget:W | tail -180 > "evidence/$target-error.log" || true
+        echo "Instrumentation did not pass for $target" >&2
+        return 1
     fi
-    grep -Eq '^OK \([1-9][0-9]* tests?\)' "evidence/$target.log"
 }
 run_test HistoryTest
 run_test LedgerV2Test
@@ -37,7 +59,7 @@ run_test CombinedDashboardTest || failed=1
 mkdir -p evidence/combined
 adb exec-out run-as app.hyprtrack tar -cf - files/combined |
     tar -xf - -C evidence/combined --strip-components=2 || failed=1
-for title in overview details unavailable; do
+for title in overview hour details unavailable; do
     test -s "evidence/combined/$title.png" || failed=1
     test -s "evidence/combined/$title-dark.png" || failed=1
 done
@@ -48,6 +70,7 @@ mkdir -p evidence/screens
 adb exec-out run-as app.hyprtrack tar -cf - files/evidence | tar -xf - -C evidence/screens --strip-components=2 || failed=1
 test -s evidence/screens/06-today.png || failed=1
 run_test LiveReportTest || failed=1
+run_test 'JourneysTest#recoverFromBatterySaverAndDoze'
 run_test "JourneysTest#measureRefreshesAndPrepareReboot"
 adb logcat -d -s HTMetrics:I |tee evidence/usage.txt
 grep -q 'refresh_count=6' evidence/usage.txt
@@ -57,21 +80,36 @@ adb shell dumpsys jobscheduler app.hyprtrack >evidence/jobs.txt
 adb shell cmd appops get app.hyprtrack GET_USAGE_STATS | tee evidence/before-boot.txt
 grep -i 'allow' evidence/before-boot.txt
 adb shell cmd appops write-settings
-# Restart the disposable virtual machine without uninstalling or clearing storage.
-adb reboot
-timeout 150 adb wait-for-device
-for i in {1..90}; do
-    if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+# A transport can remain open across reboot, or vanish before acknowledging
+# it. Issue one restart, then require a completed boot with a higher count.
+boot_count() {
+    timeout -k 2 10 adb shell settings get global boot_count | tr -d '\r'
+}
+before=$(boot_count)
+[[ "$before" =~ ^[0-9]+$ ]]
+echo "Restarting the test emulator from boot $before"
+timeout -k 3 30 adb reboot || echo "Reboot was not acknowledged. Checking the boot counter."
+deadline=$((SECONDS + 240))
+while :; do
+    if timeout -k 2 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -Fxq 1 &&
+        after=$(boot_count 2>/dev/null) && [[ "$after" =~ ^[0-9]+$ ]] && (( after > before )); then
+        echo "before=$before after=$after" | tee evidence/boot-count.txt
+        break
+    fi
+    if (( SECONDS >= deadline )); then
+        echo "No completed boot after $before within four minutes" >&2
+        timeout -k 2 10 adb devices -l || true
+        exit 1
+    fi
     sleep 2
 done
-adb shell getprop sys.boot_completed |grep -q 1
-adb shell cmd appops get app.hyprtrack GET_USAGE_STATS | tee evidence/after-boot.txt
+timeout -k 3 20 adb shell cmd appops get app.hyprtrack GET_USAGE_STATS | tee evidence/after-boot.txt
 grep -i 'allow' evidence/after-boot.txt
 # sys.boot_completed reports the OS startup, not delivery to each app.
 # Wait for both system registrations before anything opens HyprTrack.
 for i in {1..60}; do
-    adb shell dumpsys alarm | grep -F 'app.hyprtrack' >evidence/reboot-alarms.txt || true
-    adb shell dumpsys jobscheduler app.hyprtrack >evidence/reboot-jobs.txt
+    timeout -k 3 20 adb shell dumpsys alarm | grep -F 'app.hyprtrack' >evidence/reboot-alarms.txt || true
+    timeout -k 3 20 adb shell dumpsys jobscheduler app.hyprtrack >evidence/reboot-jobs.txt
     if grep -Fq 'app.hyprtrack.COMPLETE' evidence/reboot-alarms.txt && grep -q 'app.hyprtrack/.RefreshJob' evidence/reboot-jobs.txt; then
         echo "Found restored alarm and job on observation $i"
         break
@@ -88,11 +126,21 @@ run_test 'JourneysTest#afterReboot'
 # Keep the reboot fixture and app permissions. Diagnostic replays of older
 # builds predate the CI-only optimized APK and run their original debug suite.
 if [[ "${GITHUB_WORKFLOW:-}" = "Android" || -f packages/ci-only/upgrade-test.apk ]]; then
-    [[ "${GITHUB_ACTIONS:-}" = true && "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1 ]]
     adb install -r packages/ci-only/upgrade-test.apk
-    timeout -k 10 90 adb shell am instrument -w -e disposable true \
-        app.hyprtrack.test/app.hyprtrack.OptimizedUpgrade | tee evidence/optimized-upgrade.txt
-    grep -Fq 'INSTRUMENTATION_RESULT: upgrade=passed' evidence/optimized-upgrade.txt
-    grep -Fq 'INSTRUMENTATION_CODE: -1' evidence/optimized-upgrade.txt
+    # The debug AndroidX runner expects Kotlin symbols that R8 can remove.
+    # Use a framework-only driver with no shared runtime dependencies.
+    adb install packages/ci-only/upgrade-driver.apk
+    runner=app.hyprtrack.upgrade/app.hyprtrack.upgrade.OptimizedUpgrade
+    adb shell pm list instrumentation app.hyprtrack | grep -F "app.hyprtrack.upgrade/" | grep -F ".OptimizedUpgrade"
+    if ! timeout -k 10 100 adb shell am instrument -w -e disposable true "$runner" \
+        | tr -d '\r' | tee evidence/OptimizedUpgrade.log ||
+        ! grep -Fxq 'INSTRUMENTATION_RESULT: upgrade=passed' evidence/OptimizedUpgrade.log ||
+        ! grep -Fxq 'INSTRUMENTATION_CODE: -1' evidence/OptimizedUpgrade.log; then
+        adb logcat -d -s HTUpgrade:E AndroidRuntime:E | tail -100 > evidence/OptimizedUpgrade-error.log
+        exit 1
+    fi
+    adb logcat -d -s HTMetrics:I | grep 'optimized=' | tee evidence/optimized.txt
+    grep -Fq 'optimized=dashboard' evidence/optimized.txt
+    grep -Fq 'optimized=closed' evidence/optimized.txt
 fi
 exit "$failed"

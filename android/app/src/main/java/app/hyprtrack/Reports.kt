@@ -9,6 +9,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @Composable internal fun PairOfMetrics(first: String, value: String, second: String, other: String) {
@@ -46,6 +49,7 @@ internal fun percent(part: Long, total: Long): String {
     Note("${changeSentence(total, previous.total, ::duration)} for ${range.previous.label}$cutoff.", color = accent)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun Overview(
     s: State, report: Report, range: ReportRange, previous: Report?, priorNote: String?,
     categories: Map<String, Classification>, remote: Boolean, wide: Boolean,
@@ -67,8 +71,8 @@ internal fun percent(part: Long, total: Long): String {
     }
     Split(wide, {
         Panel {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Note("Screen time", Modifier.weight(1f))
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Note("Screen time", Modifier.padding(end = 12.dp))
                 Note(range.label)
             }
             Gap(3)
@@ -253,6 +257,62 @@ internal fun percent(part: Long, total: Long): String {
     }
 }
 
+// The ordinary Combined report only needs anonymous activity intervals.
+// Ask for the app boundaries of this one day only on an explicit request.
+@Composable private fun LongDesktopSessions(overlap: Overlap) {
+    val source = LocalDesktopSource.current ?: return
+    val phone = source.phone?.singleOrNull() ?: return
+    val desktop = source.days.singleOrNull() ?: return
+    if (overlap.simultaneous == null || phone.sessions == null || phone.coverageFrom == null ||
+        phone.coverageThrough == null || !desktop.detailed || desktop.longest < 15 * MINUTE) return
+    val app = LocalContext.current.tracker
+    var expanded by remember(source.peer, phone.date) { mutableStateOf(false) }
+    Rule()
+    Text("Long desktop sessions", color = ink, style = MaterialTheme.typography.labelLarge)
+    Gap(4)
+    Note("Compare phone use during stretches of 15 minutes or more in one desktop app.")
+    if (expanded) key(source, overlap) {
+        var result by remember { mutableStateOf<DesktopBlocks?>(null) }
+        var loading by remember { mutableStateOf(true) }
+        LaunchedEffect(Unit) {
+            result = try {
+                withContext(Dispatchers.Default) {
+                    val day = readTimeline(desktop) { request -> Connect.query(source.peer, request) }.day
+                    if (day?.sessions == null) null
+                    else desktopBlocks(phone, day, overlap, app.focusWakes(phone))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            loading = false
+        }
+        Gap(12)
+        val totals = result
+        when {
+            loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            totals == null -> Note("No matching sessions with full phone coverage. Refresh both reports or try another day.")
+            else -> {
+                val sessions = if (totals.count == 1) "1 session" else "${totals.count} sessions"
+                PairOfMetrics("Phone use", duration(totals.phoneMs), sessions, duration(totals.desktopMs))
+                Gap(8)
+                Meter(fraction(totals.phoneMs, totals.desktopMs), deviceColors().both)
+                Gap(6)
+                val wakes = when (val n = totals.wakes) {
+                    null -> "Wake times unavailable."
+                    1 -> "The phone screen woke once."
+                    else -> "Phone screen wakes · $n"
+                }
+                Note("${percent(totals.phoneMs, totals.desktopMs)} of that time was on both screens. $wakes")
+            }
+        }
+    }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) "Hide comparison" else "Compare sessions")
+    }
+}
+
 @Composable internal fun Insights(
     s: State, report: Report, range: ReportRange, previous: Report?, priorNote: String?,
     categories: Map<String, Classification>,
@@ -300,6 +360,7 @@ internal fun percent(part: Long, total: Long): String {
                 Note(fact.text)
                 fact.id?.let { id -> TextButton(onClick = { inspect(id) }) { Text(s.label(id)) } }
             }
+            if (s.focusEnabled && combined != null && range.count == 1) LongDesktopSessions(combined)
             if (!remote && days.isNotEmpty()) {
                 Rule()
                 Text("Screen time", style = MaterialTheme.typography.labelLarge)

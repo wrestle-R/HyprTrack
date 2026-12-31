@@ -1,7 +1,10 @@
 package app.hyprtrack
 
 import android.content.pm.ApplicationInfo
+import android.os.Looper
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -15,6 +18,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import java.time.LocalDate
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -31,6 +35,27 @@ class DeviceTabsTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposable") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         assumeTrue(app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
+    }
+
+    @Test fun switchingReportsComposesTheFirstRoomResultOnTheUiThread() {
+        val today = LocalDate.now()
+        var offset by mutableIntStateOf(0)
+        val state = State(ready = true, today = today)
+        ui.setContent {
+            val date = today.minusDays(offset.toLong())
+            DeviceReport(state, date, date) { _, rows, remote ->
+                check(Looper.getMainLooper().isCurrentThread)
+                check(!remote && rows.all { it.date == date })
+                // Creating the real lazy layout also initializes its frame scheduler.
+                LazyColumn(Modifier.safeDrawingPadding()) { item { Text(date.toString()) } }
+            }
+        }
+        for (i in 0..7) {
+            ui.runOnIdle { offset = i }
+            val label = today.minusDays(i.toLong()).toString()
+            ui.waitUntil(10_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText(label).assertIsDisplayed()
+        }
     }
 
     private fun show(width: Dp = 680.dp, fontScale: Float = 1f) {
@@ -134,6 +159,34 @@ class DeviceTabsTest {
         }
         ui.onAllNodes(hasClickAction()).assertCountEquals(0)
         ui.runOnIdle { assertEquals(listOf(0 to false, 0 to true), choices) }
+    }
+
+    @Test fun narrowActivityShowsEveryChoiceAtNormalAndDoubleTextSize() {
+        var scale by mutableFloatStateOf(1f)
+        var view by mutableStateOf("Apps")
+        ui.setContent {
+            HyprTheme {
+                val density = Density(LocalDensity.current.density, scale)
+                CompositionLocalProvider(LocalDensity provides density) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+                        Box(Modifier.width(240.dp).testTag("tabs")) {
+                            ActivityViews(false, view) { view = it }
+                        }
+                    }
+                }
+            }
+        }
+        for (size in listOf(1f, 2f)) {
+            ui.runOnIdle { scale = size }
+            for (label in listOf("Apps", "Timeline", "Installed", "Excluded")) {
+                control(label).tap()
+                control(label).assertIsSelected()
+                val layouts = mutableListOf<TextLayoutResult>()
+                ui.onNodeWithText(label, useUnmergedTree = true)
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                assertFalse("Truncated $label at scale $size", layouts.single().hasVisualOverflow)
+            }
+        }
     }
 
     @Test fun longNamesStayTappableInANarrowContainerAtDoubleFontScale() {

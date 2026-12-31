@@ -162,6 +162,15 @@ class CombinedDashboardTest {
         ui.onNode(hasText("Phone only") and hasText("14m")).assertIsDisplayed()
         ui.onNode(hasText("Both") and hasText("6m")).assertIsDisplayed()
         ui.onNode(hasText("Desktop only") and hasText("24m")).assertIsDisplayed()
+        val viewport = reportList().getUnclippedBoundsInRoot()
+        val heading = ui.onNodeWithText("By hour").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val lastKey = ui.onNode(hasText("Desktop only") and hasText("24m")).getUnclippedBoundsInRoot()
+        check(heading.top >= viewport.top - 1.dp && lastKey.bottom <= viewport.bottom + 1.dp) {
+            "Selected hour must show its heading and all three readings together"
+        }
+        captureBoth("hour")
+        // A theme change should preserve the hour under inspection.
+        ui.onNode(hasText("Both") and hasText("6m")).assertIsDisplayed()
         reveal(hasTestTag("combined-reset")).performClick()
         ui.onNodeWithTag("combined-reset").assertDoesNotExist()
         ui.onNodeWithText(hourWindow(17)).assertDoesNotExist()
@@ -169,8 +178,11 @@ class CombinedDashboardTest {
     }
 
     @Test fun rankingsRouteEachAppToItsOwnDevice() {
-        reportList().performScrollToNode(hasText("All apps"))
+        // On a wide display the heading can fit at the bottom of Overview
+        // while the app rows are still offscreen. Approach it from below.
+        reveal(hasText("Details"))
         reveal(hasText("All apps"))
+        ui.onNodeWithTag("combined-app-phone-0").assertIsDisplayed()
         captureBoth("details")
         reveal(hasTestTag("combined-app-phone-0")).assertTextContains("Ripple Chat")
             .assertTextContains("1h 25m").performClick()

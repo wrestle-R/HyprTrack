@@ -1,18 +1,23 @@
 package app.hyprtrack
 
 import android.content.SharedPreferences
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -92,6 +97,32 @@ internal class ActivityFilters(private val prefs: SharedPreferences) {
     )
 }
 
+// Activity has a fixed set of destinations. Keep even the last one visible
+// without a sideways swipe, and wrap in pairs for larger text.
+@Composable internal fun ActivityViews(remote: Boolean, current: String, select: (String) -> Unit) {
+    val choices = if (remote) listOf("Apps", "Timeline") else listOf("Apps", "Timeline", "Installed", "Excluded")
+    val scale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 92.dp * choices.size * scale) {
+            Options(choices, current, select)
+            return@BoxWithConstraints
+        }
+        val columns = when {
+            maxWidth >= 58.dp * scale * choices.size -> choices.size
+            maxWidth >= 58.dp * scale * 2 -> 2
+            else -> 1
+        }
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(3.dp).selectableGroup()) {
+            for (row in choices.chunked(columns)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (title in row) ReportTab(title, current == title, true, Modifier.weight(1f)) { select(title) }
+                }
+            }
+        }
+    }
+}
+
 internal fun LazyListScope.applications(
     s: State, report: Report, range: ReportRange, classes: Map<String, Classification>,
     filters: ActivityFilters, remote: Boolean, inspect: (String) -> Unit, history: TimelineDetail?, combined: Overlap?
@@ -103,8 +134,7 @@ internal fun LazyListScope.applications(
         Column {
             SettingsSearch("Find an app", f.query) { f.query = it }
             Gap(4)
-            val views = if (remote) listOf("Apps", "Timeline") else listOf("Apps", "Timeline", "Installed", "Excluded")
-            Options(views, f.view) { f.view = it }
+            ActivityViews(remote, f.view) { f.view = it }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 if (f.view != "Timeline") ChooseValue("Sort apps by", order, sorts, "Sort · $order", f::sortBy)
                 if (!remote) ActivityFilterButton(classes, f)

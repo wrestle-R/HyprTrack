@@ -13,9 +13,13 @@ The desktop companion can run at login. The main dashboard can close. An approve
 
 ## Read a combined day
 
-On **Today**, the big number counts each minute once. If you used a laptop for 8 hours, a phone for 3 hours and both for 1 of those hours, the total is 10 hours. The smaller device totals still show all 8 and 3 hours. Tap a bar to see how much of that hour was phone only, both or desktop only. **Reset** brings back the full breakdown. Change the date range for a longer view.
+On **Today**, the big number counts each minute once. If you used a laptop for 8 hours, a phone for 3 hours and both for 1 of those hours, the total is 10 hours. The smaller device totals still show all 8 and 3 hours. Tap a bar to see how much of that hour was phone only, both or desktop only. **Reset** brings back the full breakdown. Change the date range for a longer view. Connected reports cover up to 366 days at a time. For longer ranges, select **This phone** or compare one year at a time.
 
 **Insights** splits your time into **Together**, **Phone only** and **Desktop only**. Tap a bar or drag across the chart to read an hour or a day. Each app’s percentage refers to screen time on the device named beside it. If either device lacks the intervals needed to check overlap, you’ll see device totals without a combined estimate.
+
+With **Focus** enabled, select one day and open **Combined → Insights → Compare sessions**. The option appears for long desktop sessions when both devices have detail. It measures phone time during stretches of at least 15 minutes in one desktop app. Only stretches covered in full by phone history count. These are activity records. The desktop timer doesn’t share its history.
+
+The comparison requests that day's desktop app timeline only when you open it. Android also checks whether the screen turned on during those sessions. A screen wake can happen without a pickup. If Android’s event log no longer matches your hourly counts, the comparison omits the wake count. Exact wake times stay in memory on the phone for the calculation.
 
 **Dataflow** adds bytes, even during simultaneous use. Paired reports use decimal units on both screens. One GB is 1,000 MB. HyprTrack adds the original byte counts before rounding. It shows how many days each device reported, flags partial totals and distinguishes zero traffic from a missing reading. Choose **This phone** for Wi-Fi and mobile totals. The desktop does not label traffic by those categories.
 

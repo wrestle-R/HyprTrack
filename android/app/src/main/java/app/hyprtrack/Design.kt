@@ -5,6 +5,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -19,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.core.graphics.drawable.toBitmap
@@ -46,6 +48,21 @@ val base @Composable get() = MaterialTheme.colorScheme.background
 @Composable fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxWidth().background(sheet, RoundedCornerShape(16.dp))
         .border(1.dp, divider, RoundedCornerShape(16.dp)).padding(18.dp), content=content)
+}
+
+@Composable internal fun ReportTab(
+    label: String, active: Boolean, compact: Boolean, modifier: Modifier, onSelect: () -> Unit
+) {
+    Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+        .background(if (active) sheet else Color.Transparent)
+        .selectable(active, role = Role.Tab, onClick = onSelect)
+        .padding(horizontal = if (compact) 2.dp else 4.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center) {
+        Text(label, Modifier.fillMaxWidth(), fontSize = if (compact) 12.sp else 14.sp,
+            fontWeight = FontWeight.SemiBold, lineHeight = if (compact) 15.sp else 18.sp,
+            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            color = if (active) accent else hint)
+    }
 }
 
 @Composable fun Badge(id: String, name: String) {
