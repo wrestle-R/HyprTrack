@@ -160,8 +160,8 @@ internal class StoryArt(context: Context) {
             Chapter.TIME -> {
                 dial(min(126f,height*.23f),height*.27f,t.ramp(0f,.255f))
                 val value = (story.amount*t.ramp(.05f,.205f)).roundToLong()
-                write(String.format(Locale.US,"%,d",value),180f,height*.593f,96f,fg)
-                write("${story.unit} on screen",180f,height*.593f+57f,29f,fg)
+                write(String.format(Locale.US,"%,d",value),180f,height*.59f,min(96f,height*.18f),fg)
+                write("${story.unit} on screen",180f,height*.59f+66f,29f,fg)
                 reveal(subtitle) {
                     write("Across ${dayCount(story.active.size)} in $year.",180f,height*.85f,18f,fg,316f,false)
                     write(story.timeDetail,180f,height*.85f+24f,18f,fg,316f,false)
@@ -212,6 +212,13 @@ internal class StoryArt(context: Context) {
                     val side=size*.451f*k
                     val color=Color.rgb(43+(179*day.total/peak).toInt(),113+(142*day.total/peak).toInt(),76)
                     drawRoundRect(x-side,y-side,x+side,y+side,.2f*side,.2f*side,paint(color))
+                    if (size >= 44f && k > .9f) {
+                        val label = if (day.total < peak/4) cream else plum
+                        val detail = size >= 82f
+                        val date = if (detail) day.date.stamp() else day.date.dayOfMonth.toString()
+                        write(date,x,if (detail) y-size*.116f else y,min(38f,size*.223f),label,size*.8f)
+                        if (detail) write(duration(day.total),x,y+size*.135f,min(26f,size*.151f),label,size*.8f,false)
+                    }
                 }
                 write("Longest streak",180f,height*.56f,21f,fg,310f,false)
                 write(((count*t.ramp(.05f,.19f)).roundToInt()).toString(),180f,height*.70f,112f,lime)

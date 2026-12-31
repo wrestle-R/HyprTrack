@@ -96,6 +96,14 @@ import java.io.File
     val playable = chapters.size>1 && !last
     val clock = remember(story,index) { Animatable(0f) }
     val showComplete = remember(story,index) { paused || reduced }
+    val loading = remember { Animatable(0f) }
+    LaunchedEffect(story,failed,reduced) {
+        if (story==null && !failed && !reduced) {
+            // Fast local reads transition directly into the cover's entrance.
+            delay(120)
+            loading.animateTo(1f,infiniteRepeatable(tween(2200,easing=LinearEasing)))
+        }
+    }
     val status = when {
         failed -> "Couldn’t read your saved year."
         story==null -> "Adding up your year…"
@@ -155,7 +163,7 @@ import java.io.File
                 IconButton(onClick=close) { Icon(Icons.Default.Close,"Close Wrapped",tint=fg) }
             }
             if(last && story!=null) {
-                PosterPage(story,{go(index-1)},{go(0)})
+                PosterPage(story,{go(index-1)},{paused=reduced || reader;go(0)})
             } else {
                 val description = remember(chapter,story,status) { status ?: story?.describe(chapter).orEmpty() }
                 val gestures = if(!playable) Modifier else Modifier
@@ -185,7 +193,14 @@ import java.io.File
                              (slideOutHorizontally(tween(210)) { -it*direction/3 } + fadeOut(tween(150)))
                     }) { scene ->
                         Canvas(Modifier.fillMaxSize()) {
-                            val frame = if(!playable || scene!=chapter || showComplete || reduced) 1f else clock.value
+                            val frame = when {
+                                story==null && !failed && !reduced -> {
+                                    if (loading.value==0f) return@Canvas
+                                    .22f+.78f*loading.value
+                                }
+                                !playable || scene!=chapter || showComplete || reduced -> 1f
+                                else -> clock.value
+                            }
                             art.chapter(drawContext.canvas.nativeCanvas,size.width,size.height,scene,story,year,status,frame)
                         }
                     }

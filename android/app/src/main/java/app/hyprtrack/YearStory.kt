@@ -20,7 +20,7 @@ internal enum class Chapter(val paper: Int, val ink: Int = plum) {
 }
 
 private val dayFormat = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
-private fun LocalDate.stamp() = format(dayFormat)
+internal fun LocalDate.stamp() = format(dayFormat)
 private fun span(days: List<Day>) = when (days.size) {
     0 -> ""
     1 -> days.first().date.stamp()
