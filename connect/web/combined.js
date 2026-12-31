@@ -95,6 +95,7 @@ function overview(sources, comparison, reason) {
 const clockOptions = {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}
 const clock = new Intl.DateTimeFormat('en-GB', clockOptions)
 const withOffset = new Intl.DateTimeFormat('en-GB', {...clockOptions, timeZoneName: 'shortOffset'})
+const wallClock = new Intl.DateTimeFormat('en-GB', {...clockOptions, timeZone: 'UTC'})
 const date = new Intl.DateTimeFormat('en-GB', {weekday: 'short', month: 'short', day: 'numeric'})
 const weekday = new Intl.DateTimeFormat('en-GB', {weekday: 'short'})
 
@@ -115,8 +116,13 @@ function activity({points, hourly}, selection) {
   const scale = Math.max(1, Math.ceil(peak / unit)) * unit
   const labels = points.map(p => {
     if (!hourly) return date.format(p.start)
-    const format = new Date(p.start).getTimezoneOffset() === new Date(p.end).getTimezoneOffset() ? clock : withOffset
-    return format.format(p.start) + ' to ' + format.format(p.end)
+    const offset = new Date(p.start).getTimezoneOffset()
+    // Show the exclusive end in the bucket's own offset. A jump at the
+    // boundary must not suggest a two-hour bar or two identical start times.
+    if (offset !== new Date(p.end).getTimezoneOffset() || offset !== new Date(p.start - 1).getTimezoneOffset()) {
+      return withOffset.format(p.start) + ' to ' + wallClock.format(p.end - offset * 60000)
+    }
+    return clock.format(p.start) + ' to ' + clock.format(p.end)
   })
   const initial = points.findIndex(p => String(p.start) === selection)
   let selected

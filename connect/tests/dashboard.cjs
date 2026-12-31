@@ -165,7 +165,7 @@ async function test() {
     }
     stage = 'missing history and network coverage'
     await retry((reply, op, kind) => {
-      if (op === 'localReport' && kind === 'day') Object.assign(reply.days[0], {ms:0, detail:false, network:false})
+      if (op === 'localReport' && kind === 'day') Object.assign(reply.days[0], {ms:0, detail:false, network:false, available:false})
     })
     await totals(['Unavailable', day[1], 'Unavailable', 'Unavailable'])
     assert.equal(await page.locator('.network-total strong').textContent(), '110.0 MiB')
