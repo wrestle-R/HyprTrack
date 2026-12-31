@@ -138,7 +138,7 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
 @Composable private fun DeviceRange(s: State, from: LocalDate, through: LocalDate, year: Int?,
     content: @Composable (State,List<Day>,Boolean) -> Unit) {
     val app = LocalContext.current.tracker
-    val status by Connect.state.collectAsState()
+    val status by Connect.state.collectAsState(context = Dispatchers.Main.immediate)
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val active = lifecycle.isAtLeast(Lifecycle.State.STARTED)
     val peers = status.devices.filter { it.online }

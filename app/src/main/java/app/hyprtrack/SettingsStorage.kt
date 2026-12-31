@@ -153,7 +153,7 @@ private fun Tracker.manageHistory(start: String, failure: String, work: suspend 
 
 @Composable internal fun ArchiveSettings() {
     val app = LocalContext.current.tracker
-    val status by operation.collectAsState()
+    val status by operation.collectAsState(context = Dispatchers.Main.immediate)
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             app.manageHistory("Saving history…", "Couldn't save the archive. Check free space and remove any incomplete file before trying again.") {
@@ -199,7 +199,7 @@ private fun Tracker.manageHistory(start: String, failure: String, work: suspend 
 
 @Composable internal fun PrivacySettings(s: State, go: (String) -> Unit) {
     val app = LocalContext.current.tracker
-    val status by operation.collectAsState()
+    val status by operation.collectAsState(context = Dispatchers.Main.immediate)
     var confirmation by rememberSaveable { mutableStateOf<String?>(null) }
     Title("Your records", 19)
     Gap(6)

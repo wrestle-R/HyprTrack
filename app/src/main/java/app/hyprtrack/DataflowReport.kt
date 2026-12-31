@@ -12,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 
 private val trafficSorts = listOf("Total", "Downloaded", "Uploaded", "Name")
@@ -30,7 +32,7 @@ internal class FlowFilters(private val prefs: SharedPreferences) {
     val app = LocalContext.current.tracker
     return key(range) {
         val stream = remember(app, range) { app.observeRange(range.from, range.through).catch { emit(emptyList()) } }
-        val result by stream.collectAsState(initial = null)
+        val result by stream.collectAsStateWithLifecycle(initialValue = null, context = Dispatchers.Main.immediate)
         result
     }
 }
@@ -153,7 +155,7 @@ internal fun LazyListScope.dataflow(
 @Composable private fun NetworkGoal() {
     val app = LocalContext.current.tracker
     prefVersion()
-    val today = app.state.collectAsState().value.today
+    val today = app.state.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate).value.today
     val goal = app.prefs.getInt("dataGoalMB", 0) * 1_000_000L
     val cycle = ReportRange.cycle(today, app.prefs.getInt("billingDay", 1))
     val readings = if (goal > 0) observedDays(cycle)?.mapNotNull { it.mobile } else null

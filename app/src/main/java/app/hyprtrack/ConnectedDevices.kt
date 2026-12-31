@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -50,7 +51,7 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
 
 @Composable fun ConnectPage(scan: Boolean, close: () -> Unit) {
     val context = LocalContext.current
-    val status by Connect.state.collectAsState()
+    val status by Connect.state.collectAsState(context = Dispatchers.Main.immediate)
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf<JSONObject?>(null) }
     var busy by remember { mutableStateOf(false) }
