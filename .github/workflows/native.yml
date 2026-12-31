@@ -1,0 +1,40 @@
+name: Connect
+on:
+  push:
+    paths: ['connect/**', 'ci/native.sh', '.github/workflows/native.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      HYPRTRACK_SIGNAL_URL: ${{ vars.HYPRTRACK_SIGNAL_URL }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: connect/go.mod
+          cache-dependency-path: connect/**/go.sum
+      - uses: actions/setup-java@v5
+        with:
+          java-version: 17
+          distribution: temurin
+      - uses: android-actions/setup-android@v4
+      - run: |
+          sdkmanager 'platforms;android-36' 'ndk;28.2.13676358'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - run: ci/native.sh
+      - uses: actions/cache/save@v4
+        with:
+          path: app/libs/connect.aar
+          key: connect-v1-${{ hashFiles('connect/**/*.go','connect/**/*.mod','connect/**/*.sum','ci/native.sh') }}-${{ vars.HYPRTRACK_SIGNAL_URL }}
+      - run: |
+          cd connect
+          go test -race ./...
+          (cd mesh && go test -race -tags=mesh,ts_omit_logtail,ts_omit_netlog,ts_omit_cachenetmap,ts_omit_portmapper ./...)
+          (cd direct && go test -race ./...)
