@@ -4,6 +4,9 @@ const $ = id => document.getElementById(id)
 const modes = {off: 'Off', local: 'Local network only', tailscale: 'Tailscale', direct: 'Direct internet'}
 const expired = 'Open Connect again from HyprTrack Settings to start a private session.'
 let token, state, watch, selected, report, refreshTimer, codeTimer
+// One selected report only. Destroy every page on leave, failure or disconnect.
+const pages = new Map()
+let interval = 15000
 let busy = false
 let editing
 let followToday = true
@@ -59,6 +62,8 @@ function showCode(invite) {
 }
 
 function clearReport(message = '') {
+  pages.clear()
+  interval = 15000
   clearTimeout(refreshTimer)
   report?.abort()
   report = undefined
@@ -97,20 +102,23 @@ async function refresh(reset = false) {
   const controller = new AbortController()
   report = controller
   try {
-    const content = await fetchReport(call, selected, Number($('range').value), $('date').value, controller.signal)
+    const {content, changed} = await fetchReport(call, selected, Number($('range').value), $('date').value, controller.signal, pages)
     if (controller.signal.aborted || document.hidden) return
-    $('report').replaceChildren(content)
+    if (changed || !$('report').hasChildNodes()) $('report').replaceChildren(content)
+    interval = changed ? 15000 : Math.min(120000, interval * 2)
     $('availability').textContent = 'Live from Android · ' + Intl.DateTimeFormat().resolvedOptions().timeZone +
       ' · Updated ' + new Date().toLocaleTimeString()
   } catch (error) {
     if (controller.signal.aborted) return
+    pages.clear()
+    interval = Math.min(120000, interval * 2)
     $('report').replaceChildren()
     $('availability').textContent = error.message === 'version' ? 'Update HyprTrack on both devices to read this report.' :
       'The phone is unavailable. Open HyprTrack on the phone. Connect will retry automatically.'
   } finally {
     if (report === controller) {
       report = undefined
-      refreshTimer = setTimeout(refresh, 15000)
+      refreshTimer = setTimeout(refresh, interval)
     }
   }
 }
@@ -139,6 +147,9 @@ function phoneRow(device) {
     (device.latency ? ' · ' + device.latency + ' ms' : '') :
     device.paused ? 'Disconnected' : state.mode === 'off' ? 'Sharing off' : 'Offline · Open HyprTrack on the phone to reconnect.'
   row.append(el('p', 'Android · ' + status, connected ? 'online' : ''))
+  if (!connected && device.lastConnected > 0) {
+    row.append(el('p', 'Last connected ' + new Date(device.lastConnected).toLocaleString(), 'note'))
+  }
   const actions = el('div', '', 'actions')
   const view = button('View activity', () => openPhone(device), 'primary')
   view.disabled = !connected

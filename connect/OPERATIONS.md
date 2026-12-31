@@ -69,3 +69,9 @@ CONNECT_BROWSER_TEST=1 go test -count=1 -tags "$tags" -run '^TestBrowser$' .
 ```
 
 The test uses synthetic reports, scans a generated PNG, checks pagination, disconnect cleanup, reconnect, rename, revoke, startup controls and session expiry. It does not contact the real keyring, personal database, tailnet or a public signaling service.
+
+## Integrated build
+
+This branch pins the matching Android transport in the desktop Actions workflow. Its official CI build enables the public signaling origin at `https://hyprtrack-connect.vidyoyo.workers.dev`. A local build can opt in with `HYPRTRACK_SIGNAL_URL=https://hyprtrack-connect.vidyoyo.workers.dev ./build.sh`. The origin is public configuration. No Worker or TURN token belongs in either application. The default user setting is Off.
+
+A visible report can send a per-page content validator on refresh. Unchanged data returns a fresh clock and a short unchanged response. The browser keeps at most the current selection in memory, backs off from 15 to 120 seconds while unchanged, and discards it on navigation, loss of visibility, disconnect or error. Paired device records include operating system and last connection time, encrypted with the other connection settings.

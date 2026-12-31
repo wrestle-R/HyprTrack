@@ -5,7 +5,9 @@ package reports
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata" // Windows installations may lack an IANA zone database.
@@ -50,12 +53,13 @@ func DatabasePath() (string, error) {
 }
 
 type request struct {
-	V       int    `json:"v"`
-	Kind    string `json:"kind"`
-	From    string `json:"from"`
-	Through string `json:"through"`
-	Zone    string `json:"zone"`
-	Cursor  int    `json:"cursor"`
+	Tag     *string `json:"tag,omitempty"`
+	V       int     `json:"v"`
+	Kind    string  `json:"kind"`
+	From    string  `json:"from"`
+	Through string  `json:"through"`
+	Zone    string  `json:"zone"`
+	Cursor  int     `json:"cursor"`
 }
 
 type period struct {
@@ -90,7 +94,7 @@ func (q *request) parse(raw string, now int64) ([]period, *time.Location) {
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if dec.Decode(q) != nil || dec.Decode(new(any)) != io.EOF || q.V != 1 ||
-		q.Cursor < 0 || q.Cursor > maxRows || q.Zone == "" || q.Zone == "Local" ||
+		q.Tag != nil && len(*q.Tag) > 43 || q.Cursor < 0 || q.Cursor > maxRows || q.Zone == "" || q.Zone == "Local" ||
 		len(q.Zone) > 100 || strings.ContainsAny(q.Zone, ".\\\x00") {
 		return nil, nil
 	}
@@ -175,6 +179,30 @@ func QueryContext(parent context.Context, path, raw string) string {
 	}
 	if err != nil || ctx.Err() != nil || len(result) > maxPage {
 		return unavailable
+	}
+	if q.Tag != nil {
+		return conditional(result, now, *q.Tag)
+	}
+	return result
+}
+
+// Include a validator only for clients that ask for one. All successful
+// reports start with the same envelope. Exclude only its changing clock,
+// never a matching string somewhere in an application name.
+func conditional(body string, now int64, previous string) string {
+	prefix := `{"v":1,"now":` + strconv.FormatInt(now, 10) + ","
+	data, ok := strings.CutPrefix(body, prefix)
+	if !ok {
+		return body
+	}
+	digest := sha256.Sum256([]byte(data))
+	tag := base64.RawURLEncoding.EncodeToString(digest[:])
+	if previous == tag {
+		return prefix + `"unchanged":true}`
+	}
+	result := prefix + `"tag":"` + tag + `",` + data
+	if len(result) > maxPage {
+		return body
 	}
 	return result
 }

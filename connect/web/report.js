@@ -98,7 +98,11 @@ function render(days, labels) {
     p.append(el('strong', value))
     totals.append(p)
   }
-  metric('Screen time', duration(sum('ms')))
+  const recorded = days.filter(d => d.available !== false)
+  metric('Screen time', recorded.length ? duration(sum('ms')) : 'Unavailable')
+  if (recorded.length && recorded.length < days.length) {
+    fragment.append(el('p', 'Screen time covers ' + recorded.length + ' of ' + days.length + ' days.', 'note'))
+  }
   for (const [key, label] of [['pickups', 'Pickups'], ['unlocks', 'Unlocks']]) {
     if (days.some(d => d[key] != null)) metric(label, days.every(d => d[key] != null) ? sum(key) : 'Partial')
   }
@@ -119,16 +123,25 @@ function render(days, labels) {
   return fragment
 }
 
-export async function fetchReport(call, id, count, through, signal) {
+export async function fetchReport(call, id, count, through, signal, pages) {
   const start = new Date(through + 'T00:00:00Z')
   start.setUTCDate(start.getUTCDate() - count + 1)
   const from = dayKey(start)
   const days = []
   const labels = new Map()
   let cursor = 0
+  let changed = false
+  const next = new Map()
   do {
-    const request = JSON.stringify({v: 1, kind: count === 1 ? 'day' : 'summary', from, through, zone, cursor})
-    const result = await call({op: 'query', id, request}, signal)
+    const key = [id, from, through, cursor].join('/')
+    const cached = pages.get(key)
+    const request = JSON.stringify({v: 1, kind: count === 1 ? 'day' : 'summary', from, through, zone, cursor, tag: cached?.tag || ''})
+    const reply = await call({op: 'query', id, request}, signal)
+    if (signal.aborted || reply.v !== 1) throw new Error('version')
+    const result = reply.unchanged === true ? cached : reply
+    if (!result) throw new Error()
+    if (result !== cached) changed = true
+    if (result.tag) next.set(key, result)
     if (result.v !== 1) throw new Error('version')
     if (!Array.isArray(result.days) || !result.days.length || days.length + result.days.length > count) throw new Error()
     for (const day of result.days) {
@@ -142,5 +155,7 @@ export async function fetchReport(call, id, count, through, signal) {
     cursor = result.next
   } while (!signal.aborted)
   if (signal.aborted || days.length !== count) throw new Error()
-  return render(days, labels)
+  pages.clear()
+  for (const [key, value] of next) pages.set(key, value)
+  return {content: render(days, labels), changed}
 }

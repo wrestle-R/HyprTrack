@@ -388,3 +388,26 @@ func TestHistoryTablesUseIndexSeeks(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyChangesTravel(t *testing.T) {
+	path, db := fixture(t)
+	sample(t, db, "2025-01-01T12:00:00Z", nil, nil, "notes")
+	raw := rpc("day", "2025-01-01", "2025-01-01", "UTC", 0)
+	get := func(tag string) string { return Query(path, strings.TrimSuffix(raw, "}")+`,"tag":"`+tag+`"}`) }
+	var first, second struct{ Tag string }
+	body := get("")
+	if json.Unmarshal([]byte(body), &first) != nil || len(first.Tag) != 43 {
+		t.Fatal("no revision")
+	}
+	time.Sleep(2 * time.Millisecond)
+	short := get(first.Tag)
+	if !strings.Contains(short, `"unchanged":true`) || len(short) > 64 || strings.Contains(short, "notes") {
+		t.Fatal("repeated report")
+	}
+	sample(t, db, "2025-01-01T12:02:00Z", nil, nil, "reading")
+	change := get(first.Tag)
+	if json.Unmarshal([]byte(change), &second) != nil || second.Tag == first.Tag || !strings.Contains(change, "reading") {
+		t.Fatal("stale data")
+	}
+	t.Logf("initial=%d unchanged=%d changed=%d", len(body), len(short), len(change))
+}
