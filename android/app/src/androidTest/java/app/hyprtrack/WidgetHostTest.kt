@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -34,6 +35,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.time.LocalDate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 class WidgetHostTest {
@@ -279,9 +282,20 @@ class WidgetHostTest {
                 ui.runOnUiThread { copies.all { resets[it] == marker } }
             }
             Log.i("HTWidgetHost", "Requesting both copies again with unchanged readings, cycle=$cycle")
-            app.sendBroadcast(Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+            // This is the foreground host asking for an immediate repaint.
+            // Check broadcast delivery separately from applying RemoteViews.
+            val delivered = CountDownLatch(1)
+            val request = Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
                 .setComponent(kind.component(app))
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, copies))
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, copies)
+            app.sendOrderedBroadcast(request, null, object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    delivered.countDown()
+                }
+            }, null, Activity.RESULT_OK, null, null)
+            assertTrue("Launcher request still pending in cycle $cycle", delivered.await(10, TimeUnit.SECONDS))
+            Log.i("HTWidgetHost", "Delivered cycle=$cycle")
             assertTrue(wide.sameAs(first.face(272, 120, light, 17)))
             assertTrue(simple.sameAs(second.face(272, 120, dark, 17)))
         }
