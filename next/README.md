@@ -56,6 +56,10 @@ new desktop release. For Linux, update the asset URL and verified SHA-256 in
 `public/install.sh` together. For Mac, keep `MAC_VERSION`, the installer and
 the Mac runner’s download fixture in sync. Publish both tested DMGs and
 `SHA256SUMS` under the separate `macos-vX.Y.Z` tag with `--latest=false`.
+For Windows, publish the tested x64 setup EXE and `SHA256SUMS` under
+`windows-vX.Y.Z` with `--latest=false`. Check the downloaded EXE against
+the Windows runner artifact, then update `WINDOWS_VERSION` and
+`WINDOWS_SHA256` together. The PowerShell command verifies this exact file.
 The Linux updater uses GitHub’s latest release. Verify that it still serves
 `latest.json` before deploying the site. Run `python3 tests/installer.py` in a normal user
 session, then review the release page and corresponding docs.

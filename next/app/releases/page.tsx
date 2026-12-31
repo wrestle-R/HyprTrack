@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CodeBlock } from "@/components/code-block";
-import { INSTALL, LINUX_FILES, MAC_FILES, MAC_INSTALL, MAC_VERSION, RELEASE, REPO, VERSION } from "@/lib/site";
+import { INSTALL, LINUX_FILES, MAC_FILES, MAC_INSTALL, MAC_VERSION, RELEASE, REPO, VERSION, WINDOWS_FILES, WINDOWS_VERSION } from "@/lib/site";
 
 export const metadata:Metadata = {title:"Releases",description:"What’s new in HyprTrack Desktop. Download the latest release and keep your existing history.",alternates:{canonical:"/releases"}};
 
@@ -61,6 +61,27 @@ export default function Releases() {
         </ul>
         <CodeBlock label="Mac / Apple Silicon or Intel" code={MAC_INSTALL} />
         <p className="release-requirements">Requires macOS 13 or later. Tested on macOS 15. <Link href="/docs/mac#update">Update an existing installation</Link>.</p>
+      </div>
+    </article>
+    <article className="release-entry" id="windows">
+      <div>
+        <div className="release-version">
+          <strong>v{WINDOWS_VERSION}</strong>
+          <span className="current">Windows x64</span>
+          <time dateTime="2026-12-31">31 Dec 2026</time>
+        </div>
+        <nav className="release-files" aria-label="Windows setup and checksums">
+          {WINDOWS_FILES.map(({label,path}) => <a key={path} className="text-link" href={path}>{label}</a>)}
+        </nav>
+      </div>
+      <div>
+        <h2>HyprTrack on Windows</h2>
+        <ul>
+          <li>Use the x64 setup file to install the dashboard and recorder for your account.</li>
+          <li>Open Settings → General → Record at login to record app time and window titles, even with the dashboard closed.</li>
+          <li>Dataflow shows traffic by network adapter. Your history stays on this PC.</li>
+        </ul>
+        <p className="release-requirements">The installer is unsigned. <Link href="/docs/windows">Check the download or install with PowerShell</Link>.</p>
       </div>
     </article>
     <section className="archive" id="archive" aria-labelledby="archive-title">

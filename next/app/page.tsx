@@ -10,7 +10,7 @@ export const metadata: Metadata = { alternates:{canonical:"/"} };
 export default function Home() {
   return <main id="main">
     <section className="hero shell" aria-labelledby="hero-title">
-      <div className="hero-copy"><p className="eyebrow">Your day, in view.</p><h1 id="hero-title">Time leaves<br />a <em>trace.</em></h1><p className="hero-description">A quiet record of where your day goes.<br className="desktop-break" /> For Linux and Mac. Stored locally.</p><div className="hero-actions"><a className="text-link" href="#download">Install with curl</a><a href="#features" className="text-link">See how it works</a></div><p className="hero-platform mono">v{VERSION} · Linux · Mac · Free</p></div>
+      <div className="hero-copy"><p className="eyebrow">Your day, in view.</p><h1 id="hero-title">Time leaves<br />a <em>trace.</em></h1><p className="hero-description">A quiet record of where your day goes.<br className="desktop-break" /> For Linux, Mac and Windows.</p><div className="hero-actions"><a className="text-link" href="#download">Get HyprTrack</a><a href="#features" className="text-link">See how it works</a></div><p className="hero-platform mono">v{VERSION} · Linux · Mac · Windows · Free</p></div>
       <DayDial />
       <div className="principles"><div><span className="mono">01</span><span>Local by default.</span></div><div><span className="mono">02</span><span>Six ways to see it.</span></div><div><span className="mono">03</span><span>Open source, always.</span></div></div>
     </section>
@@ -23,8 +23,9 @@ export default function Home() {
       <div className="install-copy">
         <p className="eyebrow">02 / Install</p>
         <h2 id="install-title">One command.<br /><em>Starts at login.</em></h2>
-        <p>Run the command for your desktop in a terminal. The dashboard opens now. Only the recorder starts when you sign in again. Your history stays on your machine.</p>
+        <p>Use the Windows installer or run the command for your desktop. On Windows, turn on Record at login in Settings → General. Your history stays on your machine.</p>
         <div className="hero-actions">
+          <a className="text-link" href="/windows">Windows installer (.exe)</a>
           <Link className="text-link" href="/releases">Release files</Link>
           <Link className="text-link" href="/docs/mac">Mac setup</Link>
         </div>
@@ -35,7 +36,8 @@ export default function Home() {
         <CodeBlock code={MAC_INSTALL} label="Mac / Apple Silicon or Intel" />
         <p>The Mac command opts into a build without Apple Developer ID or notarization. <Link href="/docs/mac">Check the first launch steps</Link> before running it.</p>
         <a className="text-link" href="/install.sh">Read the script</a>
-        <p>Screen time for every desktop. Available on Linux x86_64 and Mac. Windows is planned.</p>
+        <p><strong>Windows x64</strong> · The installer is unsigned. <Link href="/docs/windows">Verify the file or install with PowerShell</Link>.</p>
+        <p>Screen time for every desktop. Available on Linux x86_64, Mac and Windows x64.</p>
       </div>
     </section>
   </main>;

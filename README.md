@@ -8,7 +8,7 @@ I built this dashboard because I'd spend all day on my laptop and still have no 
 
 It's called **Hypr**Track because it was only supposed to work on Hyprland. Now I'm trying to get it working on every desktop. The name stuck. I'm not creative enough to come up with a better one and I don't care enough to try.
 
-**[Linux](https://gethyprtrack.vercel.app/releases)** is available on x86_64. **[Mac](https://gethyprtrack.vercel.app/docs/mac)** runs on Apple Silicon and Intel. Windows is planned for later.
+**[Linux](https://gethyprtrack.vercel.app/releases)** is available on x86_64. **[Mac](https://gethyprtrack.vercel.app/docs/mac)** runs on Apple Silicon and Intel. **[Windows](https://gethyprtrack.vercel.app/windows)** is available for x64 PCs.
 
 ## Install on Linux
 
@@ -27,5 +27,9 @@ This build has no Apple Developer ID or notarization. [Read the Mac setup notes]
 ```sh
 curl -fsSL https://gethyprtrack.vercel.app/install.sh | HYPRTRACK_ALLOW_UNSIGNED_MAC=1 bash -s -- --autostart
 ```
+
+## Install on Windows
+
+[Download the Windows installer (.exe)](https://gethyprtrack.vercel.app/windows) or use the [PowerShell command](https://gethyprtrack.vercel.app/docs/windows). The installer is unsigned. Open HyprTrack from Start and turn on **Settings → General → Record at login** when you’re ready. Dataflow shows totals by network adapter.
 
 [Website](https://gethyprtrack.vercel.app) · [Setup and permissions](https://gethyprtrack.vercel.app/docs/collector) · [Background usage](https://gethyprtrack.vercel.app/docs/performance) · [Release files](https://gethyprtrack.vercel.app/releases)

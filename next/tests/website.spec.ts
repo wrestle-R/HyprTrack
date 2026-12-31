@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { INSTALL, MAC_INSTALL } from "../lib/site";
+import { INSTALL, MAC_INSTALL, WINDOWS_INSTALL } from "../lib/site";
 
-const chapters = ["start","collector","appearance","mappings","shortcuts","updating","privacy","performance","mac","troubleshooting"];
+const chapters = ["start","collector","appearance","mappings","shortcuts","updating","privacy","performance","mac","windows","troubleshooting"];
 
 test("home and every handbook chapter render without browser errors", async ({page}) => {
   const errors:string[] = [];
@@ -28,7 +28,7 @@ test("home and every handbook chapter render without browser errors", async ({pa
 test("responsive layouts keep the page and major text inside the viewport",async({page}) => {
   for (const width of [320,360,480,640,768,1024,1280,1440,1920]) {
     await page.setViewportSize({width,height:900});
-    for (const path of ["/","/docs/updating","/docs/collector","/docs/mac","/releases"]) {
+    for (const path of ["/","/docs/updating","/docs/collector","/docs/mac","/docs/windows","/releases"]) {
       await page.goto(path);
       await page.evaluate(() => document.fonts.ready);
       expect(await page.evaluate(() => document.documentElement.scrollWidth),`${path} at ${width}px`).toBeLessThanOrEqual(width + 1);
@@ -157,7 +157,7 @@ test("unknown chapters return a useful 404 and metadata routes work",async({page
 });
 
 test("key pages and both appearances pass automated accessibility checks",async({page}) => {
-  for (const path of ["/","/docs/start","/docs/shortcuts","/docs/mac","/releases"]) {
+  for (const path of ["/","/docs/start","/docs/shortcuts","/docs/mac","/docs/windows","/releases"]) {
     await page.goto(path);
     const results = await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa"]).analyze();
     expect(results.violations.map(v => ({id:v.id,nodes:v.nodes.map(n => n.target)})),path).toEqual([]);
@@ -210,7 +210,7 @@ test("previews are loaded before switching tabs and reuse their images",async({p
 
 test("the install link leads to a readable script and old handbook URLs still work", async ({page,request}) => {
   await page.goto("/");
-  await page.getByRole("link",{name:"Install with curl"}).click();
+  await page.getByRole("link",{name:"Get HyprTrack"}).click();
   await expect(page).toHaveURL(/#download$/);
   await expect(page.getByText(INSTALL,{exact:true})).toBeVisible();
   const script = await request.get("/install.sh");
@@ -266,7 +266,7 @@ test("the original landing layout leads with the day dial and explains platform 
   await expect(hero.getByRole("heading",{level:1})).toHaveAccessibleName("Time leaves a trace.");
   await expect(hero.getByRole("slider",{name:/Drag through a day/})).toBeVisible();
   await expect(hero.locator("em")).toHaveText("trace.");
-  await expect(page.locator("#download")).toContainText("Available on Linux x86_64 and Mac. Windows is planned.");
+  await expect(page.locator("#download")).toContainText("Available on Linux x86_64, Mac and Windows x64.");
   await expect(page.locator(".product-chrome")).toContainText("v2.4.0");
 });
 
@@ -307,4 +307,30 @@ test("Mac commands carry explicit consent and link to the matching release asset
   }
   await expect(page.locator("#login")).toContainText("After a restart");
   await expect(page.locator("#first")).toContainText("Open Anyway");
+});
+
+test("Windows setup is linked from the homepage, release and guide", async ({ page, request, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  for (const path of ["/", "/releases", "/docs/windows"]) {
+    await page.goto(path);
+    const link = page.getByRole("link", {name:/^Windows installer/});
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute("href", "/windows");
+    if (path !== "/") {
+      await expect(page.getByRole("link", {name:"Windows checksums"})).toHaveAttribute("href","/windowsums");
+    }
+  }
+  for (const [path, file] of [["/windows", "HyprTrack.Desktop_2.4.0_x64_setup.exe"], ["/windowsums", "SHA256SUMS"]]) {
+    const response = await request.get(path, { maxRedirects: 0 });
+    expect(response.status()).toBe(307);
+    expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/windows-v2.4.0/" + file);
+  }
+  await expect(page.locator("#login")).toContainText("Recording is off on a fresh install");
+  await expect(page.locator("#update")).toContainText("%LOCALAPPDATA%");
+  const digest = await page.getByLabel("Installer SHA-256 code").textContent();
+  expect(digest).toMatch(/^[a-f0-9]{64}$/);
+  await page.getByRole("button", { name:"Copy Install / Windows x64 commands" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(WINDOWS_INSTALL);
+  expect(WINDOWS_INSTALL).toContain("https://gethyprtrack.vercel.app/windows");
+  expect(WINDOWS_INSTALL).toContain(digest);
 });
