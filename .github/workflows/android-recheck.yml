@@ -63,7 +63,8 @@ jobs:
           disk-size: 3072M
           emulator-boot-timeout: 360
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -skin ${{ inputs.api == '29' && '720x1280' || inputs.api == '33' && '1920x1200' || inputs.api == '37' && '1840x2208' || '1080x2400' }} -dpi-device ${{ inputs.api == '29' && '320' || inputs.api == '33' && '240' || '420' }}
+          # The 16 KB mapper can abort SurfaceFlinger on color-buffer DMA reads.
+          emulator-options: -no-window -gpu ${{ inputs.api == '37' && 'swiftshader -feature -GLDirectMem' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -camera-back none -skin ${{ inputs.api == '29' && '720x1280' || inputs.api == '33' && '1920x1200' || inputs.api == '37' && '1840x2208' || '1080x2400' }} -dpi-device ${{ inputs.api == '29' && '320' || inputs.api == '33' && '240' || '420' }}
           script: cd android && bash ci/probe/recheck.sh
       - uses: actions/upload-artifact@v4
         if: always()
