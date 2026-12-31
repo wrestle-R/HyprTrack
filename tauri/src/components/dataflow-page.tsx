@@ -1,4 +1,4 @@
-import { isMac } from "./mac-recording"
+import { isMac, isWindows } from "./login-recording"
 import { memo, useDeferredValue, useEffect, useId, useMemo, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowDown01Icon, ArrowUp01Icon, InternetIcon } from "@hugeicons/core-free-icons"
@@ -56,25 +56,25 @@ export const DataflowPage = memo(function DataflowPage({ range, refreshVersion }
   return <div className="page-stack dataflow-page" aria-busy={query.refreshing}>
     <RefreshStatus refreshing={query.refreshing} error={query.error} />
     <section className="dataflow-intro">
-      <div><p className="eyebrow">Internet activity</p><h1>A little perspective<br />on every byte.</h1><p>Downloads, uploads, and the apps behind them.</p></div>
+      <div><p className="eyebrow">Internet activity</p><h1>A little perspective<br />on every byte.</h1><p>{isWindows ? "Downloads and uploads across your network adapters." : "Downloads, uploads, and the apps behind them."}</p></div>
       <div className="dataflow-context">
         <span className={`dataflow-status ${data.health.state}`} role="status"><i />{STATUS_LABELS[data.health.state] ?? "Unavailable"}</span>
-        <span>{isMac ? "Process totals" : "Apps + system services"}</span>
+        <span>{isWindows ? "Adapter totals" : isMac ? "Process totals" : "Apps + system services"}</span>
         <button type="button" className={`button secondary ${allHistory ? "selected" : ""}`} aria-pressed={allHistory} onClick={() => setAllHistory((value) => !value)}>{allHistory ? "Back to selected range" : "Explore all history"}</button>
       </div>
     </section>
 
     <section className="dataflow-stats" aria-label="Internet usage totals">
       <div className="dataflow-total"><span>Total transferred</span><strong>{measured ? formatBytes(total) : "—"}</strong><small>{data.rangeLabel}</small></div>
-      <div><span><HugeiconsIcon icon={ArrowDown01Icon} size={16} />Downloaded</span><strong>{measured ? formatBytes(data.rxBytes) : "—"}</strong><small>Received by your apps</small></div>
-      <div><span><HugeiconsIcon icon={ArrowUp01Icon} size={16} />Uploaded</span><strong>{measured ? formatBytes(data.txBytes) : "—"}</strong><small>Sent from your apps</small></div>
+      <div><span><HugeiconsIcon icon={ArrowDown01Icon} size={16} />Downloaded</span><strong>{measured ? formatBytes(data.rxBytes) : "—"}</strong><small>{isWindows ? "Received by this PC" : "Received by your apps"}</small></div>
+      <div><span><HugeiconsIcon icon={ArrowUp01Icon} size={16} />Uploaded</span><strong>{measured ? formatBytes(data.txBytes) : "—"}</strong><small>{isWindows ? "Sent from this PC" : "Sent from your apps"}</small></div>
       <div><span>Tracking coverage</span><strong>{measured ? `${data.coveragePercent}%` : "—"}</strong><small>Of the selected period</small></div>
     </section>
 
     <TransferChart data={data} series={series} setSeries={setSeries} measured={measured} />
 
-    {data.health.state !== "recording" && isMac ? <div className="panel dataflow-setup">
-      <p>Turn on Record at login in Settings → General. macOS reports process traffic with nettop. Very short connections may be missed.</p>
+    {data.health.state !== "recording" && (isMac || isWindows) ? <div className="panel dataflow-setup">
+      <p>Turn on Record at login in Settings → General. {isWindows ? "Windows reports totals for each network adapter." : "macOS reports process traffic with nettop. Very short connections may be missed."}</p>
       {data.health.state === "error" && <p>{data.health.detail}</p>}
     </div> : data.health.state !== "recording" ? <details className="panel dataflow-setup" open={data.health.state === "setup_required"}>
       <summary>Get Dataflow recording <span>One setup, then your usual collector command.</span></summary>
@@ -84,10 +84,10 @@ export const DataflowPage = memo(function DataflowPage({ range, refreshVersion }
     </details> : null}
 
     <section className="panel dataflow-apps">
-      <div className="panel-header"><div><p className="eyebrow">Where it goes</p><h2>Applications & services</h2><p>One total per app. Browser tabs stay together.</p></div><span className="pill">{data.applications.length} recorded</span></div>
-      <div className="dataflow-filters"><input className="input" type="search" placeholder="Find an app or service…" aria-label="Search internet applications" data-page-search value={search} onChange={(event) => setSearch(event.target.value)} />
-        <select hidden={isMac} className="select" aria-label="Filter internet applications" value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}><option value="all">All activity</option>{!isMac && <><option value="app">User apps</option><option value="system">System services</option><option value="unknown">Unattributed</option></>}</select>
-        <select className="select" aria-label="Sort internet applications" value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="total">Most data</option><option value="download">Most downloaded</option><option value="upload">Most uploaded</option></select>
+      <div className="panel-header"><div><p className="eyebrow">Where it goes</p><h2>{isWindows ? "Network adapters" : "Applications & services"}</h2><p>{isWindows ? "Windows reports data by connection, including virtual adapters." : "One total per app. Browser tabs stay together."}</p></div><span className="pill">{data.applications.length} recorded</span></div>
+      <div className="dataflow-filters"><input className="input" type="search" placeholder={isWindows ? "Find an adapter…" : "Find an app or service…"} aria-label={isWindows ? "Search adapters" : "Search internet applications"} data-page-search value={search} onChange={(event) => setSearch(event.target.value)} />
+        <select hidden={isMac || isWindows} className="select" aria-label="Filter internet applications" value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}><option value="all">All activity</option>{!isMac && !isWindows && <><option value="app">User apps</option><option value="system">System services</option><option value="unknown">Unattributed</option></>}</select>
+        <select className="select" aria-label={isWindows ? "Sort adapters" : "Sort internet applications"} value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="total">Most data</option><option value="download">Most downloaded</option><option value="upload">Most uploaded</option></select>
       </div>
       <ApplicationTable
         applications={data.applications}
@@ -101,7 +101,9 @@ export const DataflowPage = memo(function DataflowPage({ range, refreshVersion }
     </section>
 
     <footer className="dataflow-retention"><div><strong>History storage</strong><p>Choose how long to keep screen time and internet usage in Settings.</p></div><span>{data.archivedDays} internet days · {data.archivedActivityDays} screen-time days archived</span></footer>
-    <p className="dataflow-accounting"> {isMac
+    <p className="dataflow-accounting"> {isWindows
+      ? "Adapter totals include local traffic. A VPN or virtual adapter can count the same transfer twice."
+      : isMac
       ? "macOS nettop reports process counters. New processes start with a baseline, so short transfers can be missed. Totals can include local traffic."
       : "Traffic on physical interfaces includes LAN transfers. Loopback and virtual interfaces are excluded. Totals can differ from your provider’s meter."}</p>
   </div>
@@ -125,13 +127,14 @@ const ApplicationTable = memo(function ApplicationTable({
   const apps = filterApplications(ranked, search, scope, labels)
   if (!apps.length) {
     return <p className="dataflow-table-empty">
-      {applications.length ? "No applications match these filters." : "Apps will appear as their traffic is recorded."}
+      {isWindows ? (applications.length ? "No adapters match these filters." : "Adapters appear as traffic is recorded.")
+        : applications.length ? "No applications match these filters." : "Apps will appear as their traffic is recorded."}
     </p>
   }
   return <div className="dataflow-table-wrap">
     <table className="data-table">
-      <caption className="sr-only">Internet bytes by application for {rangeLabel}</caption>
-      <thead><tr><th>Application</th><th>Downloaded</th><th>Uploaded</th><th>Total data</th></tr></thead>
+      <caption className="sr-only">Internet bytes by {isWindows ? "adapter" : "application"} for {rangeLabel}</caption>
+      <thead><tr><th>{isWindows ? "Adapter" : "Application"}</th><th>Downloaded</th><th>Uploaded</th><th>Total data</th></tr></thead>
       <tbody>
         {apps.map((app, index) => {
           const bytes = app.rxBytes + app.txBytes
@@ -143,7 +146,7 @@ const ApplicationTable = memo(function ApplicationTable({
               <span className="dataflow-rank">{String(index + 1).padStart(2, "0")}</span>
               <div>
                 <strong>{app.appName}</strong>
-                <small>{isMac ? "Process" : app.scope === "system" ? "System service" : app.scope === "unknown" ? "Ownership unavailable" : "Application"}</small>
+                <small>{isWindows ? "Network adapter" : isMac ? "Process" : app.scope === "system" ? "System service" : app.scope === "unknown" ? "Ownership unavailable" : "Application"}</small>
               </div>
             </div></td>
             <td>{formatBytes(app.rxBytes)}</td>

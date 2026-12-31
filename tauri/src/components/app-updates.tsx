@@ -1,4 +1,4 @@
-import { isMac } from "./mac-recording"
+import { hasLoginControl, isWindows } from "./login-recording"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { AppUpdateState } from "../hooks/use-app-update"
 import { installedReleaseHistory, type ReleaseNotice } from "../hooks/use-release-notice"
@@ -26,11 +26,12 @@ export function UpdateControl({ update, compact = false }: { update: AppUpdateSt
   return <div className={compact ? "app-update-control" : "app-update-settings"}>
     {compact ? <button className="button primary header-button" type="button" disabled={update.busy} aria-busy={update.busy} onClick={install}>{update.busy ? progressLabel(update) : `Update to v${update.availableVersion}`}</button> : <>
       <div className="app-version-line"><strong>HyprTrack Desktop</strong><span className="pill">v{update.info.version}</span></div>
-      {isMac ? <p>Update the Mac app manually from gethyprtrack.vercel.app/docs/mac. Your activity history stays on this Mac.</p> : <>
+      {isWindows ? <p>Run the latest installer from gethyprtrack.vercel.app/windows to update. Your history stays on this PC.</p>
+        : hasLoginControl ? <p>Update the Mac app manually from gethyprtrack.vercel.app/docs/mac. Your activity history stays on this Mac.</p> : <>
       <p>{update.availableVersion ? `Version ${update.availableVersion} is ready.` : update.checking ? "Checking for updates…" : update.checked && update.info.updateSupported ? "You have the latest published version." : "Updates are checked when the app opens."}</p>
       {!update.info.updateSupported ? <p>In-app installation is available in the Linux AppImage. Update DEB/RPM packages through your package manager.</p> : null}
       </>}
-      <div className="app-update-actions">{!isMac && <button className="button secondary" type="button" disabled={update.checking || update.busy} onClick={() => { setOpen(true); void update.check() }}>{update.checking ? "Checking…" : "Check for updates"}</button>}
+      <div className="app-update-actions">{!hasLoginControl && <button className="button secondary" type="button" disabled={update.checking || update.busy} onClick={() => { setOpen(true); void update.check() }}>{update.checking ? "Checking…" : "Check for updates"}</button>}
         {history && <button className="button secondary" type="button" onClick={() => setShowHistory(true)}>Release history</button>}
         {update.availableVersion ? <button className="button primary" type="button" disabled={update.busy || !update.info.updateSupported} onClick={install}>{update.busy ? progressLabel(update) : "Install & restart"}</button> : null}
       </div>

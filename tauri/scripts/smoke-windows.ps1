@@ -1,0 +1,194 @@
+param(
+    [Parameter(Mandatory)]
+    [string] $Installer
+)
+
+$ErrorActionPreference = 'Stop'
+$installerPath = (Resolve-Path -LiteralPath $Installer).Path
+$installRoot = Join-Path $env:LOCALAPPDATA 'HyprTrack Desktop'
+$desktop = Join-Path $installRoot 'hyprtrack-desktop.exe'
+$recorder = Join-Path $installRoot 'collector/hyprtrack-recorder.exe'
+$schema = Join-Path $installRoot 'collector/_internal/network-schema.sql'
+$uninstaller = Join-Path $installRoot 'uninstall.exe'
+$db = Join-Path $env:LOCALAPPDATA 'com.hyprtrack.desktop/hyprtrack.db'
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$runName = 'HyprTrack Recorder'
+$menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'HyprTrack Desktop.lnk'
+
+function Get-RunCommand {
+    Get-ItemPropertyValue $runKey $runName -ErrorAction SilentlyContinue
+}
+
+function Wait-For([string] $Description, [scriptblock] $Condition, [int] $Seconds = 60) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    do {
+        if (& $Condition) { return }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    throw "Timed out waiting for $Description"
+}
+
+function Invoke-Checked([string] $Path, [string[]] $Arguments, [int] $ExpectedExit = 0) {
+    $process = Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru
+    try {
+        if (!$process.WaitForExit(180000)) {
+            $process.Kill()
+            throw "Timed out running $(Split-Path -Leaf $Path)"
+        }
+        if ($process.ExitCode -ne $ExpectedExit) {
+            throw "$(Split-Path -Leaf $Path) returned $($process.ExitCode), expected $ExpectedExit"
+        }
+    } finally {
+        $process.Dispose()
+    }
+}
+
+function Invoke-Recorder([string] $Action, [int] $ExpectedExit = 0) {
+    Invoke-Checked $recorder @('--login', $Action) $ExpectedExit
+}
+
+function Get-RecorderProcess {
+    Get-CimInstance Win32_Process -Filter "Name = 'hyprtrack-recorder.exe'" |
+        Where-Object ExecutablePath -eq ([IO.Path]::GetFullPath($recorder))
+}
+
+function Get-DatabaseState {
+    $result = @'
+import contextlib
+import json
+from pathlib import Path
+import sqlite3
+import sys
+
+try:
+    with contextlib.closing(sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro")) as db:
+        coverage = db.execute(
+            "SELECT COALESCE(MAX(ended_at), 0), COALESCE(SUM(ended_at-started_at), 0) FROM network_coverage"
+        ).fetchone()
+        activity = db.execute(
+            "SELECT COALESCE(MAX(id), 0) FROM activity_samples WHERE lower(window_title) LIKE '%hyprtrack desktop%'"
+        ).fetchone()[0]
+        print(json.dumps(dict(end=coverage[0], seconds=coverage[1], activity=activity,
+                              integrity=db.execute("PRAGMA integrity_check").fetchall() == [("ok",)])))
+except sqlite3.OperationalError:
+    print("{}")
+'@ | python - $db
+    if ($LASTEXITCODE -ne 0) { throw 'Could not query smoke database' }
+    $result | ConvertFrom-Json
+}
+
+if ((Test-Path $installRoot) -or (Test-Path (Split-Path $db)) -or
+    (Test-Path $menu) -or (Get-RunCommand) -or (Get-RecorderProcess)) {
+    throw 'Run this smoke test on a clean Windows test account'
+}
+$shell = New-Object -ComObject WScript.Shell
+$dashboard = $null
+try {
+    Invoke-Checked $installerPath @('/S')
+    foreach ($path in @($desktop, $recorder, $schema, $uninstaller, $menu)) {
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "Missing installed file $(Split-Path -Leaf $path)"
+        }
+    }
+    if ($shell.CreateShortcut($menu).TargetPath -ne $desktop) { throw 'Incorrect Start menu shortcut target' }
+    if (@(Get-ChildItem $installRoot -Recurse -File | Where-Object Name -match '\.(db|sqlite3?)(-|$)').Count) {
+        throw 'Installer contains a database'
+    }
+    Invoke-Recorder status 2
+    if ((Get-RunCommand) -or (Get-RecorderProcess)) { throw 'Recording was enabled on first installation' }
+    Write-Host 'Per-user install, packaged recorder, shortcut and opt-in default passed'
+
+    $dashboard = Start-Process -FilePath $desktop -PassThru
+    Wait-For 'installed dashboard window and WebView2 child' {
+        $dashboard.Refresh()
+        if ($dashboard.HasExited) { throw 'Installed dashboard exited during launch' }
+        $dashboard.MainWindowHandle -ne [IntPtr]::Zero -and
+            [bool](Get-CimInstance Win32_Process -Filter "ParentProcessId = $($dashboard.Id) AND Name = 'msedgewebview2.exe'")
+    }
+    if ([Environment]::UserInteractive) { $null = $shell.AppActivate([int] $dashboard.Id) }
+    # Probe the same desktop/session gates the recorder uses, without collecting titles in logs.
+    $collectorSource = Join-Path (Split-Path (Split-Path $PSScriptRoot)) 'collector'
+    $foreground = (@'
+import sys
+sys.path.insert(0, sys.argv[1])
+from windows_recorder import read_focus
+
+focus = read_focus()
+print(int(bool(focus and focus[1].casefold() == "hyprtrack-desktop")))
+'@ | python - $collectorSource) -eq '1'
+    if ($LASTEXITCODE -ne 0) { throw 'Foreground availability probe failed' }
+    if (!$foreground) {
+        Write-Warning 'Dashboard and WebView2 launched, but foreground capture could not be tested in this runner session'
+    }
+
+    $before = Get-DatabaseState
+    Invoke-Recorder enable
+    Invoke-Recorder status
+    $savedCommand = Get-RunCommand
+    if ($savedCommand -ne ('"' + [IO.Path]::GetFullPath($recorder) + '"')) {
+        throw 'Unexpected recorder Run command'
+    }
+    Invoke-Recorder enable
+    Invoke-Recorder status
+    Wait-For 'single installed recorder process' { @(Get-RecorderProcess).Count -eq 1 }
+    if ((Get-RunCommand) -ne $savedCommand) {
+        throw 'Repeated enable changed the Run value'
+    }
+    Wait-For 'fresh network coverage and foreground activity when available' {
+        $state = Get-DatabaseState
+        $state.integrity -and $state.seconds -gt $before.seconds -and
+            $state.end -gt $before.end -and (!$foreground -or $state.activity -gt $before.activity)
+    } 120
+    $first = Get-DatabaseState
+    Write-Host 'Recorder opt-in, repeated enable and live network coverage passed'
+    if ($foreground) { Write-Host 'Live foreground dashboard activity passed' }
+
+    Invoke-Recorder stop
+    Wait-For 'recorder shutdown' { !(Get-RecorderProcess) }
+    if ((Get-RunCommand) -ne $savedCommand) { throw 'Stop changed the startup command' }
+    # The verified stored value consists of a quoted executable with no arguments.
+    Start-Process -FilePath ($savedCommand.Trim('"'))
+    Wait-For 'network coverage after relaunch from the stored Run command' {
+        (Get-DatabaseState).end -gt $first.end
+    } 120
+
+    $null = $dashboard.CloseMainWindow()
+    Wait-For 'dashboard shutdown' { $dashboard.HasExited }
+    $beforeUpdate = Get-DatabaseState
+    Invoke-Checked $installerPath @('/S', '/UPDATE')
+    Invoke-Recorder status
+    if ((Get-RunCommand) -ne $savedCommand) { throw 'Update changed the startup command' }
+    Wait-For 'network coverage after installer update' {
+        $state = Get-DatabaseState
+        $state.integrity -and $state.end -gt $beforeUpdate.end -and $state.activity -ge $first.activity
+    } 120
+    Write-Host 'Stored Run command relaunch and in-place installer update passed'
+
+    Invoke-Recorder disable
+    Invoke-Recorder status 2
+    Wait-For 'recorder shutdown after disable' { !(Get-RecorderProcess) }
+    if (Get-RunCommand) { throw 'Disable left a Run entry' }
+    # Re-enable so uninstall must clean up a running recorder and its Run entry.
+    Invoke-Recorder enable
+    Invoke-Recorder status
+    Wait-For 'recorder before uninstall' { [bool](Get-RecorderProcess) }
+    Invoke-Checked $uninstaller @('/S')
+    Wait-For 'uninstaller cleanup' {
+        !(Test-Path $desktop) -and !(Test-Path $recorder) -and !(Test-Path $menu) -and
+            !(Get-RunCommand) -and !(Get-RecorderProcess)
+    }
+    $after = Get-DatabaseState
+    if (!$after.integrity -or $after.seconds -lt $first.seconds -or $after.activity -lt $first.activity) {
+        throw 'Uninstall did not preserve the recorded database'
+    }
+    Write-Host 'Disable, active-recorder uninstall and SQLite history preservation passed'
+} finally {
+    if ($dashboard -and !$dashboard.HasExited) { $dashboard.Kill() }
+    if ((Test-Path $uninstaller) -and (Test-Path $recorder)) {
+        try {
+            Invoke-Checked $uninstaller @('/S')
+        } catch {
+            Write-Warning 'Cleanup could not uninstall the smoke installation'
+        }
+    }
+}

@@ -50,6 +50,28 @@ pub fn copy_snapshot(payload: String) -> Result<(), String> {
     }
 }
 
+#[cfg(windows)]
+#[tauri::command]
+pub async fn copy_snapshot(payload: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let png = decode(&payload)?;
+        let rgba = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+            .map_err(|_| "Unable to read snapshot.")?
+            .into_rgba8();
+        arboard::Clipboard::new()
+            .and_then(|mut clipboard| {
+                clipboard.set_image(arboard::ImageData {
+                    width: rgba.width() as usize,
+                    height: rgba.height() as usize,
+                    bytes: rgba.into_raw().into(),
+                })
+            })
+            .map_err(|_| "Could not copy the image to the Windows clipboard.".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn save_snapshot(app: tauri::AppHandle, payload: String) -> Result<String, String> {
     let folder = app

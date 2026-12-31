@@ -1,0 +1,18 @@
+{
+  "bundle": {
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": false,
+    "shortDescription": "Local screen time and network usage for Windows",
+    "longDescription": "Track foreground apps and explore activity analytics from your own SQLite database.",
+    "resources": {
+      "target/windows-recorder/dist/hyprtrack-recorder/": "collector/"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/installer-hooks.nsh"
+      }
+    }
+  }
+}

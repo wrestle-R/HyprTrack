@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import contextlib
-import fcntl
 import json
 import os
 import re
@@ -17,8 +16,14 @@ from pathlib import Path
 from threading import Event, Thread
 
 
-DEFAULT_DATABASE = (Path.home() / "Library/Application Support/com.hyprtrack.desktop/hyprtrack.db"
-                    if sys.platform == "darwin" else Path(__file__).resolve().with_name("hyprtrack.db"))
+if sys.platform == "win32":
+    import msvcrt
+    DEFAULT_DATABASE = Path(os.environ["LOCALAPPDATA"]) / "com.hyprtrack.desktop" / "hyprtrack.db"
+else:
+    import fcntl
+    DEFAULT_DATABASE = (Path.home() / "Library/Application Support/com.hyprtrack.desktop/hyprtrack.db"
+                        if sys.platform == "darwin" else Path(__file__).resolve().with_name("hyprtrack.db"))
+
 CHECKPOINT_INTERVAL = 15
 MAX_RECONNECT_DELAY = 5.0
 SUSPEND_GAP_SECONDS = 5.0
@@ -715,15 +720,20 @@ def instance_lock(db_path: Path):
     lock_file = lock_path.open("a+", encoding="utf-8")
     try:
         try:
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
+            if sys.platform == "win32":
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError) as error:
             raise OSError(
                 f"HyprTrack is already running for {db_path}."
             ) from error
         yield
     finally:
-        with contextlib.suppress(OSError):
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        if sys.platform != "win32":
+            with contextlib.suppress(OSError):
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
         lock_file.close()
 
 
@@ -901,6 +911,7 @@ def _run(
     db_path: Path,
     checkpoint_interval: int = CHECKPOINT_INTERVAL,
     backend: str = "hyprland",
+    windows_event=None,
 ) -> None:
     recover_interrupted_activity(db_path)
     tracker = ActivityTracker(db_path, cache_writes=True)
@@ -923,7 +934,7 @@ def _run(
             # Linux niceness is per thread. Only the network worker and its
             # capture child yield priority when the desktop is busy.
             with contextlib.suppress(OSError):
-                if sys.platform != "darwin":
+                if sys.platform.startswith("linux"):
                     os.nice(4)
             run_network_worker(db_path, stop_event)
 
@@ -943,7 +954,10 @@ def _run(
                 if checkpoint_interrupted:
                     tracker.interrupt()
                     checkpoint_interrupted = False
-                if backend == "macos":
+                if backend == "windows":
+                    import windows_recorder
+                    windows_recorder.listen(tracker, stop_event, checkpoint_interval, clock, windows_event)
+                elif backend == "macos":
                     import macos
                     macos.listen(tracker, stop_event, checkpoint_interval, clock)
                 elif backend == "hyprland":
@@ -989,7 +1003,12 @@ def run(
     backend: str = "hyprland",
 ) -> None:
     with instance_lock(db_path):
-        _run(db_path, checkpoint_interval, backend)
+        if backend == "windows":
+            from windows_recorder import recorder_event
+            with recorder_event() as event:
+                _run(db_path, checkpoint_interval, backend, event)
+        else:
+            _run(db_path, checkpoint_interval, backend)
 
 
 def parse_args():
@@ -1010,7 +1029,10 @@ def parse_args():
         action="store_true",
         help="Record one sample and exit.",
     )
-    if sys.platform == "darwin":
+    if sys.platform == "win32":
+        parser.add_argument("--login", choices=("enable", "disable", "status", "stop", "resume"))
+        parser.set_defaults(backend="windows")
+    elif sys.platform == "darwin":
         parser.add_argument("--login", choices=("enable", "disable", "status"))
         parser.set_defaults(backend="macos")
     else:
@@ -1023,6 +1045,17 @@ def main() -> int:
     # The long-running desktop collector starts without command-line options.
     args = parse_args() if len(sys.argv) > 1 else None
     try:
+        if sys.platform == "win32":
+            import windows_recorder
+            if args and args.login:
+                return windows_recorder.login(args.login)
+            if args and (args.diagnose or args.once):
+                focus = windows_recorder.read_focus()
+                if args.diagnose:
+                    return 0 if focus else 1
+                return 0 if focus and record_sample(args.db, lambda: focus[1:]) else 1
+            run(args.db if args else DEFAULT_DATABASE, backend="windows")
+            return 0
         if sys.platform == "darwin":
             import macos
             if args and args.login:

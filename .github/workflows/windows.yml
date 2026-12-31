@@ -1,0 +1,52 @@
+name: Windows integration
+on:
+  push:
+    branches: [main, "windows-*-tests"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Desktop (Windows x64)
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tauri/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri/src-tauri
+          cache-on-failure: true
+      - name: Install build dependencies
+        run: |
+          python -m pip install pyinstaller==6.16.0 psutil==7.1.3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci --prefix tauri
+      - name: Package Windows desktop
+        run: ./tauri/scripts/build-windows.ps1 -ArtifactDirectory "$env:RUNNER_TEMP/hyprtrack-artifacts"
+      - name: Test Rust release build
+        run: cargo test --locked --release --features tauri/custom-protocol --manifest-path tauri/src-tauri/Cargo.toml
+      - name: Exercise installed desktop and recorder
+        run: |
+          $installer = @(Get-ChildItem "$env:RUNNER_TEMP/hyprtrack-artifacts" -Filter HyprTrack.Desktop_*_x64_setup.exe -File)
+          if ($installer.Count -ne 1) { throw 'Expected exactly one Windows installer' }
+          ./tauri/scripts/smoke-windows.ps1 -Installer $installer[0].FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HyprTrack-Windows-x64-CI
+          path: ${{ runner.temp }}/hyprtrack-artifacts/HyprTrack.Desktop_*_x64_setup.exe
+          if-no-files-found: error
+          retention-days: 3

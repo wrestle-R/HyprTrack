@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, expect, it, vi } from "vitest"
-import { MacRecording } from "./mac-recording"
+import { LoginRecording } from "./login-recording"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }))
 const login = vi.mocked(invoke)
@@ -11,7 +11,7 @@ beforeEach(() => { login.mockReset() })
 it("checks the saved state and only changes recording when asked", async () => {
   const user = userEvent.setup()
   login.mockResolvedValueOnce("disabled").mockResolvedValueOnce("enabled").mockResolvedValueOnce("disabled")
-  render(<MacRecording />)
+  render(<LoginRecording windows={false} />)
   await screen.findByText(/Off\. Your history/)
   expect(login.mock.calls).toEqual([["mac_login", { action: "status" }]])
 
@@ -28,7 +28,7 @@ it("lets you retry a failed read and repair a moved login item", async () => {
   const user = userEvent.setup()
   login.mockRejectedValueOnce("Check Login Items").mockResolvedValueOnce("repair")
     .mockRejectedValueOnce("Allow background activity").mockResolvedValueOnce("enabled")
-  render(<MacRecording />)
+  render(<LoginRecording windows={false} />)
   expect(await screen.findByRole("alert")).toHaveTextContent("Check Login Items")
   await user.click(screen.getByRole("button", { name: "Retry" }))
   expect(login).toHaveBeenLastCalledWith("mac_login", { action: "status" })
@@ -39,4 +39,17 @@ it("lets you retry a failed read and repair a moved login item", async () => {
   await user.click(repair)
   await screen.findByText("Enabled for this Mac user.")
   expect(screen.queryByRole("alert")).toBeNull()
+})
+
+it("explains the Windows recording scope and manages sign-in through the installed recorder", async () => {
+  const user = userEvent.setup()
+  login.mockResolvedValueOnce("disabled").mockResolvedValueOnce("enabled").mockResolvedValueOnce("disabled")
+  render(<LoginRecording windows />)
+  await screen.findByText("Off. Your history stays on this PC.")
+  expect(screen.getByText(/foreground apps, window titles and network adapter totals/)).toBeVisible()
+  await user.click(screen.getByRole("button", { name: "Start recording at login" }))
+  await screen.findByText("Enabled for this Windows user.")
+  await user.click(screen.getByRole("button", { name: "Stop recording and remove login item" }))
+  await screen.findByText("Off. Your history stays on this PC.")
+  expect(login.mock.calls).toEqual(["status", "enable", "disable"].map(action => ["windows_login", { action }]))
 })

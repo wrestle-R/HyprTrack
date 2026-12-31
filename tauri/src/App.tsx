@@ -1,4 +1,4 @@
-import { MacRecording, isMac } from "./components/mac-recording"
+import { LoginRecording, hasLoginControl } from "./components/login-recording"
 import { HistorySettings } from "./components/history-settings"
 import { WrappedEntry } from "./components/wrapped"
 import * as React from "react"
@@ -188,7 +188,7 @@ function LastHourCoverageBox({
         <Metric
           label="Untracked"
           value={`${Math.round(coverage.untrackedMinutes)} minutes untracked`}
-          detail={isMac ? "Enable recording in Settings → General" : "No recorded collector coverage"}
+          detail={hasLoginControl ? "Enable recording in Settings → General" : "No recorded collector coverage"}
         />
       </div>
     </section>
@@ -730,7 +730,7 @@ function SettingsPage({preferences, updatePreferences, update}: {
         onClick={() => {setSection(name); if(name === "History") setHistoryVisited(true)}}>{name}</button>)}
     </nav>
     {section === "General" && <>
-      {isMac && <MacRecording/>}
+      {hasLoginControl && <LoginRecording/>}
       <section className="settings-section">
         <h2>Appearance</h2>
         <Choice label="Display mode" options={[["system","System"],["light","Light"],["dark","Dark"]]}

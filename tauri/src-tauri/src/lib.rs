@@ -7,6 +7,8 @@ mod network;
 mod snapshot;
 mod storage;
 mod updater;
+#[cfg(windows)]
+mod windows_login;
 mod wrapped;
 
 #[cfg(target_os = "linux")]
@@ -244,6 +246,12 @@ fn supports_tray() -> bool {
     true
 }
 
+#[cfg(windows)]
+fn supports_tray() -> bool {
+    // The independent recorder survives closing the dashboard.
+    false
+}
+
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show window", true, None::<&str>)?;
     let hide = MenuItem::with_id(app, "hide", "Hide window", true, None::<&str>)?;
@@ -270,11 +278,12 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn old_app_data_database_candidate() -> Option<PathBuf> {
     None
 }
 
+#[cfg(unix)]
 fn home_dir() -> Result<PathBuf, String> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -297,6 +306,12 @@ fn collector_database_path() -> Result<PathBuf, String> {
     let root = home_dir()?.join("Library/Application Support/com.hyprtrack.desktop");
     #[cfg(target_os = "linux")]
     let root = collector_dir()?;
+    #[cfg(windows)]
+    let root = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or("Windows local application data is unavailable.")?
+        .join("com.hyprtrack.desktop");
     Ok(root.join(COLLECTOR_DATABASE_NAME))
 }
 
@@ -414,6 +429,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "macos")]
             mac_login::mac_login,
+            #[cfg(windows)]
+            windows_login::windows_login,
             get_wrapped,
             snapshot::copy_snapshot,
             snapshot::save_snapshot,

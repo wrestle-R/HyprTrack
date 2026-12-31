@@ -753,6 +753,11 @@ def run_network_worker(db_path, stop_event):
                 initialized = True
             flush_deferred(FLUSH_TIMEOUT)
             maintain_history()
+            if sys.platform == "win32":
+                import windows_recorder
+                set_status(db_path, "starting", "Reading Windows adapter counters.")
+                windows_recorder.capture(db_path, stop_event, maintain_history)
+                continue
             if sys.platform == "darwin":
                 import macos
                 set_status(db_path, "starting", "Reading macOS process counters.")
