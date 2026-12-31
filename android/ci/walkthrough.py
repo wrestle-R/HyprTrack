@@ -43,3 +43,12 @@ replace(code / "Tracker.kt", "val labels = state.value.labels.ifEmpty { appLabel
         "val labels = SyntheticHistory.labels")
 replace(code / "Tracker.kt", "val next = State(allowed = hasUsageAccess(),",
         'val next = State(allowed = prefs.getBoolean("synthetic", false),')
+# The recorded laptop is a local example. Never weaken the live report's secure
+# window or pretend there is a paired peer. Keep this code outside every APK
+# built by the normal pipeline.
+shutil.copy("ci/WalkthroughReport.kt", code)
+replace(code / "LiveReports.kt", "DeviceRange(s,from,through,null,content)",
+        "WalkthroughReport(s,from,through,content)")
+replace(code / "DesktopTimeline.kt", "    return key(source.peer, date) {", """
+    if (source.peer == "walkthrough") return TimelineDetail(mergeDesktopDay(desktop, local, true))
+    return key(source.peer, date) {""")
