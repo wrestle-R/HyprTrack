@@ -19,7 +19,7 @@ for target do
   esac
   export GOOS="${target%/*}" GOARCH="${target#*/}"
   out="dist/$GOOS-$GOARCH/hyprtrack-connect"
-  flags="-s -w -X github.com/wrestle-R/HyprTrack-Android/connect/direct.SignalURL=$signal"
+  flags="-s -w -X github.com/wrestle-R/HyprTrack/android/connect/direct.SignalURL=$signal"
   if [ "$GOOS" = windows ]; then
     out="$out.exe"
     flags="$flags -H=windowsgui"

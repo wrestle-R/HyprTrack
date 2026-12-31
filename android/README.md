@@ -1,17 +1,19 @@
 # HyprTrack for Android
 
-<img src="guide/welcome.png" alt="HyprTrack on Android asking for Usage Access and offering focus sessions without it" width="260">
+I built [HyprTrack](https://github.com/wrestle-R/HyprTrack) because I wanted to know where my time went on my laptop. Then I wanted to know how much of that time I also spent on my phone.
 
-I built HyprTrack to see where my time went on my laptop. Now I can ask the same question on my phone. Both apps live in this repo. Each keeps its own history.
+<img src="guide/dashboard.png" width="286" alt="HyprTrack on Android showing an hourly chart and the apps used most today, with synthetic activity">
+
+HyprTrack works offline. Your phone keeps its history, your laptop keeps its own, and neither needs a HyprTrack account. Pair them if you want to see both. An hour spent using the two together counts once when both have detailed records.
 
 ## Get started
 
-Open the signed APK on Android 10 or newer. Allow installation from the app you opened it with if Android asks. Open HyprTrack and choose **Allow Usage Access**. Select HyprTrack in Android Settings, enable access and return to the app. You can also skip this and start a focus session.
+There’s no public Android release yet. Use a signed test APK or [build from source](guide/build.md). Verify the checksum, then open the APK on Android 10 or newer. Android may ask you to allow installation from that app.
 
-**Today** shows time by app. Pick **7 days** in **Insights** to see when you use your phone most. **Dataflow** uses the network totals Android makes available. Tap an app to set a daily reminder. Allow notifications for reminders and completed sessions. Limits never block apps.
+Choose **Allow Usage Access**, enable HyprTrack in Android Settings and come back. Tap **Skip for now** on the pairing screen to use just your phone. You can also skip Usage Access and try the focus timer from **Settings → Focus and wellbeing**.
 
-In **Settings**, add a home screen widget, choose how long to keep history or open **HyprTrack Wrapped**. Tap the edges or swipe through the story. Check the portrait preview before saving or sharing it. The poster can include your most used app.
+Tap a bar to inspect an hour. Open **Activity** to set an app reminder. **Dataflow** shows the Wi-Fi and mobile totals Android reports, which can arrive late. Limits remind you. They don’t block apps.
 
-No account, internet permission or Accessibility service. Android can delay reminders and background updates. The first import covers up to three calendar days. Wrapped uses the history you have saved.
+To add a laptop later, open **Settings → Connected devices** and scan the QR code from the [desktop companion](guide/connect.md). The regular desktop installer doesn’t include it yet.
 
-[How tracking works](guide/design.md) · [Tests and resource use](guide/verification.md) · [Android builds](https://github.com/wrestle-R/HyprTrack/actions/workflows/android.yml)
+[Permissions and storage](guide/design.md) · [Pairing and privacy](guide/connect.md) · [Tests and performance](guide/verification.md) · [Build and signing](guide/build.md)

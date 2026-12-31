@@ -4,7 +4,7 @@ Connect is optional. It starts with sharing off and leaves the recorder, desktop
 
 ## Build
 
-Use Go 1.27.5 with sibling checkouts named `HyprTrack` and `HyprTrack-Android`. The main module and its direct and mesh adapters come from the Android checkout. Run these commands in `HyprTrack/connect`.
+Use Go 1.27.5 and a single HyprTrack checkout. The shared engine and both transport adapters live in [android/connect](../android/connect). Run these commands from `connect/` at the repository root.
 
 ```sh
 ./build.sh linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64

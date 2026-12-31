@@ -18,7 +18,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -37,27 +36,6 @@ val divider @Composable get() = MaterialTheme.colorScheme.outlineVariant
 val sheet @Composable get() = MaterialTheme.colorScheme.surface
 val base @Composable get() = MaterialTheme.colorScheme.background
 
-@Composable fun HyprTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val scheme = if (dark) darkColorScheme(
-        primary=Color(0xffffa371), onPrimary=Color(0xff301400), primaryContainer=Color(0xff49291b),
-        onPrimaryContainer=Color(0xffffbc95), background=Color(0xff101114), surface=Color(0xff191a1e),
-        onSurface=Color(0xfff6f6f7), onBackground=Color(0xfff6f6f7), onSurfaceVariant=Color(0xffbabcc7),
-        outlineVariant=Color(0xff32343c), secondaryContainer=Color(0xff49291b), onSecondaryContainer=Color(0xffffbb93))
-    else lightColorScheme(
-        primary=Color(0xffb84407), onPrimary=Color.White, primaryContainer=Color(0xffffe8d9),
-        onPrimaryContainer=Color(0xff873300), background=Color(0xfff8f8fa), surface=Color.White,
-        onSurface=Color(0xff151b29), onBackground=Color(0xff151b29), onSurfaceVariant=Color(0xff565e70),
-        outlineVariant=Color(0xffe3e4e9), secondaryContainer=Color(0xffffe8d9), onSecondaryContainer=Color(0xff923709))
-    MaterialTheme(colorScheme = scheme, typography = Typography(
-        bodyLarge=TextStyle(fontFamily=Outfit,fontSize=16.sp,lineHeight=23.sp),
-        bodyMedium=TextStyle(fontFamily=Outfit,fontSize=14.sp,lineHeight=20.sp),
-        labelMedium=TextStyle(fontFamily=Outfit,fontWeight=FontWeight.SemiBold,fontSize=12.sp),
-        labelLarge=TextStyle(fontFamily=Outfit,fontWeight=FontWeight.SemiBold,fontSize=15.sp),
-        headlineSmall=TextStyle(fontFamily=Display,fontWeight=FontWeight.Bold,fontSize=24.sp)
-    ), content=content)
-}
-
 @Composable fun Title(text: String, size: Int = 23, color: Color = ink, modifier: Modifier = Modifier) =
     Text(text, modifier, color, size.sp, fontWeight=FontWeight.Bold, fontFamily=Display,
         lineHeight=(size * 1.12f).sp, letterSpacing=(-0.025f * size).sp)
@@ -66,15 +44,15 @@ val base @Composable get() = MaterialTheme.colorScheme.background
 @Composable fun Mark(size: Int = 32) = Image(painterResource(R.drawable.ic_launcher), null, Modifier.size(size.dp))
 @Composable fun Gap(size: Int = 12) = Spacer(Modifier.height(size.dp))
 @Composable fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().background(sheet, RoundedCornerShape(22.dp))
-        .border(1.dp, divider, RoundedCornerShape(22.dp)).padding(18.dp), content=content)
+    Column(modifier.fillMaxWidth().background(sheet, RoundedCornerShape(16.dp))
+        .border(1.dp, divider, RoundedCornerShape(16.dp)).padding(18.dp), content=content)
 }
 
 @Composable fun Badge(id: String, name: String) {
     val context = LocalContext.current
     val bitmap by produceState<ImageBitmap?>(null,id) {
         value = withContext(Dispatchers.IO) {
-            if (id.startsWith('#')) null else runCatching {
+            if (id.startsWith('#') || id.startsWith("desktop:")) null else runCatching {
                 context.packageManager.getApplicationIcon(id).toBitmap(96,96).asImageBitmap()
             }.getOrNull()
         }
@@ -137,6 +115,12 @@ val base @Composable get() = MaterialTheme.colorScheme.background
             FLOW -> {
                 line(7f,4f,7f,20f);line(3f,16f,7f,20f);line(7f,20f,11f,16f)
                 line(17f,4f,17f,20f);line(13f,8f,17f,4f);line(17f,4f,21f,8f)
+            }
+            APPS -> {
+                for (x in listOf(3f, 13f)) for (y in listOf(3f, 13f)) {
+                    drawRoundRect(color, Offset(x*u, y*u), Size(7*u, 7*u),
+                        CornerRadius(1.7f*u), style=Stroke(1.8f*u))
+                }
             }
             FOCUS -> {
                 drawCircle(color,u*8,Offset(u*12,u*13),style=Stroke(2*u))

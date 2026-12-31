@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wrestle-R/HyprTrack-Android/connect/engine"
+	"github.com/wrestle-R/HyprTrack/android/connect/engine"
 )
 
 // Only the discovery layer is replaced. Pairing, mutual TLS, the RPC link,

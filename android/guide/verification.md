@@ -2,7 +2,7 @@
 
 ## Build and test
 
-[Android on GitHub Actions](../../.github/workflows/android.yml) runs from this repository when Android files change. Select **Android → Run workflow** for a manual build. The runner installs Android SDK 36 and uses Java 17 and the checked-in Gradle wrapper. It runs unit tests, builds the app and instrumentation packages, shrinks the release build and runs debug and release lint. A manifest check fails if the release adds internet access, broad package visibility or an Accessibility service.
+[Android on GitHub Actions](../../.github/workflows/android.yml) runs from this repository when Android files change. Select **Android → Run workflow** for a manual build. The runner installs Android SDK 36 and uses Java 17 and the checked-in Gradle wrapper. It runs unit tests, builds the app and instrumentation packages, shrinks the release build and runs debug and release lint. The manifest check requires the permissions for Usage Access and optional Connect. Broad package visibility, an Accessibility service and a VPN service fail the check.
 
 The packages artifact contains the debug build, its instrumentation package and an **unsigned** optimized APK. The debug package is only for disposable test devices. It shares the release application ID but uses a different certificate. Install updates with the same signing key to keep local history. The signing key is never included in the repository or the app.
 
@@ -14,7 +14,36 @@ A forced refresh imports Android’s activity events and requests the available 
 
 The signed build measurements use process CPU ticks from the Android emulator and PSS from Android’s memory report. The launcher sample measures a quiet interval between jobs. It cannot estimate energy use over a day. A physical phone with a SIM and normal charging, sleep and manufacturer power settings is needed to measure real battery impact or to compare traffic with carrier totals.
 
-## Signed Android 15 build
+## Android 1.1.0 test builds
+
+These results were collected before moving the app back under `android/` on December 31, 2026. The tests used synthetic activity. The APK had no public release. See the [Android workflow](../../.github/workflows/android.yml) for current results.
+
+On an Android 15 x86_64 emulator the first signed candidate upgraded 1.0 in place, with an identical certificate and a matching installed APK checksum. At the welcome screen the process used 0.10 seconds of CPU over 60.08 seconds, ending at 34.9 MiB PSS. In the background it used 0.09 seconds over 60.12 seconds, ending at 34.2 MiB. Those samples do not measure battery drain or a day of tracking.
+
+### Android to Linux
+
+The [manual test](../../.github/workflows/android-probe.yml) uses a fresh Android 16 emulator and a Linux companion with its LAN listener disabled. It decodes a synthetic desktop QR image, checks the phone identity, reads reports both ways and verifies revocation. The Linux peer can restrict its ICE candidates to force the encrypted Worker relay. Android runs its ordinary transport in both cases.
+
+| Route | Setup including approval | Median | p95 | Android CPU for 21 requests |
+| --- | ---: | ---: | ---: | ---: |
+| WebRTC with public signaling | 5.16 s | 2.54 ms | 5.61 ms | 22 ms |
+| Encrypted Worker fallback | 16.85 s | 50.05 ms | 53.91 ms | 41 ms |
+
+Each test made 21 warm requests for a 304-byte JSON day report. Both peers ran on the same GitHub runner. WebRTC used a short local network path. The relay carried encrypted bytes via Cloudflare after the direct attempt timed out. These figures exclude real camera scanning and human approval time. Results on a cellular connection can differ substantially.
+
+### Embedded Tailscale
+
+On Linux, run `sh ci/probe/network.sh` from the Android directory. Each case creates a private network namespace without an internet route. It uses embedded tsnet with an isolated test authority and a tiny synthetic request. The suite confirms pairing, restart with the same identity and revocation. In 21 requests per condition, median / p95 was 73.11 / 73.40 ms with 35 ms delay each way and 2 Mbit/s, 191.04 / 191.24 ms with 90 ms and 512 kbit/s, and 73.00 / 73.32 ms under 35 ms delay and a 2% loss model. These samples test reconnection logic and transport, not a real Tailscale account or mobile carrier.
+
+### Database size
+
+The [desktop benchmark](../../connect/reports/benchmark.md) used synthetic databases from 10 MiB to 5 GiB. The single-day dashboard response stayed at 1,150 bytes. On 5 GiB the median query took 13.52 ms and p95 took 18.07 ms. The 100 MiB repeat missed the 50 ms target at p95. The benchmark includes both runs and the slower monthly queries.
+
+### What still needs hardware
+
+Real camera pairing, SIM data, physical foldables, battery use, manufacturer power management, a real tailnet and Wi-Fi to cellular handoff need physical-device verification. The connection tests use synthetic identities. A disconnected report is cleared in the UI. Instrumentation checks the synthetic remote marker against local state, decrypted pairing settings and fixture files up to 8 MiB. This cannot establish what another app, system service or infrastructure provider retains.
+
+## Earlier signed Android 15 build
 
 On an Android 15 x86_64 phone emulator at 1080 × 2400, the optimized 1.0.0 build from [39face7](https://github.com/wrestle-R/HyprTrack/commit/39face792e4ccb161da3545882dda6603cff29ee) had three days of summaries, Usage Access, notifications and two pinned widgets. No focus timer or reminder was active. The process stayed alive throughout both samples. Later changes to Wrapped spacing, motion and labels do not affect these two screens.
 
@@ -25,7 +54,7 @@ On an Android 15 x86_64 phone emulator at 1080 × 2400, the optimized 1.0.0 buil
 
 These are individual observations, not an upper bound. They exclude Android’s launcher, system services and the host cost of running an emulator. For a repeat measurement, sample the same process before and after each interval, sum user and kernel ticks from /proc/PID/stat, divide by CLK_TCK and compare with elapsed uptime. Use the TOTAL PSS line from Android’s memory report. Discard the sample if the process restarts.
 
-## Disposable emulator checks
+## Earlier 1.0 emulator checks
 
 In [run 52969040865](https://github.com/wrestle-R/HyprTrack/actions/runs/52969040865), all nine instrumentation tests passed on each device. The reported window size is the app’s Android configuration in density independent pixels. Timings are for **all six** forced refreshes. The test database was 40 KiB on each fresh emulator, too small a sample to predict a year of storage.
 

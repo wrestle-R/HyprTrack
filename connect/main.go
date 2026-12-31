@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
-	"github.com/wrestle-R/HyprTrack-Android/connect/mobile"
+	"github.com/wrestle-R/HyprTrack/android/connect/mobile"
 	"github.com/wrestle-R/HyprTrack/connect/reports"
 )
 

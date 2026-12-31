@@ -28,15 +28,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
@@ -46,231 +50,19 @@ import java.io.File
     val context = LocalContext.current
     val art = remember(context) { StoryArt(context) }
     Surface(onClick=open,shape=RoundedCornerShape(22.dp),color=Color(orange),modifier=Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(start=20.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(vertical=16.dp)) {
-                Title("HyprTrack Wrapped",23,Color(plum))
-                Gap(4)
-                Note("Explore your year so far",color=Color(plum))
-            }
-            Canvas(Modifier.size(96.dp,110.dp)) {
-                art.record(drawContext.canvas.nativeCanvas,size.width*.62f,size.height*.53f,size.width*.53f)
-            }
-        }
-    }
-}
-
-@Composable fun WrappedPage(s: State, close: () -> Unit) {
-    val activity = LocalActivity.current as MainActivity
-    var year by rememberSaveable { mutableIntStateOf(s.today.year) }
-    var attempt by remember { mutableIntStateOf(0) }
-    var years by remember { mutableStateOf(emptyList<Int>()) }
-    key(year,attempt) {
-        var story by remember { mutableStateOf<YearStory?>(null) }
-        var failed by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) {
-            try {
-                years = (listOf(s.today.year) + activity.tracker.years()).distinct()
-                val report = activity.tracker.year(year)
-                story = YearStory(report,year,s.labels)
-            } catch (e: CancellationException) { throw e }
-              catch (_: Exception) { failed = true }
-        }
-        StoryPlayer(story,year,years,failed,{ year=it },{ attempt++ },close)
-    }
-}
-
-@Composable private fun StoryPlayer(story: YearStory?, year:Int, years:List<Int>, failed:Boolean,
-                                    choose:(Int)->Unit, retry:()->Unit, close:()->Unit) {
-    val activity = LocalActivity.current as MainActivity
-    val art = remember(activity) { StoryArt(activity) }
-    val chapters = story?.chapters ?: listOf(Chapter.COVER)
-    val reduced = !ValueAnimator.areAnimatorsEnabled()
-    val reader = activity.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
-    var paused by rememberSaveable { mutableStateOf(reduced || reader) }
-    var selected by rememberSaveable { mutableIntStateOf(0) }
-    var menu by remember { mutableStateOf(false) }
-    val index = selected.coerceIn(chapters.indices)
-    val chapter = chapters[index]
-    val fg = Color(chapter.ink)
-    val last = chapter==Chapter.POSTER
-    val playable = chapters.size>1 && !last
-    val clock = remember(story,index) { Animatable(0f) }
-    val showComplete = remember(story,index) { paused || reduced }
-    val loading = remember { Animatable(0f) }
-    LaunchedEffect(story,failed,reduced) {
-        if (story==null && !failed && !reduced) {
-            // Fast local reads transition directly into the cover's entrance.
-            delay(120)
-            loading.animateTo(1f,infiniteRepeatable(tween(2200,easing=LinearEasing)))
-        }
-    }
-    val status = when {
-        failed -> "Couldn’t read your saved year."
-        story==null -> "Adding up your year…"
-        else -> null
-    }
-    fun go(position:Int) { selected=position.coerceIn(chapters.indices) }
-    BackHandler(index>0) { go(index-1) }
-    DisposableEffect(activity,chapter.ink) {
-        val bars = WindowCompat.getInsetsController(activity.window,activity.window.decorView)
-        val previousStatus = bars.isAppearanceLightStatusBars
-        val previousNav = bars.isAppearanceLightNavigationBars
-        bars.isAppearanceLightStatusBars = chapter.ink==plum
-        bars.isAppearanceLightNavigationBars = chapter.ink==plum
-        onDispose {
-            bars.isAppearanceLightStatusBars = previousStatus
-            bars.isAppearanceLightNavigationBars = previousNav
-        }
-    }
-    LaunchedEffect(clock,paused,menu,reduced) {
-        if(paused || menu || reduced || !playable) return@LaunchedEffect
-        activity.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val length = if(chapter==Chapter.TICKET || chapter==Chapter.APPS) 8500 else 6500
-            clock.animateTo(1f,tween(((1-clock.value)*length).toInt(),easing=LinearEasing))
-            if (selected==index) go(index+1)
-        }
-    }
-    val paper by animateColorAsState(Color(chapter.paper),tween(if(reduced) 0 else 240),label="Story paper")
-    Box(Modifier.fillMaxSize().background(paper).safeDrawingPadding(),contentAlignment=Alignment.Center) {
-        Column(Modifier.widthIn(max=540.dp).fillMaxSize()) {
-            if (chapters.size>1) Canvas(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,top=9.dp).height(4.dp)) {
-                val gap=4.dp.toPx()
-                val step=(size.width+gap)/chapters.size
-                for (i in chapters.indices) {
-                    val fill=when { i<index || (i==index && last) -> 1f; i>index -> 0f; else -> clock.value.coerceAtLeast(.04f) }
-                    val start=Offset(i*step,0f)
-                    drawRoundRect(fg.copy(alpha=.22f),start,Size(step-gap,size.height),CornerRadius(size.height))
-                    if(fill>0) drawRoundRect(fg,start,Size((step-gap)*fill,size.height),CornerRadius(size.height))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val recordWidth = if (maxWidth < 290.dp) 68.dp else 96.dp
+            Row(Modifier.padding(start=16.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(vertical=16.dp)) {
+                    Title("HyprTrack Wrapped",22,Color(plum))
+                    Gap(4)
+                    Note("Explore your year so far",color=Color(plum))
                 }
-            }
-            Row(Modifier.fillMaxWidth().padding(start=18.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
-                Glyph(TODAY,fg)
-                Spacer(Modifier.width(5.dp))
-                Text("HyprTrack",Modifier.weight(1f),color=fg,fontFamily=Display,fontWeight=FontWeight.Bold,
-                    fontSize=19.sp,letterSpacing=(-.5).sp,maxLines=1)
-                Box {
-                    if(years.size>1) TextButton(onClick={menu=true}) { Text("$year ▾",color=fg) }
-                    else Text(year.toString(),color=fg,fontFamily=Outfit,fontSize=15.sp)
-                    DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
-                        years.forEach { choice ->
-                            DropdownMenuItem(text={Text("$choice")},onClick={menu=false;choose(choice)})
-                        }
-                    }
-                }
-                if (playable) IconButton(onClick={go(chapters.lastIndex)}) {
-                    Icon(Icons.Default.Share,"Preview snapshot",tint=fg,modifier=Modifier.size(20.dp))
-                }
-                IconButton(onClick=close) { Icon(Icons.Default.Close,"Close Wrapped",tint=fg) }
-            }
-            if(last && story!=null) {
-                PosterPage(story,{go(index-1)},{paused=reduced || reader;go(0)})
-            } else {
-                val description = remember(chapter,story,status) { status ?: story?.describe(chapter).orEmpty() }
-                val gestures = if(!playable) Modifier else Modifier
-                    .pointerInput(index,story) {
-                        var dx=0f
-                        detectHorizontalDragGestures(onDragStart={ dx=0f },onDragEnd={
-                            if(dx < -42.dp.toPx()) go(index+1)
-                            if(dx > 42.dp.toPx()) go(index-1)
-                        }) { change,delta -> change.consume(); dx+=delta }
-                    }.pointerInput(index,story) {
-                        detectTapGestures { offset ->
-                            when {
-                                offset.x<size.width*.28f -> go(index-1)
-                                offset.x>size.width*.72f -> go(index+1)
-                                !reduced -> paused=!paused
-                            }
-                        }
-                    }
-                Box(Modifier.weight(1f).fillMaxWidth().then(gestures).semantics {
-                    contentDescription=description
-                    liveRegion=LiveRegionMode.Polite
-                }) {
-                    AnimatedContent(chapter,modifier=Modifier.fillMaxSize(),label="Chapter",transitionSpec={
-                        val direction=if(targetState.ordinal>initialState.ordinal) 1 else -1
-                        if(reduced) EnterTransition.None togetherWith ExitTransition.None
-                        else (slideInHorizontally(tween(280)) { it*direction/3 } + fadeIn(tween(220))) togetherWith
-                             (slideOutHorizontally(tween(210)) { -it*direction/3 } + fadeOut(tween(150)))
-                    }) { scene ->
-                        Canvas(Modifier.fillMaxSize()) {
-                            val frame = when {
-                                story==null && !failed && !reduced -> {
-                                    if (loading.value==0f) return@Canvas
-                                    .22f+.78f*loading.value
-                                }
-                                !playable || scene!=chapter || showComplete || reduced -> 1f
-                                else -> clock.value
-                            }
-                            art.chapter(drawContext.canvas.nativeCanvas,size.width,size.height,scene,story,year,status,frame)
-                        }
-                    }
-                }
-                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),
-                    horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                    if(playable) {
-                        IconButton(onClick={go(index-1)},enabled=index>0,modifier=Modifier.background(fg.copy(alpha=.1f),CircleShape)) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack,"Previous story",tint=if(index>0) fg else fg.copy(alpha=.33f))
-                        }
-                        if(!reduced) TextButton(onClick={paused=!paused}) {
-                            Text(if(paused) "Play" else "Pause",color=fg,fontSize=16.sp)
-                        } else Text("${index+1} / ${chapters.size}",color=fg)
-                        Button(onClick={go(index+1)},colors=ButtonDefaults.buttonColors(containerColor=fg,contentColor=paper),
-                            contentPadding=PaddingValues(horizontal=17.dp),modifier=Modifier.heightIn(min=48.dp)) {
-                            Text(if(index==chapters.lastIndex-1) "Snapshot" else "Next",fontSize=16.sp)
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward,null,Modifier.size(19.dp))
-                        }
-                    } else {
-                        if(failed) TextButton(onClick=retry) { Text("Try again",color=fg) }
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick=close) { Text("Close",color=fg) }
-                    }
+                Canvas(Modifier.size(recordWidth,110.dp)) {
+                    art.record(drawContext.canvas.nativeCanvas,size.width*.62f,size.height*.53f,size.width*.53f)
                 }
             }
         }
-    }
-}
-
-@Composable private fun ColumnScope.PosterPage(story:YearStory,back:()->Unit,replay:()->Unit) {
-    val ctx=LocalContext.current
-    val scope=rememberCoroutineScope()
-    var light by rememberSaveable { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    val image = key(story,light) {
-        produceState<Bitmap?>(null) {
-            value=withContext(Dispatchers.Default) { StoryArt(ctx).poster(story,light) }
-        }.value
-    }
-    val fg=Color(cream)
-    fun output(save:Boolean) {
-        if(image==null || busy) return
-        busy=true
-        scope.launch {
-            try {
-                if(save) {
-                    saveImage(ctx,image,story.year)
-                    Toast.makeText(ctx,"Saved to Pictures / HyprTrack",Toast.LENGTH_SHORT).show()
-                } else share(ctx,image)
-            } catch (e:CancellationException) { throw e }
-              catch (_: Exception) { Toast.makeText(ctx,"Couldn’t export your snapshot.",Toast.LENGTH_LONG).show() }
-            finally { busy=false }
-        }
-    }
-    Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal=12.dp),contentAlignment=Alignment.Center) {
-        if(image==null) CircularProgressIndicator(color=fg)
-        else Image(image.asImageBitmap(),story.describe(Chapter.POSTER),Modifier.fillMaxSize())
-    }
-    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,
-        horizontalArrangement=Arrangement.SpaceBetween) {
-        IconButton(onClick=back) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"Previous story",tint=fg) }
-        TextButton(onClick=replay) { Text("Replay",color=fg) }
-        TextButton(onClick={light=!light}) { Text(if(light) "Use dark" else "Use light",color=fg) }
-    }
-    Row(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,bottom=8.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        Button(onClick={output(true)},enabled=image!=null && !busy,modifier=Modifier.weight(1f).heightIn(min=48.dp),
-            colors=ButtonDefaults.buttonColors(containerColor=Color(cream),contentColor=Color(plum))) { Text("Save PNG") }
-        Button(onClick={output(false)},enabled=image!=null && !busy,modifier=Modifier.weight(1f).heightIn(min=48.dp),
-            colors=ButtonDefaults.buttonColors(containerColor=Color(orange),contentColor=Color(plum))) { Text("Share") }
     }
 }
 
@@ -299,8 +91,13 @@ private suspend fun share(context:Context, image:Bitmap) {
     val uri=withContext(Dispatchers.IO) {
         val folder=File(context.cacheDir,"wrapped").apply { mkdirs() }
         val file=File(folder,"HyprTrack-${java.util.UUID.randomUUID()}.png")
-        file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
-        FileProvider.getUriForFile(context,"app.hyprtrack.snapshot",file)
+        try {
+            file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
+            FileProvider.getUriForFile(context,"app.hyprtrack.snapshot",file)
+        } catch (e:Exception) {
+            file.delete()
+            throw e
+        }
     }
     val intent=Intent(Intent.ACTION_SEND).apply {
         type="image/png"
@@ -309,4 +106,368 @@ private suspend fun share(context:Context, image:Bitmap) {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.launchSafely(Intent.createChooser(intent,"Share Wrapped"))
+}
+
+@Composable private fun reduceWrappedMotion(): Boolean {
+    prefVersion()
+    return LocalContext.current.tracker.prefs.getBoolean("reduceMotion",false) ||
+        !ValueAnimator.areAnimatorsEnabled()
+}
+
+@Composable fun WrappedLoading(year: Int) {
+    val context = LocalContext.current
+    val art = remember(context) { StoryArt(context) }
+    val reduced = reduceWrappedMotion()
+    val loading = remember { Animatable(0f) }
+    val message = "Adding up your year…"
+    LaunchedEffect(reduced) {
+        if (!reduced) loading.animateTo(1f,infiniteRepeatable(tween(2200,easing=LinearEasing)))
+    }
+    Canvas(Modifier.fillMaxSize().background(Color(orange)).semantics { contentDescription=message }) {
+        art.chapter(drawContext.canvas.nativeCanvas,size.width,size.height,Chapter.COVER,null,year,
+            message,if (reduced) 1f else .22f + .78f*loading.value)
+    }
+}
+
+@Composable fun WrappedPage(s: State, close: () -> Unit) {
+    val app = LocalContext.current.tracker
+    val version = prefVersion()
+    if (!wrappedAvailable(s,app.prefs.getBoolean("wrappedPreview",false))) {
+        LaunchedEffect(Unit) { close() }
+        return
+    }
+    var year by rememberSaveable { mutableIntStateOf(s.today.year) }
+    var years by remember(s.today.year) { mutableStateOf(listOf(s.today.year)) }
+    LaunchedEffect(s.today.year) {
+        try {
+            years = (listOf(s.today.year,year) + app.years()).distinct().sortedDescending()
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) { years = listOf(year) }
+    }
+    Column(Modifier.fillMaxSize().background(base).safeDrawingPadding()) {
+        DeviceYear(s,year) { effective,report,remote ->
+            val overlap = LocalOverlap.current.takeIf { remote }
+            val story = remember(report,year,effective.labels,effective.focusEnabled,version,remote,overlap) {
+                val classes = buildMap {
+                    for ((id,_) in report.apps) {
+                        app.prefs.getString("class:$id",null)?.let { put(id,it) }
+                    }
+                }
+                YearStory(report,year,effective.labels,effective.focusEnabled,classes,overlap,remote)
+            }
+            // Changing device or losing the connection disposes every chart and
+            // bitmap. Only control state is saveable, never the annual report.
+            key(year,remote,overlap != null,effective.focusEnabled) {
+                StoryPlayer(story,years,{ year=it },close)
+            }
+        }
+    }
+}
+
+@Composable private fun StoryPlayer(story: YearStory, years: List<Int>, choose: (Int) -> Unit, close: () -> Unit) {
+    val activity = LocalActivity.current as MainActivity
+    val art = remember(activity) { StoryArt(activity) }
+    val chapters = story.chapters
+    val reduced = reduceWrappedMotion()
+    val reader = activity.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
+    var paused by rememberSaveable { mutableStateOf(reduced || reader) }
+    var selected by rememberSaveable { mutableIntStateOf(0) }
+    var menu by remember { mutableStateOf(false) }
+    var hideApps by rememberSaveable { mutableStateOf(false) }
+    var light by rememberSaveable { mutableStateOf(false) }
+    var landscape by rememberSaveable { mutableStateOf(false) }
+    val index = selected.coerceIn(chapters.indices)
+    val chapter = chapters[index]
+    val fg = Color(chapter.ink)
+    val last = chapter == Chapter.POSTER
+    val playable = chapters.size > 1 && !last
+    val clock = remember(index,chapter) { Animatable(0f) }
+    var showComplete by remember(index,chapter) { mutableStateOf(paused || reduced) }
+    var selection by remember(index,chapter) { mutableStateOf<Int?>(null) }
+    var reading by remember(index,chapter) { mutableStateOf(false) }
+    val description = remember(chapter,story,selection,hideApps) {
+        story.describe(chapter,selection,hideApps)
+    }
+    fun go(position:Int) { selected=position.coerceIn(chapters.indices) }
+    fun playPause() {
+        paused = !paused
+        if (paused) showComplete = true
+    }
+    fun inspect(bar:Int) {
+        selection = bar
+        paused = true
+        showComplete = true
+    }
+    BackHandler(index>0) { go(index-1) }
+    LaunchedEffect(clock,paused,menu,reading,reduced,playable) {
+        if (paused || menu || reading || reduced || !playable) return@LaunchedEffect
+        activity.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val length = when (chapter) {
+                Chapter.TICKET, Chapter.APPS, Chapter.DEVICES, Chapter.MIX -> 8500
+                Chapter.MONTHS, Chapter.CLOCK -> 9300
+                else -> 6500
+            }
+            clock.animateTo(1f,tween(((1-clock.value)*length).toInt(),easing=LinearEasing))
+            if (selected==index) go(index+1)
+        }
+    }
+    val paper by animateColorAsState(Color(chapter.paper),tween(if (reduced) 0 else 240),label="Story paper")
+    val fontScale = LocalDensity.current.fontScale
+    if (reading) AlertDialog(
+        onDismissRequest={reading=false},
+        title={Title("Wrapped ${story.year}",20)},
+        text={Text(description,Modifier.verticalScroll(rememberScrollState()),style=MaterialTheme.typography.bodyLarge)},
+        confirmButton={TextButton(onClick={reading=false}) { Text("Done") }}
+    )
+    BoxWithConstraints(Modifier.fillMaxSize().background(paper),contentAlignment=Alignment.Center) {
+        val compact = maxHeight < 320.dp && maxWidth >= 210.dp + 150.dp*fontScale && fontScale <= 1.35f && playable
+        val narrow = maxWidth < 315.dp || fontScale > 1.25f
+        val showReader = !last && (narrow || maxHeight < 380.dp)
+        Column(Modifier.widthIn(max=1060.dp).fillMaxSize()) {
+            if (chapters.size > 1) Canvas(Modifier.fillMaxWidth().padding(start=12.dp,end=12.dp,top=7.dp)
+                .height(4.dp).semantics { contentDescription = "Story ${index+1} of ${chapters.size}" }) {
+                val gap=4.dp.toPx()
+                val step=(size.width+gap)/chapters.size
+                for (i in chapters.indices) {
+                    val fill=when { i<index || (i==index && last) -> 1f; i>index -> 0f; else -> clock.value.coerceAtLeast(.04f) }
+                    val start=Offset(i*step,0f)
+                    drawRoundRect(fg.copy(alpha=.22f),start,Size(step-gap,size.height),CornerRadius(size.height))
+                    if(fill>0) drawRoundRect(fg,start,Size((step-gap)*fill,size.height),CornerRadius(size.height))
+                }
+            }
+            val controls: @Composable RowScope.() -> Unit = {
+                IconButton(onClick={go(index-1)},enabled=index>0,modifier=Modifier.background(fg.copy(alpha=.1f),CircleShape)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack,"Previous story",tint=if(index>0) fg else fg.copy(alpha=.33f))
+                }
+                if (!reduced) TextButton(onClick={playPause()},contentPadding=PaddingValues(horizontal=4.dp),
+                    modifier=Modifier.weight(1f)) {
+                    Text(if(paused) "Play" else "Pause",color=fg,fontSize=16.sp)
+                } else Box(Modifier.weight(1f),contentAlignment=Alignment.Center) {
+                    Text("${index+1} / ${chapters.size}",color=fg,fontSize=14.sp)
+                }
+                Button(onClick={go(index+1)},colors=ButtonDefaults.buttonColors(containerColor=fg,contentColor=paper),
+                    contentPadding=PaddingValues(horizontal=if(narrow || compact) 8.dp else 16.dp),
+                    modifier=Modifier.widthIn(max=if(compact) 108.dp else 138.dp).heightIn(min=48.dp)) {
+                    Text(if(index==chapters.lastIndex-1) "Snapshot" else "Next",fontSize=16.sp)
+                    if(!narrow && !compact) {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward,null,Modifier.size(19.dp))
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(start=if(compact) 4.dp else 12.dp,end=4.dp),
+                verticalAlignment=Alignment.CenterVertically) {
+                if (!compact && showReader) {
+                    TextButton(onClick={reading=true},modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)) {
+                        Text("Read",color=fg)
+                    }
+                } else if (!compact) {
+                    Glyph(TODAY,fg)
+                    Spacer(Modifier.width(5.dp))
+                    if (narrow) Spacer(Modifier.weight(1f))
+                    else Text("HyprTrack",Modifier.weight(1f),color=fg,fontFamily=Display,
+                        fontWeight=FontWeight.Bold,fontSize=19.sp,letterSpacing=(-.5).sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+                Box {
+                    if (years.size>1) TextButton(onClick={menu=true},contentPadding=PaddingValues(horizontal=4.dp)) {
+                        Text("${story.year} ▾",color=fg)
+                    } else Text(story.year.toString(),Modifier.padding(horizontal=6.dp),color=fg,fontFamily=Outfit,fontSize=15.sp)
+                    DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                        years.forEach { choice ->
+                            DropdownMenuItem(text={Text("$choice")},onClick={menu=false;choose(choice)})
+                        }
+                    }
+                }
+                if (playable) IconButton(onClick={go(chapters.lastIndex)}) {
+                    Icon(Icons.Default.Share,"Preview snapshot",tint=fg,modifier=Modifier.size(20.dp))
+                }
+                if (compact) controls()
+                IconButton(onClick=close) { Icon(Icons.Default.Close,"Close Wrapped",tint=fg) }
+            }
+            if (last) {
+                PosterPage(story,light,landscape,hideApps,{light=!light},{landscape=!landscape},{hideApps=!hideApps},
+                    {go(index-1)},{paused=reduced || reader;go(0)})
+            } else {
+                val gestures = if (!playable) Modifier else Modifier
+                    .pointerInput(index,chapter) {
+                        var stage = StoryStage(size.width.toFloat(),size.height.toFloat())
+                        var dx=0f
+                        var scrubbing=false
+                        detectHorizontalDragGestures(onDragStart={ offset ->
+                            dx=0f
+                            stage=StoryStage(size.width.toFloat(),size.height.toFloat())
+                            val bar=stage.barAt(chapter,offset.x,offset.y)
+                            scrubbing=bar!=null
+                            if(bar!=null) inspect(bar)
+                        },onDragEnd={
+                            if (!scrubbing) {
+                                if(dx < -42.dp.toPx()) go(index+1)
+                                if(dx > 42.dp.toPx()) go(index-1)
+                            }
+                        }) { change,delta ->
+                            change.consume()
+                            if(scrubbing) stage.barAt(chapter,change.position.x,change.position.y)?.let(::inspect)
+                            else dx+=delta
+                        }
+                    }.pointerInput(index,chapter,reduced) {
+                        detectTapGestures(onLongPress={reading=true}) { offset ->
+                            val bar=StoryStage(size.width.toFloat(),size.height.toFloat()).barAt(chapter,offset.x,offset.y)
+                            when {
+                                bar!=null -> inspect(bar)
+                                offset.x<size.width*.28f -> go(index-1)
+                                offset.x>size.width*.72f -> go(index+1)
+                                !reduced -> playPause()
+                            }
+                        }
+                    }
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().then(gestures).semantics {
+                    contentDescription=description
+                    liveRegion=LiveRegionMode.Polite
+                    if (playable) onLongClick("Read story") { reading=true; true }
+                    if (chapter.barCount>0) {
+                        val current=selection ?: if (chapter==Chapter.CLOCK) story.report.peak else story.peakMonth
+                        val label=if (chapter==Chapter.CLOCK) "hour" else "month"
+                        customActions=buildList {
+                            if(current>0) add(CustomAccessibilityAction("Previous $label") { inspect(current-1);true })
+                            if(current<chapter.barCount-1) add(CustomAccessibilityAction("Next $label") { inspect(current+1);true })
+                        }
+                    }
+                }) {
+                    key(chapters) {
+                        AnimatedContent(chapter,modifier=Modifier.fillMaxSize(),label="Chapter",transitionSpec={
+                            val direction=if(targetState.ordinal>initialState.ordinal) 1 else -1
+                            if (reduced) EnterTransition.None togetherWith ExitTransition.None
+                            else {
+                                val entrance = when(targetState) {
+                                    Chapter.AWARD,Chapter.STREAK,Chapter.MIX -> scaleIn(tween(310),initialScale=.82f)
+                                    Chapter.TICKET,Chapter.PICKUPS -> slideInVertically(tween(280)) { it/4 }
+                                    else -> slideInHorizontally(tween(280)) { it*direction/3 }
+                                }
+                                (entrance+fadeIn(tween(220))) togetherWith
+                                    (slideOutHorizontally(tween(210)) { -it*direction/3 }+fadeOut(tween(150)))
+                            }
+                        }) { scene ->
+                            Canvas(Modifier.fillMaxSize()) {
+                                val frame = if (!playable || scene!=chapter || showComplete || reduced) 1f else clock.value
+                                art.chapter(drawContext.canvas.nativeCanvas,size.width,size.height,scene,story,story.year,
+                                    null,frame,selection.takeIf { scene==chapter })
+                            }
+                        }
+                    }
+                }
+                if (playable && !compact) Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=5.dp),
+                    verticalAlignment=Alignment.CenterVertically, content=controls)
+            }
+        }
+    }
+}
+
+@Composable private fun ColumnScope.PosterPage(
+    story:YearStory, light:Boolean, landscape:Boolean, hideApps:Boolean,
+    theme:()->Unit, orientation:()->Unit, privacy:()->Unit, back:()->Unit, replay:()->Unit
+) {
+    val ctx=LocalContext.current
+    val scope=rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    // A change of privacy or device drops the previous bitmap immediately.
+    // Never leave an earlier print on screen or exportable while redrawing.
+    val result = key(story,light,landscape,hideApps,attempt) {
+        produceState<Result<Bitmap>?>(null) {
+            value=withContext(Dispatchers.Default) {
+                try { Result.success(StoryArt(ctx).poster(story,light,landscape,hideApps)) }
+                catch (e:CancellationException) { throw e }
+                catch (e:Exception) { Result.failure(e) }
+            }
+        }.value
+    }
+    val image=result?.getOrNull()
+    val fg=Color(cream)
+    val description=remember(story,hideApps) { story.describe(Chapter.POSTER,hideApps=hideApps) }
+    val reduced=reduceWrappedMotion()
+    fun output(save:Boolean) {
+        if(image==null || busy) return
+        busy=true
+        scope.launch {
+            try {
+                if(save) {
+                    saveImage(ctx,image,story.year)
+                    Toast.makeText(ctx,"Saved to Pictures / HyprTrack",Toast.LENGTH_SHORT).show()
+                } else share(ctx,image)
+            } catch (e:CancellationException) { throw e }
+              catch (_: Exception) { Toast.makeText(ctx,"Couldn't export your snapshot.",Toast.LENGTH_LONG).show() }
+            finally { busy=false }
+        }
+    }
+    if (expanded && image != null) Dialog(onDismissRequest={expanded=false},
+        properties=DialogProperties(usePlatformDefaultWidth=false)) {
+        Box(Modifier.fillMaxSize().background(Color(plum)).safeDrawingPadding()) {
+            Image(image.asImageBitmap(),description,Modifier.fillMaxSize().clickable(onClickLabel="Shrink snapshot") { expanded=false })
+            IconButton(onClick={expanded=false},modifier=Modifier.align(Alignment.TopEnd).background(Color(plum),CircleShape)) {
+                Icon(Icons.Default.Close,"Close snapshot",tint=fg)
+            }
+        }
+    }
+    val preview: @Composable (Modifier) -> Unit = { modifier ->
+        Box(modifier.padding(horizontal=10.dp,vertical=4.dp),contentAlignment=Alignment.Center) {
+            when {
+                image!=null -> Image(image.asImageBitmap(),description,
+                    Modifier.fillMaxSize().clickable(onClickLabel="Enlarge snapshot") { expanded=true })
+                result?.isFailure==true -> TextButton(onClick={attempt++}) { Text("Retry preview",color=fg) }
+                reduced -> Text("Preparing snapshot…",color=fg)
+                else -> CircularProgressIndicator(color=fg)
+            }
+        }
+    }
+    val actions: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp)) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                IconButton(onClick=back) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"Previous story",tint=fg) }
+                TextButton(onClick=replay,modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)) {
+                    Text("Replay",color=fg)
+                }
+                TextButton(onClick=theme,enabled=!busy,modifier=Modifier.weight(1.15f),contentPadding=PaddingValues(4.dp)) {
+                    Text(if(light) "Use dark" else "Use light",color=fg)
+                }
+            }
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                TextButton(onClick=orientation,enabled=!busy,modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)) {
+                    Text(if(landscape) "Portrait" else "Landscape",color=fg)
+                }
+                if (story.apps.isNotEmpty()) TextButton(onClick=privacy,enabled=!busy,
+                    modifier=Modifier.weight(1.3f),contentPadding=PaddingValues(4.dp)) {
+                    Text(if(hideApps) "Show app names" else "Hide app names",color=fg)
+                }
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Button(onClick={output(true)},enabled=image!=null && !busy,
+                    modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(6.dp),
+                    colors=ButtonDefaults.buttonColors(containerColor=Color(cream),contentColor=Color(plum))) {
+                    Text("Save PNG")
+                }
+                Button(onClick={output(false)},enabled=image!=null && !busy,
+                    modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(6.dp),
+                    colors=ButtonDefaults.buttonColors(containerColor=Color(orange),contentColor=Color(plum))) {
+                    Text("Share")
+                }
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center) {
+        if (maxWidth > maxHeight && maxWidth >= 380.dp) {
+            val actionWidth=(maxWidth*.45f).coerceIn(235.dp,345.dp)
+            Row(Modifier.fillMaxSize(),verticalAlignment=Alignment.CenterVertically) {
+                preview(Modifier.weight(1f).fillMaxHeight())
+                Column(Modifier.width(actionWidth)
+                    .verticalScroll(rememberScrollState())) { actions() }
+            }
+        } else {
+            val previewHeight=(maxHeight-152.dp).coerceAtLeast(104.dp)
+            Column(Modifier.widthIn(max=550.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                preview(Modifier.fillMaxWidth().height(previewHeight))
+                actions()
+            }
+        }
+    }
 }

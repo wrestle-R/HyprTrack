@@ -1,0 +1,61 @@
+name: Emulator diagnostics
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Android push run to replay using its exact packages
+        type: string
+        required: true
+      api:
+        type: choice
+        options: ['29', '33', '36']
+        description: Android API level
+        required: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Only accept Android push builds on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" | jq -er '
+            select(.event=="push" and .head_branch=="main" and .path==".github/workflows/android.yml"
+              and .head_repository.full_name==.repository.full_name) | .head_sha'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run }}
+          name: packages
+          path: android/packages
+      - name: Enable hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ inputs.api }}
+          target: ${{ inputs.api == '29' && 'default' || 'google_apis' }}
+          profile: ${{ inputs.api == '29' && 'pixel_2' || inputs.api == '33' && 'pixel_c' || 'pixel_6' }}
+          arch: x86_64
+          disk-size: 3072M
+          emulator-boot-timeout: 360
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -skin ${{ inputs.api == '29' && '720x1280' || inputs.api == '33' && '1920x1200' || '1080x2400' }} -dpi-device ${{ inputs.api == '29' && '320' || inputs.api == '33' && '240' || '420' }}
+          script: cd android && bash ci/probe/recheck.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-${{ inputs.api }}
+          path: android/evidence/
+          retention-days: 2

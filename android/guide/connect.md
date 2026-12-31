@@ -1,0 +1,34 @@
+# HyprTrack Connect
+
+Skip pairing during setup if you just want to track this phone. Nothing signs in or contacts a connection service in standalone mode.
+
+## Pair a computer
+
+1. Build the [desktop companion](../../connect/OPERATIONS.md) from the same HyprTrack checkout. The stable desktop installer does not include it yet. Run `hyprtrack-connect open` or open Connect from Settings on desktop builds with the integration.
+2. Choose **Local network only** and **Pair a phone**. Both devices need the same trusted private IPv4 network. A guest network or firewall can block this. Do not forward a port.
+3. On Android, open **Settings → Connected devices → Scan desktop QR code**. Allow camera access, verify the computer’s name and tap **Pair**. Check the phone name before approving it on your desktop. Every attempt needs a fresh code after two minutes or a rejection.
+4. Leave the Android app in view. Select your desktop or **All devices** above a report. The desktop can also request a phone report. If multiple desktops are online, select one before combining it with your phone.
+
+The desktop companion can run at login. The main dashboard can close. An approved phone can still request reports while the computer is locked or its lid is closed if it stays awake. Sleep stops access. Connect does not keep the computer awake. Android only serves phone analytics while HyprTrack is visible. **Disconnect** pauses a pairing. **Revoke** requires a new QR code. **Off** shuts down connections and retains encrypted pairing settings.
+
+## Away from home
+
+* **Embedded Tailscale** uses [tsnet](https://tailscale.com/docs/features/tsnet) for this app's traffic. Select the method on both devices, sign in through the browser and approve the nodes on the same tailnet. The tailnet must permit phone access to the desktop on TCP 47159. Reopen HyprTrack after signing in. Use a new QR code if you re-enroll the desktop. Tailscale sees the node identities and connection metadata. Removing an enrolled node from the tailnet is separate from unpairing. See [adapter limits and tests](../connect/mesh/NOTES.md).
+* **Direct internet** requires both builds to use the same approved signaling origin. It is unavailable in builds without one. The [WebRTC adapter](../connect/direct/README.md) tries a direct connection, then a bounded encrypted WebSocket relay when needed. [Worker setup](../signaling/README.md) describes rate limits and what the provider can see. Managed TURN issuance is disabled because exceeding the free allowance can incur charges. Tests use an isolated local TURN server.
+* **Local network only** never uses either remote service. The phone dials the private address from the invitation or a previously approved endpoint. The engine uses local discovery to recover from address changes. Multicast filtering and client isolation can interfere. Both remote modes prefer an authenticated local route when available.
+
+## Ownership and wire format
+
+An expiring invitation carries a certificate fingerprint, an ephemeral challenge and route information. It contains no reusable private keys. A pinned, mutually authenticated TLS 1.3 connection identifies each peer. The desktop must approve a new identity. The engine negotiates protocol 1, uses framed requests with cancellation and limits responses. Analytics bodies are JSON inside binary frames, with DEFLATE only for sufficiently large replies that shrink. The body is not Protobuf. The [source](../connect/engine/frame.go) defines the limits. Different protocol versions require compatible app updates.
+
+Android encrypts the device settings with a Keystore-backed AES-GCM key in app-private, backup-excluded storage. The desktop uses its system keyring. Analytics do not enter that settings file. Queries read local data and send only the requested period. Daily breakdowns include up to 12 apps and 10 network entries, with remaining totals grouped as Other. Remote rankings across many days can therefore be incomplete. The phone’s own history uses its full app breakdown.
+
+**Combined screen time** merges absolute activity intervals and counts the union once. Detailed app breakdowns still show each device’s contribution. If history was summarized, the reported intervals disagree with the totals, or the clocks differ materially, the UI labels the sum and withholds overlap. This is recorded activity, not proof that a person paid attention. Two devices with a shared clock error cannot establish absolute accuracy.
+
+The phone drops remote reports when the screen leaves composition or the connection ends. A disconnected desktop view falls back to local history. The companion clears its phone report on disconnect. Network failure detection takes time. A deliberate Wrapped export is the exception to live-only viewing. Widgets, automatic exports and local storage never use remote reports.
+
+## Refreshes
+
+The official builds use `https://hyprtrack-connect.vidyoyo.workers.dev` for Direct internet. Cloudflare receives the upgrade IP, room identifiers and timing. The service checks signatures, applies rate limits and discards expired connections. It has no activity database. Worker secrets and TURN keys are unnecessary for this relay. Local-only mode does not contact the Worker.
+
+During a live session each side can send an opaque content validator for the page already on screen. If only the clock changed, the sender returns the current time and an unchanged flag. The receiver keeps bounded pages in memory and drops them when the view closes or the peer goes offline. This saves network bytes. The device serving the report still computes the page before comparing it. No application icons are transferred.

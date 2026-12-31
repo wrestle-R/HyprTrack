@@ -1,37 +1,56 @@
-# How HyprTrack works
+# How HyprTrack measures a day
 
-## What a minute means
+## Tracking on this phone
 
-Android records activity transitions even when the dashboard is closed. With Usage Access, HyprTrack reads those transitions from [UsageStatsManager](https://developer.android.com/reference/android/app/usage/UsageStatsManager#queryEvents(long,long)). The system keeps only a few days of events. The first import requests today and the preceding two calendar days. An empty report can mean missing history.
+Android records activity transitions. [UsageStatsManager](https://developer.android.com/reference/android/app/usage/UsageStatsManager#queryEvents(long,long)) keeps a short event history. HyprTrack requests today and the previous two calendar days on first import and rollover. It reads today on later refreshes. A long gap can outlast Android’s retained events. A missing reading is different from a recorded zero.
 
-The most recently resumed app gets the time until it pauses, another app takes its place, the screen locks or Android shuts down. Two windows never receive the same minute. In split screen, the latest resume is an approximation of attention. Opening the same app in a different activity does not count as a switch. Long stretches of inactivity with the display awake can still count. A crash or an abrupt power loss can leave an incomplete interval.
+The last resumed app owns the interval. A pause, screen lock, display turning off or an orderly shutdown ends it. A second activity in the same package does not imply a context switch. Split screen and picture in picture can make the active window ambiguous. A background audio player does not get screen time for playing music. An idle screen can still count. An abrupt loss of power can leave a gap. Screen wake events are a proxy for pickups. The keyguard being hidden is a proxy for unlocking. Neither measures physically lifting the phone.
 
-Calendar days follow the phone's time zone. A session crossing midnight contributes to both days. The two occurrences of a repeated hour share a label. When travelling, earlier summaries keep their recorded dates. The 7 and 30 day averages use calendar days, including days without readings.
+Times use absolute milliseconds with exclusive ends. Midnight splits a session. Repeated clock hours share a label. Days retain their recording zone. Comparisons use recorded days, and disclose missing coverage. The device selector requests desktop results in the phone’s time zone. A compacted day from another zone cannot always be moved accurately.
 
-## What a byte means
+[NetworkStatsManager](https://developer.android.com/reference/android/app/usage/NetworkStatsManager) supplies historical Wi-Fi and mobile counters, including background transfers. Android may group apps by UID, delay counts or withhold a network. Totals can differ from your carrier’s bill. Dataflow never inspects packets or installs a VPN.
 
-[NetworkStatsManager](https://developer.android.com/reference/android/app/usage/NetworkStatsManager) reports Wi-Fi and mobile data usage where the OS permits it. The query includes foreground and background traffic. Each UID contributes once per bucket. Android can hide packages, group processes under a shared ID, delay updates or withhold a whole transport. These totals can differ from a carrier bill. HyprTrack never reads packets, websites, SIM identifiers or network addresses.
+## What runs with the window closed
 
-## Lifecycle
+Usage Access is needed to import screen time and system data counters. Notification permission is for reminders. Optional notification access counts incoming notifications by package when enabled separately. It does not retain notification text. Camera access is for QR scanning. Connect uses the internet permission for local sockets and the selected remote method. Standalone tracking needs no account or internet.
 
-A persisted Android job reconciles daily summaries and the last recorded day after restart. Opening the app refreshes the report. The dashboard refreshes once a minute while visible. Routine network imports are spaced at least 15 minutes apart except at a date or time zone change. Pulling a fresh report with the refresh button also requests network totals. With no widgets or limits the job requests a four-hour interval. A widget brings that down to 30 minutes and a daily limit to 15 minutes. Android decides when to run it. The job is cancelled when neither Usage Access nor an active focus timer needs it.
+WorkManager schedules a four-hour reconciliation. A separate persisted JobScheduler check requests a 15-minute interval for active limits and frequent reminders, 30 minutes with widgets or a daily check otherwise. Opening the app refreshes the report. While visible, the app checks for updates once a minute. Network imports are normally spaced at least 15 minutes apart. Manual refresh and day changes also request fresh counters. Android chooses when jobs run.
 
-Focus sessions store a deadline and use the monotonic clock until a reboot. After a reboot the wall clock supplies the remaining time. A one-shot inexact alarm requests a completion check. Battery saving can delay notifications. Identical completion attempts cannot add a session twice. Completed sessions count toward the day they finish. Cancelling a session discards it.
+Focus is off by default. Enable it under **Settings → Focus and wellbeing**. The timer uses elapsed time until reboot and a wall-clock deadline across reboots. Completion alarms are inexact. Completed sessions are credited to their end date. Limits are reminders. There is no Accessibility service, overlay, website blocking or per-site browsing history.
 
-After a restart, unlock the device. A force stop, disabling background work, revoking usage access or aggressive manufacturer restrictions can prevent automatic imports. Open HyprTrack again to resume. A long interruption can exceed Android's event retention window.
+## If tracking falls behind
 
-## Privacy and storage
+Unlock the phone after a restart. Open the app, check **Settings → Permissions**, re-enable Usage Access if necessary and refresh. Android [can defer jobs and boot broadcasts](https://developer.android.com/topic/performance/background-optimization) for restricted apps. After force stop, open HyprTrack again. Try the normal battery setting first. Only change restrictions if imports go missing.
 
-The APK has no internet permission, advertising libraries or remote analytics. Its internal SQLite database stores calendar days, foreground milliseconds by package, 24 hourly totals per day, app switches, longest stretches, focus session totals and traffic counters. It never writes raw usage transitions, activity class names, window contents or notification text from other apps.
+| Device | Check if reminders or imports arrive late |
+| --- | --- |
+| Pixel | Check [app battery usage](https://support.google.com/pixelphone/answer/6090612) and background access. |
+| Samsung Galaxy | Check [Sleeping apps and Deep sleeping apps](https://www.samsung.com/ae/support/mobile-devices/how-to-manage-sleeping-apps-to-save-battery-life-on-your-galaxy-device/). |
+| Xiaomi and Poco | Check [Background autostart](https://www.mi.com/my/support/faq/details/KA-507608/) and per-app battery protection. |
+| OnePlus | Look for Allow background activity in [app battery management](https://service.oneplus.com/content/dam/support/user-manuals/common/OxygenOS_14.0_User_Manual.pdf#page=180). |
+| Oppo and Realme | Look for the [app’s battery usage](https://support.oppo.com/en/answer/?aid=2171043) and whether background activity is restricted. |
+| Vivo | Check the app’s background power and autostart controls if available. |
 
-Smart storage folds network identities into daily totals after 90 days. Keep all summaries preserves the existing detail. Last 3 months permanently removes older history after explicit confirmation. Switching back cannot recover discarded rows. Clearing local history also sets an import boundary, so reopening the dashboard cannot simply reconstruct the erased period from Android. The OS retains its own records independently. Backups and device transfer are disabled in the manifest and extraction rules.
+Menu names differ by model. These are troubleshooting suggestions. No vendor-specific hardware results are claimed.
 
-## Optional sync later
+## Storage and control
 
-The LocalHistory boundary returns calendar summaries independently of Android's collectors. No sync service, network client, account or pairing key exists in this app. If sync is added, make it a separate opt-in adapter. Pair devices explicitly, use an established authenticated encrypted transport and protect device credentials with Android Keystore. Send only approved aggregates with their source device, time zone, date, schema version and revision. Replace a previously synced revision instead of summing duplicates. Keep devices separate for overlapping minutes. Respect deletion boundaries, propagate removals and let the user revoke a device. Keep package identities out of sync by default.
+Room keeps this phone’s daily totals, foreground intervals, hourly breakdowns, wake and unlock counts, focus records, network observations and exclusion rules in private SQLite storage. Android backup and device transfer are disabled. Each device keeps its own history. [Connect](connect.md) keeps only pairing settings across launches.
+
+* **Smart storage** keeps three calendar months of app sessions and 30 days of network samples. Daily summaries stay indefinitely.
+* **Keep everything** retains all available details and summaries going forward.
+* **Privacy mode** removes all history older than three calendar months, including summaries. It requires confirmation. Switching back cannot recover deleted history.
+
+Delete individual sessions or days, exclude an app, or clear the history. A cutoff prevents deleted history from being reimported from the system. Android retains its own logs independently. An explicit export is readable JSON. Store it somewhere private. Import fills missing days. The app cannot erase copies you exported.
 
 ## Wrapped
 
-Open Wrapped in Settings to see a portrait story about the current year. The year menu appears when other years have saved activity. The story uses one set of numbers from start to finish, even if a new import runs while you watch. Typical use is the median of days with screen time. A streak needs consecutive calendar days. Missing days break the streak. Peak hour adds time within the same local hour across days.
+December 30 and 31 use the phone’s local date. Use **Settings → About and updates** for developer preview. Missing days break streaks. The finale lets you hide app names, choose a theme and export either orientation. Sharing creates a temporary PNG for the receiving app. Once saved or shared, that image can outlive the connection.
 
-Use the arrows or swipe to change chapters. Tap the center to pause. With system animations off, the story waits for you to advance. The share icon opens the preview directly. Save PNG writes a 1080 × 1600 image under Pictures/HyprTrack. Share opens Android’s chooser. A saved or shared copy is outside HyprTrack’s history controls. Clearing local history does not remove copies you saved to Pictures or sent elsewhere.
+## Why the screens work this way
+
+[Apple Screen Time](https://support.apple.com/en-ie/guide/iphone/iphbfa595995/ios) and [Android Digital Wellbeing](https://support.google.com/android/answer/9346420) put familiar day totals close to the apps that produced them. Today uses that order. A weekly report has room to show the pattern behind a total. A phone wake and an unlock have different meanings here, so the app explains both.
+
+[Galaxy’s app timers](https://www.samsung.com/us/support/answer/ANS10001357/), [StayFree](https://userguide.stayfreeapps.com/main-functions/limits-on-the-go) and [ScreenZen](https://screenzen.co/) all approach limits differently. HyprTrack puts a reminder on the app’s report. A reminder can arrive late, but it needs no access to control another app. Focus stays out of the navigation until you choose to use it. [ActivityWatch’s local storage model](https://docs.activitywatch.net/en/latest/privacy.html) is useful for understanding the tradeoff with remote views. Closing a connection costs access to a report and leaves the original data with its owner.
+
+The Android app uses Compose, Room and Flow. The application supplies a single tracking instance to the UI and background jobs. Kotlin handles Android events, permissions, reports and overlap. The desktop companion reads the existing SQLite schema in a read-only snapshot. A common Go engine handles device identity, transport and framing on both sides. This keeps device-specific data collection separate and avoids shipping the desktop webview or its Rust runtime on the phone.

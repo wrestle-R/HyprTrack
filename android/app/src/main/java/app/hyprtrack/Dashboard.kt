@@ -1,206 +1,384 @@
 package app.hyprtrack
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.*
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import kotlinx.coroutines.launch
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import java.time.Instant
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
+import java.time.ZoneOffset
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-val tabs = listOf(TODAY,INSIGHTS,FLOW,FOCUS,MORE)
-fun android.content.Context.askUsage() {
-    launchSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS,Uri.parse("package:$packageName")),
-        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-}
+val tabs = listOf(TODAY, INSIGHTS, FLOW, APPS, MORE)
+private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
 
 @Composable fun Dashboard(s: State, page: String, go: (String) -> Unit) = HyprTheme {
     val app = LocalContext.current.tracker
-    var skipped by rememberSaveable { mutableStateOf(app.prefs.getBoolean("intro",false)) }
-    var selected by rememberSaveable { mutableStateOf(1) }
-    var edit by rememberSaveable { mutableStateOf<String?>(null) }
-    val report = remember(s.days,s.today,selected) {
-        Report(List(selected) { i ->
-            val d = s.today.minusDays((selected - i - 1).toLong())
-            s.days.find { it.date == d } ?: Day(d)
-        })
+    val prefs = app.prefs
+    val preferences = prefVersion()
+    val stored = remember(preferences) { prefs.getString("range", TODAY) ?: TODAY }
+    val range = remember(stored, s.today) { ReportRange.selected(stored, s.today) }
+    val setup = !prefs.getBoolean("setupComplete", false)
+    val onboarding = rememberSaveableStateHolder()
+    val wrapped = wrappedAvailable(s, prefs.getBoolean("wrappedPreview", false))
+    val current = when {
+        page == FOCUS && !s.focusEnabled -> MORE
+        page == WRAPPED && !wrapped -> MORE
+        page in tabs || page in listOf(FOCUS, WRAPPED, "Connect", "Scan", "Limits") -> page
+        else -> TODAY
     }
+    LaunchedEffect(s.ready, setup, current, page) {
+        if (s.ready && !setup && page != current) go(current)
+    }
+    var parent by rememberSaveable { mutableStateOf(MORE) }
     val navigate: (String) -> Unit = { destination ->
-        if (destination==TODAY) selected=1
+        if (destination !in tabs) parent = if (current in tabs) current else MORE
         go(destination)
     }
-    BackHandler(page != TODAY) { go(if (page == WRAPPED) MORE else TODAY) }
-    Surface(Modifier.fillMaxSize(),color=base) {
+    val back: () -> Unit = { go(if (setup || current in tabs) TODAY else parent) }
+    BackHandler(!setup && current != TODAY || current == "Connect" || current == "Scan", back)
+    Surface(Modifier.fillMaxSize(), color = base) {
         when {
-            !s.ready -> Box(contentAlignment=Alignment.Center) { CircularProgressIndicator() }
-            !s.allowed && !skipped && page != FOCUS -> Intro {
-                skipped=true
-                app.prefs.edit().putBoolean("intro", true).apply()
-                go(FOCUS)
+            !s.ready -> Box(contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.semantics { contentDescription = "Loading HyprTrack" })
             }
-            page==WRAPPED -> WrappedPage(s) { go(MORE) }
+            current == "Connect" || current == "Scan" -> ConnectPage(current == "Scan", back)
+            setup -> onboarding.SaveableStateProvider("setup") {
+                SetupPage(s, navigate) {
+                    prefs.edit().putBoolean("setupComplete", true).apply()
+                    go(TODAY)
+                }
+            }
+            current == WRAPPED -> WrappedPage(s, back)
             else -> BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-                val rail = maxWidth >= 680.dp
-                val wide = maxWidth >= 920.dp
+                val rail = maxWidth >= 680.dp || maxHeight < 420.dp && maxWidth >= 540.dp
+                val scale = LocalDensity.current.fontScale
+                val compact = maxWidth < 360.dp * scale
+                val wide = maxWidth >= 920.dp && scale < 1.5f
+                val pad = if (rail && maxWidth >= 800.dp) 24.dp else 16.dp
+                val haptics = LocalHapticFeedback.current
+                val selectTab: (String) -> Unit = {
+                    if (it != current && prefs.getBoolean("haptics", true))
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    navigate(it)
+                }
                 Column {
                     Row(Modifier.fillMaxWidth().weight(1f)) {
-                        if (rail) NavigationRail(containerColor=sheet) {
-                            Gap(8);Mark(); Gap(18)
-                            tabs.forEach { tab ->
-                                val chosen = page == tab || (page == APPS && tab == TODAY)
-                                NavigationRailItem(chosen,{navigate(tab)},
-                                    {Glyph(tab,if (chosen) accent else hint)},label={Text(tab)})
-                            }
-                        }
-                        Column(Modifier.weight(1f).fillMaxHeight(),horizontalAlignment=Alignment.CenterHorizontally) {
-                            Row(Modifier.widthIn(max=1100.dp).fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),
-                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                                if (page==APPS) IconButton(onClick={go(TODAY)}) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back to summary")
-                                } else if (!rail) Mark()
-                                Title(if (page==TODAY) "HyprTrack" else page,24,modifier=Modifier.weight(1f))
-                                if (s.refreshing) CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp),strokeWidth=2.dp)
-                                else IconButton(onClick={app.scope.launch { app.refresh(force=true) }}) {
-                                    Icon(Icons.Default.Refresh,"Refresh report",tint=hint)
+                        if (rail) NavigationRail(containerColor = sheet, windowInsets = WindowInsets(0,0,0,0)) {
+                            Column(Modifier.verticalScroll(rememberScrollState()),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                Gap(8)
+                                Mark()
+                                Gap(12)
+                                for (tab in tabs) {
+                                    val active = current == tab
+                                    NavigationRailItem(active, { selectTab(tab) },
+                                        { Glyph(tab, if (active) accent else hint) },
+                                        modifier = Modifier.testTag("tab-$tab"), label = { Text(tabName(tab)) })
                                 }
                             }
-                            key(page) {
-                                val pad = if (rail) 24.dp else 16.dp
-                                LazyColumn(Modifier.widthIn(max=if(wide) 1100.dp else 680.dp).fillMaxWidth(),
-                                    verticalArrangement=Arrangement.spacedBy(14.dp),
-                                    contentPadding=PaddingValues(start=pad,end=pad,top=4.dp,bottom=28.dp)) {
-                                    if (s.problem!=null) item { Note(s.problem,color=accent) }
-                                    if (!s.allowed && page !in listOf(FOCUS,MORE)) item { AccessCard() }
-                                    if (s.allowed || s.days.isNotEmpty() || page in listOf(FOCUS,MORE)) {
-                                        if (page in listOf(TODAY, INSIGHTS, FLOW, APPS)) item {
-                                            Period(selected) { selected=it }
-                                        }
-                                        when(page) {
-                                            TODAY -> {
-                                                item {
-                                                    Split(wide, {
-                                                        Overview(report,s,selected)
-                                                    }, {
-                                                        Panel {
-                                                            Header("Top apps","All apps") { go(APPS) }
-                                                            if (report.apps.isEmpty()) Note("Use an app for a while, then refresh to see it here.")
-                                                            report.apps.take(5).forEach { (id,ms) ->
-                                                                AppRow(s.label(id),id,duration(ms),ms.toFloat()/report.total,
-                                                                    s.limits[id]?.let {"Daily limit · $it min"}) { edit=id }
-                                                            }
-                                                        }
-                                                    })
-                                                }
-                                                item { SummaryLinks(s,report,go) }
-                                                item { WrappedLink { go(WRAPPED) } }
-                                            }
-                                            INSIGHTS -> {
-                                                item { Insights(report,wide) }
-                                                item { WrappedLink { go(WRAPPED) } }
-                                            }
-                                            APPS -> applications(s,report) { edit=it }
-                                            FLOW -> dataflow(s,report)
-                                            FOCUS -> item { FocusPage(s,wide) { edit=it } }
-                                            MORE -> item { SettingsPage(s,go) }
-                                        }
+                        }
+                        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                            Column(Modifier.widthIn(max = if (wide) 1100.dp else 680.dp).fillMaxSize()
+                                .padding(horizontal = pad)) {
+                                val reports = current in tabs && current != MORE
+                                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (current !in tabs) IconButton(onClick = back) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                                    } else if (!rail && !compact && current == TODAY) Mark(28)
+                                    Title(if (current == TODAY) "HyprTrack" else tabName(current),
+                                        if (compact) 19 else 22, modifier = Modifier.weight(1f))
+                                    if (reports) RangeButton(stored, range, s.today, compact) {
+                                        prefs.edit().putString("range", it).apply()
+                                    }
+                                    if (s.refreshing) CircularProgressIndicator(
+                                        Modifier.padding(13.dp).size(22.dp), strokeWidth = 2.dp)
+                                    else IconButton(onClick = { app.scope.launch { app.refresh(force = true) } }) {
+                                        Icon(Icons.Default.Refresh, "Refresh report", tint = hint)
                                     }
                                 }
+                                if (reports) {
+                                    DeviceReport(s, range.from, range.through) { state, days, remote ->
+                                        key(current, remote, if (remote) range else null) {
+                                            val registry = if (remote) null else LocalSaveableStateRegistry.current
+                                            CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                                                ReportBody(current, state, days, range, remote, wide, wrapped, navigate)
+                                            }
+                                        }
+                                    }
+                                } else key(current) {
+                                    var edit by remember { mutableStateOf<String?>(null) }
+                                    LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding,
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                        s.problem?.let { item { Note(it, color = accent) } }
+                                        item {
+                                            when (current) {
+                                                FOCUS -> FocusPage(s, wide) { edit = it }
+                                                "Limits" -> LimitsPage(s) { edit = it }
+                                                else -> SettingsPage(s, navigate)
+                                            }
+                                        }
+                                    }
+                                    edit?.let { LimitDialog(s, it) { edit = null } }
+                                }
                             }
                         }
                     }
-                    if (!rail) NavigationBar(containerColor=sheet,windowInsets=WindowInsets(0,0,0,0)) {
-                        tabs.forEach { tab ->
-                            val chosen = page==tab || (page==APPS && tab==TODAY)
-                            NavigationBarItem(chosen,{navigate(tab)},
-                                {Glyph(tab,if(chosen) accent else hint)},
-                                label={Text(tab,fontSize=11.sp,maxLines=1)})
+                    if (!rail) NavigationBar(containerColor = sheet, windowInsets = WindowInsets(0,0,0,0)) {
+                        for (tab in tabs) {
+                            val active = current == tab
+                            NavigationBarItem(active, { selectTab(tab) }, { Glyph(tab, if (active) accent else hint) },
+                                modifier = Modifier.testTag("tab-$tab"),
+                                label = { Text(tabName(tab), fontSize = 11.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis) })
                         }
                     }
                 }
             }
         }
-        edit?.let { id -> LimitDialog(s,id) { edit=null } }
     }
 }
 
-@Composable fun Intro(skip: () -> Unit) {
-    val ctx = LocalContext.current
-    Box(Modifier.fillMaxSize().safeDrawingPadding(),contentAlignment=Alignment.Center) {
-        Column(Modifier.widthIn(max=510.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(26.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                Mark(38);Title("HyprTrack",23)
+private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
+
+@Composable private fun ReportBody(
+    page: String, s: State, days: List<Day>, range: ReportRange, remote: Boolean,
+    wide: Boolean, wrapped: Boolean, go: (String) -> Unit
+) {
+    val app = LocalContext.current.tracker
+    val version = prefVersion()
+    val report = remember(days) { Report(days.sortedBy { it.date }) }
+    val categories = rememberCategories(report, remote, version)
+    val activity = remember(range) { ActivityFilters(app.prefs) }
+    val flowFilters = remember(range) { FlowFilters(app.prefs) }
+    val list = key(range) { rememberLazyListState() }
+    // The selected app, query and derived data never enter the saved state bundle.
+    var detail by remember { mutableStateOf<String?>(null) }
+    val id = detail
+    val inspect: (String) -> Unit = { detail = it }
+    BackHandler(id != null) { detail = null }
+    if (id != null) {
+        key(id, range) {
+            AppDetail(s, report, range, id, categories[id], remote, wide) { detail = null }
+        }
+        return
+    }
+    val past = if (!remote && page != APPS) localDays(range.previous, s) else null
+    val previous = remember(past, report, range, s.today, page) {
+        if (past != null && page != FLOW) range.previousUsage(report.days, past, s.today) else null
+    }
+    val priorNote = remember(past, previous, range) {
+        if (previous == null && !past.isNullOrEmpty()) {
+            val observed = past.filter { it.hasUsageReading }
+            if (observed.isNotEmpty()) "${range.previous.label} · ${duration(observed.sumOf { it.total })} recorded on " +
+                "${observed.size} of ${range.count} days. Coverage differs." else null
+        } else null
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = listPadding,
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (!remote) {
+            s.problem?.let { item { Note(it, color = MaterialTheme.colorScheme.error) } }
+            if (!s.allowed) item { AccessCard() }
+        }
+        when (page) {
+            TODAY -> {
+                item { key(range) { Overview(s, report, range, previous, priorNote, categories, remote, wide, inspect, go) } }
+                item { DashboardStats(s, report, range, categories, remote, wide, go) }
             }
-            Gap(42)
-            Title("Where did the\nday go?",46)
-            Gap()
-            Text("See your screen time by app and hour, set daily limits and make room for focus.",color=hint)
-            Gap(28)
-            Panel {
-                Row(horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.Bottom,
-                    modifier=Modifier.fillMaxWidth().height(76.dp)) {
-                    listOf(6,9,6,4,5,5,8,13,29,40,61,49,26,36,53,66,45,20,13,26,41,30,13,8).forEachIndexed { i,h ->
-                        Box(Modifier.weight(1f).height(h.dp).background(if(i in 8..16) accent else accent.copy(alpha=.34f), RoundedCornerShape(3.dp)))
+            INSIGHTS -> item { key(range) { Insights(s, report, range, previous, priorNote, categories, remote, wide, inspect) } }
+            APPS -> applications(s, report, range, categories, activity, remote, inspect)
+            FLOW -> dataflow(s, report, range, past, flowFilters, remote, wide, inspect)
+        }
+        if (wrapped && !remote && page in listOf(TODAY, INSIGHTS)) item { WrappedLink { go(WRAPPED) } }
+    }
+}
+
+// New keys get an empty state immediately. Never display the old range during a read.
+@Composable internal fun localDays(range: ReportRange, s: State): List<Day>? {
+    val app = LocalContext.current.tracker
+    val revision = remember(s.days) { Any() }
+    return key(range, s.updated, revision) {
+        val result by produceState<List<Day>?>(null) {
+            value = try {
+                withContext(Dispatchers.IO) { app.range(range.from, range.through).sortedBy { it.date } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+        result
+    }
+}
+
+@Composable private fun RangeButton(
+    key: String, range: ReportRange, today: LocalDate, compact: Boolean, select: (String) -> Unit
+) {
+    var choosing by remember { mutableStateOf(false) }
+    var custom by remember { mutableStateOf(false) }
+    val label = if (key in rangeOptions) key else "Custom"
+    TextButton(onClick = { choosing = true }, contentPadding = PaddingValues(horizontal = 6.dp),
+        modifier = Modifier.semantics {
+            contentDescription = "Choose date range"
+            stateDescription = range.label
+            if (compact) text = AnnotatedString(label)
+        }) {
+        if (compact) Icon(Icons.Default.DateRange, null)
+        else {
+            Text(label, fontSize = 14.sp)
+            Icon(Icons.Default.ArrowDropDown, null)
+        }
+    }
+    if (choosing) AlertDialog(
+        onDismissRequest = { choosing = false },
+        title = { Title("Date range") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                rangeOptions.forEach { option ->
+                    val active = option == key || option == rangeOptions.last() && label == "Custom"
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.RadioButton) {
+                        choosing = false
+                        if (option == rangeOptions.last()) custom = true else select(option)
+                    }.heightIn(min = 48.dp).semantics { selected = active },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = active, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(option)
                     }
                 }
-                Gap(18);Title("Usage Access",20);Gap(5)
-                Note("Android shares app names, activity times and available data totals. HyprTrack keeps them on this device.")
-                Gap(12)
-                Note("In Settings, select HyprTrack and turn on usage access. Return here to see your report.")
             }
-            Gap(20)
-            Button(onClick={ctx.askUsage()},modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) { Text("Allow Usage Access") }
-            TextButton(onClick=skip,modifier=Modifier.fillMaxWidth()) { Text("Use focus without access") }
-            Gap(8); Note("No account, ads or internet connection required.")
-        }
+        },
+        confirmButton = { TextButton(onClick = { choosing = false }) { Text("Cancel") } }
+    )
+    if (custom) {
+        val close = { custom = false }
+        val apply: (String) -> Unit = { close(); select(it) }
+        if (compact) CompactDates(range, today, close, apply)
+        else CustomDates(range, today, close, apply)
     }
 }
 
-@Composable fun AccessCard() {
+// The full Material calendar needs seven columns. Keep both dates and
+// actions reachable on narrow displays and at large text scales.
+@Composable private fun CompactDates(
+    range: ReportRange, today: LocalDate, close: () -> Unit, select: (String) -> Unit
+) {
     val context = LocalContext.current
-    Panel {
-        Title("Tracking is off",20)
-        Note("Turn on Usage Access for new reports. Any saved totals stay on this device.")
-        Gap()
-        Button(onClick={context.askUsage()}) { Text("Allow Usage Access") }
-    }
-}
-
-@Composable fun Split(wide: Boolean, first: @Composable ()->Unit, second: @Composable ()->Unit) {
-    if (wide) Row(horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-        Column(Modifier.weight(1f)){first()}
-        Column(Modifier.weight(1f)){second()}
-    } else Column(verticalArrangement=Arrangement.spacedBy(14.dp)) { first(); second() }
-}
-
-@Composable fun Period(days: Int, select: (Int)->Unit) {
-    Row(Modifier.fillMaxWidth().clip(CircleShape).background(divider.copy(alpha=.53f)).padding(4.dp)) {
-        listOf(1,7,30).forEach { n ->
-            val chosen = n == days
-            Box(Modifier.weight(1f).clip(CircleShape).background(if(chosen) sheet else Color.Transparent)
-                .clickable(role=Role.RadioButton) {select(n)}.semantics { selected=chosen }.heightIn(min=43.dp),
-                contentAlignment=Alignment.Center) {
-                Text(if (n==1) "Today" else "$n days", color=if(chosen) accent else hint,
-                    fontWeight=FontWeight.SemiBold, fontSize=14.sp)
+    var from by rememberSaveable { mutableStateOf(range.from.toString()) }
+    var through by rememberSaveable { mutableStateOf(range.through.toString()) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    val start = LocalDate.parse(from)
+    val end = LocalDate.parse(through)
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Custom date range") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for ((name, value) in listOf("From" to start, "Through" to end)) {
+                    TextButton(onClick = { editing = name }, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Note(name)
+                            Text(ReportRange(value, value).label)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = { select("$from/$through") }) { Text("Apply dates") } },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } }
+    )
+    editing?.let { field ->
+        DisposableEffect(field, context, today) {
+            val first = field == "From"
+            val date = if (first) start else end
+            val zone = java.time.ZoneId.systemDefault()
+            val dialog = android.app.DatePickerDialog(context, { _, y, m, d ->
+                val value = LocalDate.of(y, m + 1, d)
+                if (first) {
+                    from = value.toString()
+                    if (value > end) through = from
+                } else {
+                    through = value.toString()
+                    if (value < start) from = through
+                }
+            }, date.year, date.monthValue - 1, date.dayOfMonth)
+            dialog.datePicker.minDate = LocalDate.of(1970, 1, 1).start(zone)
+            dialog.datePicker.maxDate = today.start(zone)
+            dialog.setOnDismissListener { editing = null }
+            dialog.show()
+            onDispose {
+                dialog.setOnDismissListener(null)
+                dialog.dismiss()
             }
         }
     }
 }
 
-fun LocalDate.shortName() = format(DateTimeFormatter.ofPattern("EEE, d MMM"))
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun CustomDates(
+    range: ReportRange, today: LocalDate, close: () -> Unit, select: (String) -> Unit
+) {
+    // Material date picker times are UTC calendar dates, even in non-UTC locales.
+    val available = remember(today) {
+        object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= today.start(ZoneOffset.UTC)
+        }
+    }
+    val state = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = range.from.start(ZoneOffset.UTC),
+        initialSelectedEndDateMillis = range.through.start(ZoneOffset.UTC),
+        yearRange = 1970..today.year, selectableDates = available
+    )
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+            Column {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = close) { Text("Cancel") }
+                    val start = state.selectedStartDateMillis
+                    val end = state.selectedEndDateMillis
+                    Button(enabled = start != null && end != null, onClick = {
+                        fun date(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                        if (start != null && end != null) select("${date(start)}/${date(end)}")
+                    }) { Text("Apply dates") }
+                }
+                DateRangePicker(state = state, modifier = Modifier.weight(1f), title = null)
+            }
+        }
+    }
+}
+
+@Composable fun Split(wide: Boolean, first: @Composable () -> Unit, second: @Composable () -> Unit) {
+    if (wide) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f)) { first() }
+        Column(Modifier.weight(1f)) { second() }
+    } else Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { first(); second() }
+}

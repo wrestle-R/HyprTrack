@@ -15,3 +15,13 @@ local.properties
 .env.*
 *.hprof
 /artifacts/
+/app/libs/
+*.aar
+connect/bin/
+connect/**/*.test
+*.db
+*.db-shm
+*.db-wal
+*.pem
+*.key
+*.mp4

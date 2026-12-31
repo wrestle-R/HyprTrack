@@ -1,9 +1,10 @@
 name: Desktop Connect
 on:
   push:
-    branches: [feature/hyprtrack-connect]
+    branches: [main, feature/hyprtrack-connect]
+    paths: ['android/connect/**', 'connect/**', '.github/workflows/connect.yml']
   pull_request:
-    paths: ['connect/**', 'tauri/**', '.github/workflows/connect.yml']
+    paths: ['android/connect/**', 'connect/**', 'tauri/**', '.github/workflows/connect.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,24 +19,17 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: HyprTrack/connect
+        working-directory: connect
     env:
       HYPRTRACK_SIGNAL_URL: ${{ vars.HYPRTRACK_SIGNAL_URL }}
     steps:
       - uses: actions/checkout@v5
         with:
-          path: HyprTrack
-          persist-credentials: false
-      - uses: actions/checkout@v5
-        with:
-          repository: wrestle-R/HyprTrack-Android
-          ref: 8ef58a5e402acf7a3e5739a75d7994bc2a5f855e
-          path: HyprTrack-Android
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version-file: HyprTrack/connect/go.mod
-          cache-dependency-path: HyprTrack/connect/go.sum
+          go-version-file: connect/go.mod
+          cache-dependency-path: connect/go.sum
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -55,7 +49,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Connect-${{ matrix.os }}
-          path: HyprTrack/connect/dist
+          path: connect/dist
           retention-days: 5
   settings:
     runs-on: ubuntu-22.04

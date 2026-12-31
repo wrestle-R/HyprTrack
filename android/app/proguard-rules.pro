@@ -1,0 +1,3 @@
+-keep class go.** { *; }
+-keep class mobile.** { *; }
+-keep class * implements mobile.Host { *; }

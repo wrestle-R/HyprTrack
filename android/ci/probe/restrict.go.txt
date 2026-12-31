@@ -1,0 +1,17 @@
+// This file is added to the Linux test binary only via go build -overlay.
+// Reuse the existing test ICE policy. No usable direct peer candidates.
+package direct
+
+import (
+	"context"
+	"time"
+
+	"github.com/wrestle-R/HyprTrack/android/connect/engine"
+)
+
+func ProbeStart(ctx context.Context, opts engine.Options) (engine.Transport, error) {
+	return start(ctx, opts, config{
+		url:      "wss://hyprtrack-connect.vidyoyo.workers.dev/v1",
+		loopback: true, blockDirect: true, directTimeout: 15 * time.Second,
+	})
+}

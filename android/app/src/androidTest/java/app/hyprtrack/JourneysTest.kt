@@ -3,217 +3,649 @@ package app.hyprtrack
 import android.app.NotificationManager
 import android.app.job.JobScheduler
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Debug
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.SystemClock
-import android.widget.RemoteViews
 import android.widget.FrameLayout
+import android.widget.RemoteViews
 import android.widget.TextView
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
-import org.junit.*
+import org.junit.Assert.*
+import org.junit.Assume
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
 import java.time.LocalDate
+import java.time.ZoneId
 
 class JourneysTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
     private val inst = InstrumentationRegistry.getInstrumentation()
     private val app get() = inst.targetContext.tracker
     private val scheduler get() = app.getSystemService(JobScheduler::class.java)
-    private fun text(label: String) = ui.onNodeWithText(label,ignoreCase=false)
-    private fun show(label: String) {
-        ui.waitUntil(15000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+    private val notifications get() = app.getSystemService(NotificationManager::class.java)
+
+    @Before fun disposableOnly() {
+        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("disposable") == "true")
+        Assume.assumeTrue(app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
     }
+
     private fun command(input: String) {
-        android.os.ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand(input)).use {
+        ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand(input)).use {
             it.readBytes()
         }
     }
-    @Before fun disposableOnly() {
-        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("disposable") == "true")
-        Assume.assumeTrue(app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
+
+    private fun usageAccess(allow: Boolean) {
+        command("appops set ${app.packageName} GET_USAGE_STATS ${if (allow) "allow" else "deny"}")
+        ui.waitUntil(15_000) { app.hasUsageAccess() == allow }
+    }
+
+    private fun grantNotifications() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            command("pm grant ${app.packageName} android.permission.POST_NOTIFICATIONS")
+        }
+        ui.waitUntil(10_000) { app.notificationsEnabled() }
+    }
+
+    // CI starts each method in a separate process. Only the reboot pair shares state.
+    private fun reset(onboarding: Boolean = false) {
+        usageAccess(false)
+        runBlocking {
+            app.erase(reset = true).join()
+            check(app.prefs.edit().putBoolean("reduceMotion", true)
+                .putBoolean("setupComplete", !onboarding).commit())
+            app.refresh()
+        }
+        assertFalse(app.state.value.allowed)
+        assertFalse(app.state.value.focusEnabled)
+        if (onboarding) show("Get started") else show("Tracking is off")
+    }
+
+    private fun exists(matcher: SemanticsMatcher) =
+        ui.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+
+    private fun find(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+        ui.waitUntil(15_000) { exists(matcher) }
+        return ui.onNode(matcher)
+    }
+
+    private fun show(label: String) = find(hasText(label)).assertExists()
+
+    private fun tap(matcher: SemanticsMatcher) {
+        android.util.Log.i("HTJourney", "Find " + matcher.description)
+        val node = find(matcher)
+        // A chip in a horizontally scrolling row can be far above the outer
+        // vertical viewport. Move each axis independently with a bounded
+        // number of attempts. Always verify visibility before tapping.
+        for (attempt in 0 until 6) {
+            val target = node.fetchSemanticsNode()
+            val moved = ui.runOnIdle {
+                val center = target.positionInRoot + androidx.compose.ui.geometry.Offset(
+                    target.size.width / 2f, target.size.height / 2f)
+                val parents = generateSequence(target.parent) { it.parent }
+                parents.any { parent ->
+                    val scroll = parent.config.getOrNull(SemanticsActions.ScrollBy)?.action
+                        ?: return@any false
+                    val x = center.x - parent.positionInRoot.x
+                    val y = center.y - parent.positionInRoot.y
+                    val dx = if (SemanticsProperties.HorizontalScrollAxisRange in parent.config &&
+                        (x < 0 || x >= parent.size.width)) x - parent.size.width / 2f else 0f
+                    val dy = if (SemanticsProperties.VerticalScrollAxisRange in parent.config &&
+                        (y < 0 || y >= parent.size.height)) y - parent.size.height / 2f else 0f
+                    (dx != 0f || dy != 0f) && scroll(dx, dy)
+                }
+            }
+            if (!moved) break
+            ui.waitForIdle()
+        }
+        node.assertIsDisplayed().assertIsEnabled().performClick()
+    }
+
+    private fun tap(label: String) = tap(hasText(label) and hasClickAction())
+    private fun icon(label: String) = tap(hasContentDescription(label))
+    private fun dialog(label: String) = tap(hasText(label) and hasAnyAncestor(isDialog()))
+
+    private fun tab(name: String) {
+        tap(hasTestTag("tab-$name"))
+        val selected = ui.onNodeWithTag("tab-$name").assertIsSelected()
+        if (name == "Apps") selected.assertTextContains("Activity")
+    }
+
+    private fun setup(capture: (String) -> Unit = {}) {
+        capture("01-welcome")
+        tap("Get started")
+        show("Allow Usage Access")
+        capture("02-permissions")
+        tap("Continue")
+        show("Scan desktop QR code")
+        show("Skip for now")
+        capture("03-skip-pairing")
+        tap("Skip for now")
+        show("Finish setup")
+        capture("04-setup-options")
+        tap("Finish setup")
+        show("Tracking is off")
+        assertTrue(app.prefs.getBoolean("setupComplete", false))
+    }
+
+    private fun wellbeing() {
+        tab("Settings")
+        tap("Focus and wellbeing")
+        show("Enable Focus")
+    }
+
+    private fun assertNoFocusTab() {
+        ui.onNodeWithTag("tab-Focus").assertDoesNotExist()
+        ui.onNodeWithText("Focus").assertDoesNotExist()
+        ui.onNodeWithText("Start focus").assertDoesNotExist()
+        ui.onNodeWithText("Open Focus").assertDoesNotExist()
     }
 
     @Test fun firstVisitAndFocus() {
-        command("appops set app.hyprtrack GET_USAGE_STATS deny")
-        runBlocking { app.erase().join();app.refresh(force=true) }
-        show("Use focus without access")
-        text("Use focus without access").performScrollTo().performClick()
-        show("Start focus")
-        text("Start focus").performScrollTo().performClick()
-        ui.waitUntil(10000) { app.state.value.timer != null }
-        ui.waitForIdle()
+        reset(onboarding = true)
+        setup()
+        ui.activityRule.scenario.recreate()
+        show("Tracking is off")
+        ui.onNodeWithText("Get started").assertDoesNotExist()
+        assertNoFocusTab()
+        runBlocking { app.startFocus(1).join() }
+        assertNull(app.timer())
+
+        wellbeing()
+        show("Enable Focus").assertIsOff()
+        assertNoFocusTab()
+        tap("Enable Focus")
+        show("Open Focus")
+        show("Enable Focus").assertIsOn()
+        ui.onNodeWithTag("tab-Focus").assertDoesNotExist()
+        tap("Open Focus")
+        show("Pomodoro").assertIsOff()
+        tap("Pomodoro")
+        show("Short break")
+        show("Long break")
+        show("Daily reminder").assertIsOff()
+        tap("Pomodoro")
+        show("Pomodoro").assertIsOff()
+        tap("15 min")
+        tap("Start focus")
         show("End session")
+        val running = requireNotNull(app.timer())
+        assertEquals(15 * MINUTE, running.duration)
         ui.activityRule.scenario.recreate()
         show("End session")
-        text("End session").performScrollTo().performClick()
-        ui.onAllNodesWithText("End session").onLast().performClick()
+        assertEquals(running, app.timer())
+        assertTrue(app.state.value.focusEnabled)
+        tap("End session")
+        dialog("End session")
         show("Start focus")
-        Assert.assertNull(app.timer())
-        text("Today").performClick()
+        assertNull(app.timer())
+
+        // Disabling an active timer must leave previously completed sessions intact.
+        val yesterday = LocalDate.now().minusDays(1)
+        val start = yesterday.start(ZoneId.systemDefault()) + 9 * 60 * MINUTE
+        Ledger(app).use { it.addFocus(start, yesterday, 25 * MINUTE) }
+        tap("Start focus")
+        show("End session")
+        wellbeing()
+        tap("Enable Focus")
+        dialog("Turn off Focus")
+        ui.waitUntil(15_000) { !app.state.value.focusEnabled && app.timer() == null }
+        show("Enable Focus").assertIsOff()
+        assertNoFocusTab()
+        tab("Today")
+        ui.activityRule.scenario.recreate()
         show("Tracking is off")
+        assertNoFocusTab()
+        assertFalse(app.state.value.focusEnabled)
+        assertNull(app.timer())
+        assertNull(scheduler.getPendingJob(104))
+        runBlocking { app.setFocusEnabled(true).join() }
+        assertNull(app.timer())
+        assertEquals(25 * MINUTE, runBlocking { app.range(yesterday, yesterday) }.single().focusMs)
+        runBlocking { app.setFocusEnabled(false).join() }
+    }
+
+    private fun chooseRange(label: String) {
+        icon("Choose date range")
+        dialog(label)
+        find(hasContentDescription("Choose date range")).assertTextContains(label)
+    }
+
+    private fun activityList() = ui.onNode(hasScrollToIndexAction() and
+        SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+
+    private fun openNotes() {
+        show("Find an app")
+        val notes = hasText("Field Notes") and hasClickAction()
+        if (!exists(notes)) activityList().performScrollToIndex(1)
+        tap(notes)
+        show("Total usage")
+        show("14") // Two Field Notes sessions per day in the selected week.
+    }
+
+    private fun timeline(capture: (String) -> Unit = {}) {
+        tap("Timeline")
+        val chart = hasContentDescription("Filter sessions by hour")
+        if (!exists(chart)) activityList().performScrollToIndex(1)
+        find(chart).performSemanticsAction(SemanticsActions.SetProgress) { it(9f) }
+        show("Show all hours")
+        capture("10b-timeline")
+        tap("Show all hours")
+        activityList().performScrollToIndex(0)
+        tap("Apps")
     }
 
     @Test fun importedReportAndLimits() {
-        command("appops set app.hyprtrack GET_USAGE_STATS allow")
-        runBlocking { app.refresh(force=true) }
-        Assert.assertTrue(app.hasUsageAccess())
+        reset()
+        usageAccess(true)
+        runBlocking { app.refresh(force = true) }
+        assertTrue(app.state.value.allowed)
+        SyntheticHistory.seed(app, 14)
+        runBlocking { app.refresh() }
+        app.state.value = app.state.value.copy(labels = SyntheticHistory.labels)
         show("Screen time")
-        text("7 days").performClick()
-        text("Insights").performClick()
+        assertNoFocusTab()
+        icon("Choose date range")
+        for (range in listOf("Today", "Yesterday", "Last 7 days", "Last 30 days", "This month",
+                "This year", "Custom date range")) {
+            ui.onNode(hasText(range) and hasAnyAncestor(isDialog())).assertExists()
+        }
+        dialog("Custom date range")
+        show("Apply dates")
+        dialog("Cancel")
+        chooseRange("Last 7 days")
+        find(hasContentDescription("Screen time by day"))
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
+        tap("Reset")
+        tab("Insights")
         show("Weekly rhythm")
-        text("Dataflow").performClick()
+        ui.onNodeWithText("Focus time").assertDoesNotExist()
+        tab("Dataflow")
         show("Total transferred")
-        text("Focus").performClick()
-        show("Add limit")
-        text("Add limit").performScrollTo().performClick()
+        tab("Apps")
+        show("Find an app")
+        timeline()
+        openNotes()
+        tap("Add limit")
+        val input = find(hasSetTextAction() and hasAnyAncestor(isDialog()))
+        input.performTextReplacement("15")
+        dialog("Save limit")
+        ui.waitUntil(15_000) { app.state.value.limits[SyntheticHistory.NOTES] == 15 }
+        ui.waitUntil(15_000) { scheduler.getPendingJob(104)?.intervalMillis == 15 * MINUTE }
+        icon("Back to report")
+        ui.onNodeWithContentDescription("Back to report").assertDoesNotExist()
+        wellbeing()
+        show("Enable Focus").assertIsOff()
+        tap("App limits")
+        tap("Add limit")
         show("Search apps")
-        ui.onNodeWithText("Cancel").performClick()
-        runBlocking { app.setLimit("org.example.read",15).join() }
-        Assert.assertEquals(15,app.state.value.limits["org.example.read"] ?: 0)
-        Assert.assertEquals(15*MINUTE, scheduler.allPendingJobs.single { it.id==104 }.intervalMillis)
-        runBlocking { app.setLimit("org.example.read",0).join() }
-        Assert.assertEquals(0,app.state.value.limits["org.example.read"] ?: 0)
-        text("Settings").performClick()
-        show("HyprTrack Wrapped")
-        text("HyprTrack Wrapped").performScrollTo().performClick()
-        ui.onNodeWithContentDescription("Close Wrapped").assertIsDisplayed().performClick()
-        show("Activity access")
-        command("appops set app.hyprtrack GET_USAGE_STATS deny")
-        runBlocking { app.refresh(force=true) }
-        Assert.assertFalse(app.state.value.allowed)
-        Assert.assertTrue(scheduler.allPendingJobs.none { it.id==104 })
+        dialog("Cancel")
+        tap("Field Notes")
+        dialog("Remove limit")
+        ui.waitUntil(15_000) { SyntheticHistory.NOTES !in app.state.value.limits }
+        assertFalse(app.state.value.focusEnabled)
+
+        tab("Today")
+        usageAccess(false)
+        runBlocking { app.refresh(force = true) }
+        show("Tracking is off")
+        assertFalse(app.state.value.allowed)
+        assertNull(scheduler.getPendingJob(104))
+        usageAccess(true)
+        runBlocking { app.refresh(force = true) }
+        show("Screen time")
+        ui.onNodeWithText("Tracking is off").assertDoesNotExist()
+        assertTrue(app.state.value.allowed)
+        assertTrue(scheduler.getPendingJob(104)!!.isPersisted)
+    }
+
+    private fun openConnect(entry: String) {
+        tap(entry)
+        show("Scan desktop QR code")
+        show("Connected devices")
+    }
+
+    private fun backFromConnect() {
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        show("Search settings")
+    }
+
+    @Test fun settingsAndRetention() {
+        reset()
+        val today = app.state.value.today
+        val old = today.minusMonths(4)
+        Ledger(app).use {
+            it.replace(Day(old, mapOf(SyntheticHistory.NOTES to 30 * MINUTE)), null)
+            it.replace(Day(today, mapOf(SyntheticHistory.NOTES to MINUTE)), null)
+        }
+        tab("Settings")
+        show("Search settings")
+        val search = ui.onNode(hasSetTextAction())
+        search.performTextInput("appearance")
+        search.performImeAction()
+        show("Appearance")
+        ui.onNodeWithText("Storage and retention").assertDoesNotExist()
+        icon("Clear search")
+        tap("Appearance")
+        tap("AMOLED")
+        ui.waitUntil(10_000) { app.prefs.getString("theme", null) == "amoled" }
+        icon("Back to settings")
+        openConnect("Connected devices")
+        backFromConnect()
+        openConnect("Connection preferences")
+        backFromConnect()
+        tap("Storage and retention")
+        tap("Privacy mode")
+        dialog("Cancel")
+        assertEquals(Retention.SMART, app.state.value.retention)
+        assertEquals(30 * MINUTE, runBlocking { app.range(old, old) }.single().total)
+        tap("Privacy mode")
+        dialog("Delete older history")
+        ui.waitUntil(15_000) { app.state.value.retention == Retention.PRIVATE }
+        assertTrue(runBlocking { app.range(old, old) }.isEmpty())
+        assertEquals(MINUTE, runBlocking { app.range(today, today) }.single().total)
     }
 
     @Test fun sampleSnapshotsAndWidgetLayouts() {
-        val report = Report(listOf(Day(LocalDate.now(), mapOf("maps" to 3*MINUTE))))
+        reset()
+        val date = app.state.value.today
+        val report = Report(listOf(Day(date, mapOf(SyntheticHistory.NOTES to 3 * MINUTE))))
+        val story = YearStory(report, date.year, SyntheticHistory.labels)
         val art = StoryArt(app)
-        val story = YearStory(report,2026,mapOf("maps" to "City atlas"))
-        for(light in listOf(true,false)) {
-            val b=art.poster(story,light)
-            Assert.assertEquals(1080,b.width)
-            Assert.assertEquals(1600,b.height)
-            // Sample blocks, not a particular glyph. Text bounds vary with shaping.
-            fun coverage(y: Int, expected: Int): Int = (0 until 20).sumOf { row ->
-                (0 until 20).count { col -> b.getPixel(50+col*25, y+row*10) == expected }
-            }
-            Assert.assertEquals(if(light) cream else plum, b.getPixel(0,0))
-            Assert.assertTrue(coverage(80,orange) > 160)
-            Assert.assertTrue(coverage(456,0xffc1adff.toInt()) > 160)
-            val uri=runBlocking { saveImage(app,b,2026) }
+        for (light in listOf(true, false)) for (landscape in listOf(true, false)) {
+            val image = art.poster(story, light, landscape, hideApps = landscape)
             try {
-                val saved=app.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
-                Assert.assertTrue(b.sameAs(saved))
-                saved.recycle()
+                assertEquals(if (landscape) 1600 else 1080, image.width)
+                assertEquals(if (landscape) 1080 else 1600, image.height)
+                assertEquals(if (light) cream else plum, image.getPixel(0, 0))
+                // Sample the cards, avoiding assertions about individual glyphs.
+                fun coverage(x: Int, y: Int, expected: Int) = (0 until 20).sumOf { row ->
+                    (0 until 20).count { col -> image.getPixel(x + col * 25, y + row * 10) == expected }
+                }
+                assertTrue(coverage(50, 80, orange) > 160)
+                assertTrue(coverage(if (landscape) 910 else 50, if (landscape) 60 else 456,
+                    0xffc1adff.toInt()) > 160)
+                val uri = runBlocking { saveImage(app, image, date.year) }
+                try {
+                    val saved = app.contentResolver.openInputStream(uri)!!.use {
+                        requireNotNull(BitmapFactory.decodeStream(it))
+                    }
+                    try { assertTrue(image.sameAs(saved)) } finally { saved.recycle() }
+                } finally {
+                    app.contentResolver.delete(uri, null, null)
+                }
             } finally {
-                app.contentResolver.delete(uri,null,null)
-                b.recycle()
+                image.recycle()
             }
         }
-        ui.runOnIdle {
-            val manager=AppWidgetManager.getInstance(app)
-            val providers=manager.installedProviders.filter { it.provider.packageName==app.packageName }
-            Assert.assertEquals(2,providers.size)
-            providers.forEach {
-                val widget=RemoteViews(app.packageName,it.initialLayout).apply(app,FrameLayout(app))
-                Assert.assertNotNull(widget.findViewById<TextView>(R.id.caption))
-            }
-        }
-    }
 
-    @Test fun wrappedStoryAndReplay() {
-        val date=LocalDate.now()
-        Ledger(app).use {
-            it.replace(Day(date,mapOf("maps" to 60*MINUTE,"notes" to 30*MINUTE),
-                hours=List(24) { h -> if(h==8) 60*MINUTE else if(h==9) 30*MINUTE else 0L }),
-                NetworkDay(1,mapOf("notes" to Transfer(9000,500))))
-            it.addFocus(12L,date,MINUTE)
+        val manager = AppWidgetManager.getInstance(app)
+        fun providers() = manager.installedProviders.filter { it.provider.packageName == app.packageName }
+        fun names() = providers().map { it.provider.className.substringAfterLast('.') }.toSet()
+        val standard = setOf("TodayWidget", "GoalWidget", "TopAppsWidget", "WeekWidget",
+            "PickupsWidget", "NetworkWidget")
+        ui.waitUntil(15_000) { names() == standard }
+        runBlocking { app.setFocusEnabled(true).join() }
+        ui.waitUntil(15_000) { names() == standard + "FocusWidget" }
+        ui.runOnIdle {
+            providers().forEach {
+                assertEquals(AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, it.widgetCategory)
+                val widget = RemoteViews(app.packageName, it.initialLayout).apply(app, FrameLayout(app))
+                assertNotNull(widget.findViewById<TextView>(R.id.caption))
+            }
         }
-        runBlocking { app.refresh() }
-        show("Settings")
-        text("Settings").performClick()
-        show("HyprTrack Wrapped")
-        text("HyprTrack Wrapped").performScrollTo().performClick()
-        show("Next")
-        if(ui.onAllNodesWithText("Pause").fetchSemanticsNodes().isNotEmpty()) text("Pause").performClick()
-        val chapters=YearStory(runBlocking { app.year(date.year) },date.year,app.state.value.labels).chapters
-        repeat(chapters.size-2) {
-            text("Next").assertIsDisplayed().performClick()
-            ui.waitForIdle()
-        }
-        text("Snapshot").performClick()
-        show("Use light")
-        text("Use light").performClick()
-        show("Use dark")
-        text("Replay").performClick()
-        show("Next")
-        ui.onNodeWithContentDescription("Preview snapshot").performClick()
-        show("Save PNG")
-        ui.onNodeWithContentDescription("Previous story").performClick()
-        show("Snapshot")
-        ui.onNodeWithContentDescription("Close Wrapped").performClick()
-        show("Activity access")
-        runBlocking { app.erase().join() }
+        runBlocking { app.setFocusEnabled(false).join() }
+        ui.waitUntil(15_000) { names() == standard }
     }
 
     @Test fun limitsOnlyRemindOnce() {
-        command("appops set app.hyprtrack GET_USAGE_STATS allow")
-        if (Build.VERSION.SDK_INT>=33) command("pm grant app.hyprtrack android.permission.POST_NOTIFICATIONS")
-        runBlocking { app.refresh(force=true) }
-        val nm = app.getSystemService(NotificationManager::class.java)
+        reset()
+        usageAccess(true)
+        grantNotifications()
+        runBlocking { app.refresh(force = true) }
         val id = "org.example.book"
-        Ledger(app).use { db ->
-            db.replace(Day(LocalDate.now(),mapOf(id to 60 * MINUTE)), null)
-        }
+        Ledger(app).use { it.replace(Day(LocalDate.now(), mapOf(id to 60 * MINUTE)), null) }
         runBlocking { app.setLimit(id, 45).join() }
-        ui.waitUntil(8000) { nm.activeNotifications.any { it.tag==id && it.id==11 } }
-        nm.cancel(id,11)
-        ui.waitUntil(8000) { nm.activeNotifications.none { it.tag==id } }
-        runBlocking { app.refresh(force=true) }
-        Assert.assertFalse(nm.activeNotifications.any { it.tag==id })
-        Assert.assertEquals(45, app.state.value.limits[id])
+        fun notified() = notifications.activeNotifications.any { it.tag == id && it.id == 11 }
+        ui.waitUntil(10_000) { notified() }
+        notifications.cancel(id, 11)
+        ui.waitUntil(10_000) { !notified() }
+        runBlocking { app.refresh(force = true) }
+        assertTrue((app.state.value.current.apps[id] ?: 0) >= 45 * MINUTE)
+        assertFalse(notified())
+        assertFalse(app.state.value.focusEnabled)
+        assertEquals(45, app.state.value.limits[id])
         runBlocking { app.setLimit(id, 0).join() }
     }
 
     @Test fun focusCompletionInBackground() {
-        if(Build.VERSION.SDK_INT>=33) command("pm grant app.hyprtrack android.permission.POST_NOTIFICATIONS")
-        runBlocking { app.startFocus(1).join() }
+        reset()
+        grantNotifications()
+        runBlocking {
+            app.setFocusEnabled(true).join()
+            app.startFocus(1).join()
+        }
+        val timer = requireNotNull(app.timer())
         ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-        val timer=app.timer()!!
-        app.prefs.edit().putLong("elapsed",SystemClock.elapsedRealtime()-10).commit()
-        runBlocking { app.refresh();app.refresh() }
-        Assert.assertNull(app.timer())
-        Assert.assertEquals(timer.duration,app.state.value.current.focusMs)
-        Assert.assertTrue(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id==42 })
-        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        try {
+            // Move both clocks back together so completion lands on today's date,
+            // even if CI started the test in the last minute before midnight.
+            check(app.prefs.edit().putLong("start", timer.started - timer.duration)
+                .putLong("elapsed", SystemClock.elapsedRealtime() - 10).commit())
+            runBlocking { app.refresh(); app.refresh() }
+            assertNull(app.timer())
+            assertEquals(timer.duration, app.state.value.current.focusMs)
+            ui.waitUntil(10_000) { notifications.activeNotifications.any { it.id == 42 } }
+        } finally {
+            ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            runBlocking { app.setFocusEnabled(false).join() }
+        }
+        ui.waitUntil(10_000) { notifications.activeNotifications.none { it.id == 42 } }
+    }
+
+    private fun openWrapped() {
+        tab("Settings")
+        tap("HyprTrack Wrapped")
+        show("Next")
+    }
+
+    private fun waitForPoster(hidden: Boolean = false) {
+        find(hasText("Save PNG") and isEnabled()).assertExists()
+        val detail = if (hidden) "Busiest day," else "Most used app,"
+        find(hasContentDescription(detail, substring = true)).assertExists()
+    }
+
+    @Test fun wrappedStoryAndReplay() {
+        reset()
+        SyntheticHistory.seed(app, 7)
+        runBlocking { app.refresh() }
+        app.state.value = app.state.value.copy(labels = SyntheticHistory.labels)
+        openWrapped()
+        // Drive the actual scenes. The number can change with available history.
+        var next = 0
+        while (!exists(hasText("Snapshot")) && next < 16) {
+            tap("Next")
+            next++
+        }
+        assertTrue("Expected multiple usage and data chapters", next >= 7)
+        tap("Snapshot")
+        waitForPoster()
+        tap("Use light")
+        show("Use dark")
+        tap("Landscape")
+        show("Portrait")
+        waitForPoster()
+        tap("Hide app names")
+        show("Show app names")
+        waitForPoster(hidden = true)
+        for (label in SyntheticHistory.labels.values) {
+            ui.onNodeWithContentDescription(label, substring = true).assertDoesNotExist()
+        }
+        tap("Replay")
+        show("Next")
+        icon("Preview snapshot")
+        waitForPoster(hidden = true)
+        icon("Previous story")
+        show("Snapshot")
+        icon("Close Wrapped")
+        show("Search settings")
+    }
+
+    private fun capture(name: String) {
+        // Only the Compose content is captured. Never collect the status bar,
+        // notification shade, keyboard or a screenshot of the entire device.
+        check(!app.hasUsageAccess())
+        check(!app.prefs.getBoolean("countNotifications", false))
+        ui.waitForIdle()
+        check(Connect.state.value.devices.isEmpty()) { "Evidence requires an unpaired emulator" }
+        val root = ui.onRoot().captureToImage().asAndroidBitmap()
+        try {
+            val directory = File(inst.targetContext.filesDir, "evidence")
+            check(directory.isDirectory || directory.mkdirs())
+            val file = File(directory, "$name.png")
+            file.outputStream().use { check(root.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            val dimensions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, dimensions)
+            assertEquals(root.width, dimensions.outWidth)
+            assertEquals(root.height, dimensions.outHeight)
+        } finally {
+            root.recycle()
+        }
+    }
+
+    private fun captureSection(section: String, ready: String, name: String) {
+        tap(section)
+        show(ready)
+        capture(name)
+        icon("Back to settings")
+    }
+
+    @Test fun syntheticScreenshots() {
+        reset(onboarding = true)
+        try {
+            setup(::capture)
+            capture("05-tracking-off")
+            // Leave the report before the test-only Ledger connection writes.
+            // Reopening Today makes the UI read the complete new range.
+            tab("Settings")
+            SyntheticHistory.seed(app, 30, wellbeing = true)
+            runBlocking { app.setLimit(SyntheticHistory.NOTES, 90).join() }
+            val state = app.state.value
+            assertEquals(30, state.days.size)
+            assertTrue(state.days.all { it.apps.keys == SyntheticHistory.labels.keys })
+            // Show the normal report layout without granting the OS permission
+            // to import real activity. Only the in-memory UI state is changed.
+            app.state.value = state.copy(allowed = true, labels = SyntheticHistory.labels)
+            tab("Today")
+            show("Screen time")
+            show("Field Notes")
+            capture("06-today")
+            chooseRange("Last 7 days")
+            show("Field Notes")
+            capture("07-week")
+            tab("Insights")
+            show("Weekly rhythm")
+            capture("08-insights")
+            tab("Dataflow")
+            show("Total transferred")
+            // Seven days of Wi-Fi and mobile counters in the fixture.
+            show(formatBytes(3_490_000_000L))
+            capture("09-dataflow")
+            tab("Apps")
+            show("Find an app")
+            capture("10-activity")
+            timeline(::capture)
+            openNotes()
+            capture("11-app-details")
+            icon("Back to report")
+            tab("Settings")
+            show("Search settings")
+            capture("12-settings")
+            openConnect("Connected devices")
+            capture("13-connected-devices")
+            backFromConnect()
+            captureSection("Appearance", "AMOLED", "14-appearance")
+            captureSection("Widgets", "Widgets", "14b-widgets")
+            captureSection("Storage and retention", "History database", "15-retention")
+            captureSection("Privacy", "Your records", "15b-privacy")
+            captureSection("Data export and import", "Import missing days", "15c-export-import")
+            tap("Focus and wellbeing")
+            show("Enable Focus").assertIsOff()
+            capture("16-wellbeing")
+            tap("App limits")
+            show("Add limit")
+            capture("17-app-limits")
+            wellbeing()
+            tap("Enable Focus")
+            tap("Open Focus")
+            show("Start focus")
+            capture("18-focus")
+            openWrapped()
+            capture("19-wrapped")
+            tap("Next")
+            capture("20-wrapped-time")
+            icon("Preview snapshot")
+            waitForPoster()
+            capture("21-wrapped-summary")
+            tap("Landscape")
+            show("Portrait")
+            waitForPoster()
+            capture("22-wrapped-landscape")
+        } finally {
+            // Keep the evidence directory for the runner, never the demo records.
+            runBlocking { app.erase(reset = true).join() }
+        }
     }
 
     @Test fun measureRefreshesAndPrepareReboot() {
-        command("appops set app.hyprtrack GET_USAGE_STATS allow")
-        runBlocking { app.refresh(force=true) }
+        reset()
+        usageAccess(true)
+        runBlocking { app.refresh(force = true) }
         ui.waitForIdle()
         val config = app.resources.configuration
         val cpu = Process.getElapsedCpuTime()
         val before = SystemClock.elapsedRealtime()
-        repeat(6) { runBlocking { app.refresh(force=true) } }
-        val elapsed=SystemClock.elapsedRealtime()-before
-        val work=Process.getElapsedCpuTime()-cpu
-        val mem=Debug.MemoryInfo()
+        repeat(6) { runBlocking { app.refresh(force = true) } }
+        val elapsed = SystemClock.elapsedRealtime() - before
+        val work = Process.getElapsedCpuTime() - cpu
+        val mem = Debug.MemoryInfo()
         Debug.getMemoryInfo(mem)
-        android.util.Log.i("HTMetrics","api=${Build.VERSION.SDK_INT} dp=${config.screenWidthDp}x${config.screenHeightDp} cpu_ms=$work wall_ms=$elapsed refresh_count=6 pss_kib=${mem.totalPss} db_bytes=${app.getDatabasePath("history.db").length()}")
-        Assert.assertTrue(scheduler.allPendingJobs.single { it.id==104 }.isPersisted)
-        runBlocking { app.startFocus(25).join() }
-        app.prefs.edit().putInt("testboot",app.boot).commit()
+        android.util.Log.i("HTMetrics", "api=${Build.VERSION.SDK_INT} dp=${config.screenWidthDp}x${config.screenHeightDp} " +
+            "cpu_ms=$work wall_ms=$elapsed refresh_count=6 pss_kib=${mem.totalPss} db_bytes=${app.getDatabasePath("history.db").length()}")
+        assertTrue(scheduler.getPendingJob(104)!!.isPersisted)
+        runBlocking {
+            app.setFocusEnabled(true).join()
+            app.startFocus(25).join()
+        }
+        val timer = requireNotNull(app.timer())
+        check(app.prefs.edit().putInt("testboot", app.boot).putLong("testStart", timer.started).commit())
     }
 
     @Test fun afterReboot() {
-        Assert.assertNotEquals(app.prefs.getInt("testboot",app.boot),app.boot)
-        Assert.assertTrue(app.hasUsageAccess())
-        Assert.assertNotNull(app.timer())
-        Assert.assertTrue(scheduler.allPendingJobs.any { it.id==104 && it.isPersisted })
-        runBlocking { app.cancelFocus().join() }
+        assertNotEquals(app.prefs.getInt("testboot", app.boot), app.boot)
+        assertTrue(app.hasUsageAccess())
+        ui.waitUntil(15_000) { app.state.value.ready }
+        assertTrue(app.state.value.focusEnabled)
+        val timer = requireNotNull(app.timer())
+        assertEquals(app.prefs.getLong("testStart", -1L), timer.started)
+        assertEquals(25 * MINUTE, timer.duration)
+        assertTrue(scheduler.getPendingJob(104)!!.isPersisted)
+        runBlocking { app.cancelFocus().join(); app.setFocusEnabled(false).join() }
     }
 }

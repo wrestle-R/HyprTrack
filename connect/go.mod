@@ -5,8 +5,8 @@ go 1.27.5
 require (
 	github.com/gofrs/flock v0.13.2
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
-	github.com/wrestle-R/HyprTrack-Android/connect v0.0.0
-	github.com/wrestle-R/HyprTrack-Android/connect/direct v0.0.0
+	github.com/wrestle-R/HyprTrack/android/connect v0.0.0
+	github.com/wrestle-R/HyprTrack/android/connect/direct v0.0.0
 	github.com/zalando/go-keyring v0.2.8
 	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
@@ -64,7 +64,7 @@ require (
 	github.com/tailscale/web-client-prebuilt v0.0.0-20260917222731-e0ed2d0d0fea // indirect
 	github.com/tailscale/wireguard-go v0.0.0-20261204003109-5d2f71d36889 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
-	github.com/wrestle-R/HyprTrack-Android/connect/mesh v0.0.0 // indirect
+	github.com/wrestle-R/HyprTrack/android/connect/mesh v0.0.0 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	go4.org/mem v0.0.0-20240501181205-ae6ca9944745 // indirect
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb // indirect
@@ -85,8 +85,8 @@ require (
 	tailscale.com v1.106.8 // indirect
 )
 
-replace github.com/wrestle-R/HyprTrack-Android/connect => ../../HyprTrack-Android/connect
+replace github.com/wrestle-R/HyprTrack/android/connect => ../android/connect
 
-replace github.com/wrestle-R/HyprTrack-Android/connect/direct => ../../HyprTrack-Android/connect/direct
+replace github.com/wrestle-R/HyprTrack/android/connect/direct => ../android/connect/direct
 
-replace github.com/wrestle-R/HyprTrack-Android/connect/mesh => ../../HyprTrack-Android/connect/mesh
+replace github.com/wrestle-R/HyprTrack/android/connect/mesh => ../android/connect/mesh
