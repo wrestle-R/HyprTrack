@@ -5,6 +5,7 @@ import android.app.job.JobScheduler
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
@@ -391,6 +392,23 @@ class JourneysTest {
                     try { assertTrue(image.sameAs(saved)) } finally { saved.recycle() }
                 } finally {
                     app.contentResolver.delete(uri, null, null)
+                }
+                // Check the stream the receiving app would see without opening
+                // the system chooser or sending anything to another app.
+                val share = runBlocking { snapshotIntent(app, image) }
+                val stream = requireNotNull(share.clipData?.getItemAt(0)?.uri)
+                try {
+                    assertEquals(Intent.ACTION_SEND, share.action)
+                    assertEquals("image/png", share.type)
+                    assertEquals("${app.packageName}.snapshot", stream.authority)
+                    assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, share.flags)
+                    assertEquals(stream, share.extras?.get(Intent.EXTRA_STREAM))
+                    val shared = app.contentResolver.openInputStream(stream)!!.use {
+                        requireNotNull(BitmapFactory.decodeStream(it))
+                    }
+                    try { assertTrue(image.sameAs(shared)) } finally { shared.recycle() }
+                } finally {
+                    assertEquals(1, app.contentResolver.delete(stream, null, null))
                 }
             } finally {
                 image.recycle()

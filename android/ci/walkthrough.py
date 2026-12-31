@@ -24,8 +24,6 @@ manifest = main / "AndroidManifest.xml"
 manifest.write_text("\n".join(line for line in manifest.read_text().splitlines()
                               if "PACKAGE_USAGE_STATS" not in line and "android.permission.INTERNET" not in line))
 replace(manifest, "    <queries>", '    <uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>\n    <queries>')
-replace(manifest, 'android:authorities="app.hyprtrack.snapshot"',
-        'android:authorities="app.hyprtrack.walkthrough.snapshot"')
 replace(main / "res/values/strings.xml", '>HyprTrack<', '>HyprTrack Demo<')
 shutil.copy("app/src/androidTest/java/app/hyprtrack/SyntheticHistory.kt", code)
 replace(code / "MainActivity.kt", "while (true) {", """

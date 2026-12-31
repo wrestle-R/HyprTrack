@@ -88,25 +88,24 @@ internal suspend fun saveImage(context: Context, image:Bitmap, year:Int) = withC
     }
 }
 
-private suspend fun share(context:Context, image:Bitmap) {
+internal suspend fun snapshotIntent(context:Context, image:Bitmap): Intent {
     val uri=withContext(Dispatchers.IO) {
         val folder=File(context.cacheDir,"wrapped").apply { mkdirs() }
         val file=File(folder,"HyprTrack-${java.util.UUID.randomUUID()}.png")
         try {
             file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
-            FileProvider.getUriForFile(context,"app.hyprtrack.snapshot",file)
+            FileProvider.getUriForFile(context,"${context.packageName}.snapshot",file)
         } catch (e:Exception) {
             file.delete()
             throw e
         }
     }
-    val intent=Intent(Intent.ACTION_SEND).apply {
+    return Intent(Intent.ACTION_SEND).apply {
         type="image/png"
         putExtra(Intent.EXTRA_STREAM,uri)
         clipData=ClipData.newUri(context.contentResolver,"Wrapped",uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    context.launchSafely(Intent.createChooser(intent,"Share Wrapped"))
 }
 
 @Composable private fun reduceWrappedMotion(): Boolean {
@@ -397,7 +396,7 @@ private suspend fun share(context:Context, image:Bitmap) {
                 if(save) {
                     saveImage(ctx,image,story.year)
                     Toast.makeText(ctx,"Saved to Pictures / HyprTrack",Toast.LENGTH_SHORT).show()
-                } else share(ctx,image)
+                } else ctx.launchSafely(Intent.createChooser(snapshotIntent(ctx,image),"Share Wrapped"))
             } catch (e:CancellationException) { throw e }
               catch (_: Exception) { Toast.makeText(ctx,"Couldn't export your snapshot.",Toast.LENGTH_LONG).show() }
             finally { busy=false }
