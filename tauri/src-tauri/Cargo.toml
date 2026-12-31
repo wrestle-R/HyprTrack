@@ -20,6 +20,7 @@ tauri-build = { version = "2.6.2", features = [] }
 
 [dependencies]
 base64 = "0.22"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tauri = { version = "2.11.2", default-features = false, features = ["wry", "x11", "dbus", "tray-icon"] }
 tauri-plugin-opener = "2.5.4"
 tauri-plugin-single-instance = "2.3.4"
@@ -30,10 +31,14 @@ chrono = { version = "0.4", features = ["serde"] }
 tauri-plugin-updater = "2"
 tauri-plugin-notification = "2"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 semver = { version = "1", features = ["serde"] }
 tempfile = "3"
 tokio = { version = "1", features = ["sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
@@ -50,3 +55,4 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 [dev-dependencies]
 minisign-verify = "0.2.5"
 tauri = { version = "2.11.2", default-features = false, features = ["test"] }
+tokio = { version = "1", features = ["io-util", "net", "rt"] }

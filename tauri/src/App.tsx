@@ -1,4 +1,5 @@
 import { LoginRecording, hasLoginControl } from "./components/login-recording"
+import { CombinedOverview } from "./components/combined-overview"
 import { ConnectSettings } from "./components/connect-settings"
 import { HistorySettings } from "./components/history-settings"
 import { WrappedEntry } from "./components/wrapped"
@@ -720,13 +721,15 @@ function App() {
         <section className="content-area" id="main-content" aria-label={pageTitle} tabIndex={-1} ref={contentAreaRef}>
           {page === "dataflow" ? <DataflowPage range={range} refreshVersion={refreshVersion} /> : null}
           {page === "overview" ? (
-            <OverviewPage
-              range={range}
-              refreshVersion={refreshVersion}
-              onOpenDataflow={openDataflow}
-              onOpenSettings={hasLoginControl ? openSettings : undefined}
-              mappingRules={preferences.mappingRules}
-            />
+            <CombinedOverview enabled={settings.desktop} range={range} refreshVersion={refreshVersion}>
+              <OverviewPage
+                range={range}
+                refreshVersion={refreshVersion}
+                onOpenDataflow={openDataflow}
+                onOpenSettings={hasLoginControl ? openSettings : undefined}
+                mappingRules={preferences.mappingRules}
+              />
+            </CombinedOverview>
           ) : null}
           {page === "insights" ? (
             <InsightsPage

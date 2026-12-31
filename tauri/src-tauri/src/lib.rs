@@ -1,4 +1,5 @@
 mod analytics;
+mod combined;
 mod connect;
 #[cfg(target_os = "linux")]
 mod desktop_integration;
@@ -410,6 +411,7 @@ fn install_collector_script() -> Result<PathBuf, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .manage(combined::Connect::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window_impl(app);
         }))
@@ -462,6 +464,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             connect::open_connect,
+            combined::connect_read,
+            combined::connect_cancel,
             #[cfg(target_os = "macos")]
             mac_login::mac_login,
             #[cfg(windows)]

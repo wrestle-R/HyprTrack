@@ -1,0 +1,50 @@
+.live-devices,.live-notice {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:.8rem 1rem;
+  margin-bottom:1rem;
+  color:var(--muted-foreground);
+  font-size:.9rem;
+}
+.live-devices .segmented-control { max-width:100%; overflow-x:auto; }
+.live-devices .segmented-control button { max-width:16rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex-shrink:0; }
+.live-devices > span { margin-left:auto; color:var(--signal); overflow-wrap:anywhere; }
+.live-overview {
+  --sub:var(--secondary-text);
+  --ink:var(--foreground);
+  --line:var(--border);
+  --pair-display:"Bricolage Grotesque";
+  --phone:var(--primary-text);
+  --desktop:#167c75;
+  --shared:#7560b8;
+  --highlight:var(--sidebar-accent);
+  --accent:var(--primary-text);
+  overflow-wrap:anywhere;
+  font-variant-numeric:tabular-nums;
+  line-height:1.45;
+}
+.dark .live-overview { --desktop:#5fc9bb; --shared:#b19be9; }
+.live-overview :is(h3,p) { margin:0; }
+.live-overview :is(h3,strong) { font:600 1rem/1.25 var(--pair-display),system-ui; letter-spacing:-.025em; color:var(--ink); }
+.live-overview h3 { font-size:1.28rem; }
+.live-overview :is(p,.reading,.axis) { color:var(--sub); }
+.live-overview :is(button,summary) { cursor:pointer; }
+.live-overview [hidden] { display:none !important; }
+.live-overview .row { display:flex; gap:.65rem; align-items:center; flex-wrap:wrap; justify-content:space-between; }
+.live-overview .bucket { min-width:0; }
+.live-overview .bucket:disabled { cursor:default; opacity:1; }
+.live-overview .metric strong { font-variant-numeric:tabular-nums; }
+.live-overview :is(.totals,.rankings) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(11rem,100%),1fr)); gap:1rem; }
+.live-overview .totals { padding:1.25rem; border-radius:1rem; background:var(--muted); }
+.live-overview .totals strong { display:block; font-size:1.65rem; margin-top:.35rem; }
+.live-overview .totals small { display:block; margin-top:.35rem; }
+.live-overview .chart { margin-block:1.6rem; }
+.live-overview .plot { display:flex; align-items:end; gap:clamp(2px,.6vw,8px); height:9rem; border-bottom:1px solid var(--line); margin-top:1rem; }
+.live-overview .plot svg { width:100%; height:100%; fill:var(--primary); }
+.live-overview .plot svg:is(:hover,:focus) { fill:var(--signal); }
+.live-overview .axis { display:flex; justify-content:space-between; font-size:.875rem; margin-top:.35rem; }
+.live-overview .rankings { gap:2rem; margin-top:2rem; grid-template-columns:repeat(auto-fit,minmax(min(19rem,100%),1fr)); }
+.live-overview .rankings h3 { margin-bottom:.65rem; }
+.live-overview .rankings .row { border-bottom:1px solid var(--line); padding-block:.7rem; gap:.5rem; }
+.live-overview .rankings .row span { flex:1; }
