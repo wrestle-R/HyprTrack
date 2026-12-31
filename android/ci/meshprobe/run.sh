@@ -7,16 +7,30 @@ if adb shell pm path app.hyprtrack | grep -q '^package:'; then exit 1; fi
 adb install debug/app-debug.apk
 adb install androidTest/debug/app-debug-androidTest.apk
 
+# adbd can drop the acknowledgement during a restart. Issue each change
+# once, then check the effective shell UID on a fresh connection.
+switch_adbd() {
+    local action=$1 expected=$2 attempt
+    timeout -k 2 15 adb "$action" >/dev/null ||
+        echo "adb $action did not acknowledge the restart. Checking shell UID." >&2
+    for ((attempt=0; attempt<15; attempt++)); do
+        if timeout -k 1 3 adb shell id -u 2>/dev/null | tr -d '\r' | grep -Fxq "$expected"; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "adb $action did not reach shell UID $expected" >&2
+    return 1
+}
+
 # Keep Android's routes for real interface discovery, but drop off-device
 # packets. Only the firewall setup needs a userdebug image. Run the test
 # as the app, with an unprivileged adb shell.
 firewall() {
-    adb root >/dev/null
-    adb wait-for-device
     local rc=0
+    switch_adbd root 0 || return 1
     adb shell "iptables -w $1 OUTPUT ! -o lo -j DROP && ip6tables -w $1 OUTPUT ! -o lo -j DROP" || rc=$?
-    adb unroot >/dev/null
-    adb wait-for-device
+    switch_adbd unroot 2000 || return 1
     return "$rc"
 }
 trap 'firewall -D' EXIT
