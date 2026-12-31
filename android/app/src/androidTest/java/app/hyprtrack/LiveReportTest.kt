@@ -140,11 +140,15 @@ class LiveReportTest {
             ui.waitUntil(15000) { shown("Total usage") }
             ui.onNodeWithContentDescription("Back to report").performClick()
             ui.onNodeWithTag("tab-$TODAY").performClick()
-            select("All devices")
+            select("Combined")
             ui.waitUntil(15000) { shown("Combined screen time") }
             ui.onNodeWithText(duration(local.total + 3 * MINUTE)).assertExists()
+            ui.onNodeWithTag("combined-chart").assertExists()
             rpc(operation("revoke","*"))
             ui.waitUntil(15000) { !shown(newLabel) && !shown(marker) && shown("Desktop disconnected. Showing this phone.") }
+            ui.onNodeWithTag("combined-total").assertDoesNotExist()
+            ui.onNodeWithTag("combined-chart").assertDoesNotExist()
+            ui.onNodeWithText("Combined").assertDoesNotExist()
             assertTrue(app.state.value.days.none { marker in it.apps })
             val settings = PairStorage(app.noBackupFilesDir).read()
             assertFalse(String(settings).contains(marker))

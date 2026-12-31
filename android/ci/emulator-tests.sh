@@ -31,6 +31,14 @@ for kind in screen goal apps week pickups network focus; do
 done
 grep -q '^kind=mixed ' evidence/widgets/measurements.txt || failed=1
 run_test WidgetHostTest || failed=1
+run_test CombinedDashboardTest || failed=1
+mkdir -p evidence/combined
+adb exec-out run-as app.hyprtrack tar -cf - files/combined |
+    tar -xf - -C evidence/combined --strip-components=2 || failed=1
+for title in overview details unavailable; do
+    test -s "evidence/combined/$title.png" || failed=1
+    test -s "evidence/combined/$title-dark.png" || failed=1
+done
 for name in firstVisitAndFocus importedReportAndLimits settingsAndRetention sampleSnapshotsAndWidgetLayouts limitsOnlyRemindOnce focusCompletionInBackground wrappedStoryAndReplay syntheticScreenshots;do
     run_test "JourneysTest#$name" || failed=1
 done

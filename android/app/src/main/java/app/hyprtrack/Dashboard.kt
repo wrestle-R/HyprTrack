@@ -215,6 +215,12 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
         }
         return
     }
+    val devices = LocalDesktopSource.current
+    val combined = LocalOverlap.current
+    if (remote && page == TODAY && devices?.phone != null && combined != null) {
+        CombinedDashboard(s, range, devices, combined, LocalCombinedSeries.current, wide, inspect, go)
+        return
+    }
     val past = if (!remote && page != APPS) localDays(range.previous, s) else null
     val previous = remember(past, report, range, s.today, page) {
         if (past != null && page != FLOW) range.previousUsage(report.days, past, s.today) else null

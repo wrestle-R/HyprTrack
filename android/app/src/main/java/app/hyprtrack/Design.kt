@@ -81,9 +81,10 @@ val base @Composable get() = MaterialTheme.colorScheme.background
 }
 
 @Composable fun AppRow(name: String, id: String, value: String, share: Float,
-                       detail: String? = null, onClick: (() -> Unit)? = null) {
+                       detail: String? = null, modifier: Modifier = Modifier, meterColor: Color = accent,
+                       onClick: (() -> Unit)? = null) {
     val click = if (onClick == null) Modifier else Modifier.clickable(role=Role.Button,onClick=onClick)
-    Row(Modifier.fillMaxWidth().then(click).padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically,
+    Row(modifier.fillMaxWidth().then(click).padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(13.dp)) {
         Badge(id,name)
         Column(Modifier.weight(1f)) {
@@ -92,7 +93,7 @@ val base @Composable get() = MaterialTheme.colorScheme.background
                 Text(value,color=ink, fontSize=15.sp, fontWeight=FontWeight.SemiBold)
             }
             Gap(6)
-            Meter(share)
+            Meter(share, meterColor)
             if (detail!=null) { Gap(3); Note(detail) }
         }
     }

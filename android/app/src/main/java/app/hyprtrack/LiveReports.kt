@@ -1,8 +1,6 @@
 package app.hyprtrack
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,10 +20,11 @@ import kotlinx.coroutines.flow.onStart
 import org.json.JSONObject
 
 val LocalOverlap = compositionLocalOf<Overlap?> { null }
+internal val LocalCombinedSeries = compositionLocalOf<List<Overlap>?> { null }
 
 private data class Live(
     val days: List<Day>, val labels: Map<String, String>, val overlap: Overlap?,
-    val desktop: List<Day> = days
+    val desktop: List<Day> = days, val series: List<Overlap>? = null
 )
 
 private fun JSONObject.desktopDay(date: LocalDate, zone: ZoneId): Day {
@@ -40,7 +39,7 @@ private fun JSONObject.desktopDay(date: LocalDate, zone: ZoneId): Day {
         apps = apps.keys().asSequence().associate { desktopId(it) to bounded(apps.getLong(it)) },
         hours = List(24) { bounded(hours.getLong(it)) },
         longest = bounded(getLong("longest")), switches = optInt("switches").coerceAtLeast(0),
-        detailed = optBoolean("detail"), zoneId = zone.id,
+        detailed = optBoolean("detail") && optBoolean("available",true), zoneId = zone.id,
         networks = if (optBoolean("network")) 4 else 0,
         traffic = traffic.keys().asSequence().associate {
             val bytes = traffic.getJSONArray(it)
@@ -119,7 +118,11 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
         if (part.length() == 0 || desktop.size > 100_000 || page.getInt("next") != desktop.size) return unknown
     } while (true)
     val phoneSpans = phone.flatMap { day -> day.sessions.orEmpty().map { Span(it.start,it.end) } }
-    return Live(merged, labels, overlapOf(pTotal, dTotal, phoneSpans, desktop), rows)
+    // Check each local day against both sources, not only the range total. The
+    // bins are the only extra data carried into Compose. No session replica.
+    val series = combinedSeries(phone, rows, phoneSpans, desktop, zone, from, through) ?: return unknown
+    val together = series.sumOf { requireNotNull(it.simultaneous) }
+    return Live(merged, labels, Overlap(pTotal, dTotal, together, pTotal + dTotal - together), rows, series)
 }
 
 @Composable fun DeviceReport(s: State, from: LocalDate, through: LocalDate,
@@ -139,7 +142,7 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
     val status by Connect.state.collectAsState(context = Dispatchers.Main.immediate)
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val active = lifecycle.isAtLeast(Lifecycle.State.STARTED)
-    val peers = status.devices.filter { it.online }
+    val peers = status.devices.filter { it.online && !it.paused && status.mode != "off" }
     var selection by remember { mutableStateOf("") }
     var both by remember { mutableStateOf(false) }
     val selected = peers.firstOrNull { it.id == selection }
@@ -152,15 +155,10 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
         onDispose { if (!alreadySecure) window.clearFlags(flag) }
     }
     Column(Modifier.fillMaxSize()) {
-        if (peers.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selection.isEmpty(), { selection = ""; both = false }, { Text("This phone") })
-            for (peer in peers) {
-                FilterChip(peer == selected && !both, { selection = peer.id; both = false }, { Text(peer.name) })
-            }
-            if (peers.size == 1 || selected != null) {
-                FilterChip(selected != null && both, { selection = (selected ?: peers.first()).id; both = true },
-                    { Text(if (peers.size == 1) "All devices" else "Phone + " + selected?.name) })
+        if (peers.isNotEmpty()) {
+            DeviceTabs(selected == null, selected != null && both, peers.map { it.name }, peers.indexOfFirst { it.id == selection }) { index, combine ->
+                selection = peers.getOrNull(index)?.id.orEmpty()
+                both = combine && selection.isNotEmpty()
             }
         }
         if (selection.isNotEmpty() && selected == null) {
@@ -218,7 +216,8 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
                     val details = remember(selected.id, result.desktop, rows, manualRefresh) {
                         DesktopSource(selected.id, result.desktop, rows, manualRefresh)
                     }
-                    CompositionLocalProvider(LocalOverlap provides result.overlap, LocalDesktopSource provides details) {
+                    CompositionLocalProvider(LocalOverlap provides result.overlap, LocalDesktopSource provides details,
+                        LocalCombinedSeries provides result.series) {
                         content(source, result.days, true)
                     }
                 }
