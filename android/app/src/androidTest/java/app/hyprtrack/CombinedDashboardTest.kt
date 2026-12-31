@@ -150,7 +150,8 @@ class CombinedDashboardTest {
         val chart = reveal(hasTestTag("combined-chart"))
         ui.onNodeWithTag("combined-reset").assertDoesNotExist()
         chart.performTouchInput { click(Offset(width * 17.5f / 24, centerY)) }
-        chart.assert(hasStateDescription("5 PM to 6 PM, 44m total, 14m phone only, 6m both, 24m desktop only"))
+        chart.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+            "5 PM to 6 PM, 44m total, 14m phone only, 6m both, 24m desktop only"))
         reveal(hasText(hourWindow(17)))
         reveal(hasText("Desktop only"))
         ui.onNode(hasText("Phone only") and hasText("14m")).assertIsDisplayed()
@@ -202,7 +203,8 @@ class CombinedDashboardTest {
             ui.waitForIdle()
             val bitmap = ui.onNodeWithTag("report-screen").captureToImage().asAndroidBitmap()
             try {
-                assertEquals("Unexpected report background for $name", night, Color.luminance(bitmap.getPixel(1, 1)) < .5f)
+                val background = bitmap.getPixel(bitmap.width / 2, 2)
+                assertEquals("Unexpected report background for $name", night, Color.luminance(background) < .5f)
                 val file = File(directory, if (night) "$name-dark.png" else "$name.png")
                 file.outputStream().buffered().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
             } finally {
