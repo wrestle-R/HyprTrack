@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type CSSProperties } from "react"
+import { memo, useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react"
 import {
   Area,
   AreaChart,
@@ -32,6 +32,7 @@ import type {
 } from "../lib/types"
 import { DataPageSkeleton, RefreshStatus } from "./data-loading"
 import { NetworkSummary } from "./network-summary"
+import "./analytics-pages.css"
 
 type AnalyticsPageProps = {
   range: RangeKey
@@ -44,22 +45,25 @@ export function trackedTimeComparisonLabel(range: RangeKey) {
   return range === "today" ? "Tracked time" : "Average tracked/day"
 }
 
-function EmptyState({
+export function EmptyState({
   title,
   description,
+  children,
 }: {
   title: string
   description: string
+  children?: ReactNode
 }) {
   return (
     <div className="empty-state">
       <h3>{title}</h3>
       <p>{description}</p>
+      {children}
     </div>
   )
 }
 
-function ErrorState({ message }: { message: string }) {
+export function ErrorState({ message }: { message: string }) {
   return (
     <div className="error-state">
       <strong>Could not load data</strong>
@@ -68,7 +72,7 @@ function ErrorState({ message }: { message: string }) {
   )
 }
 
-function Metric({
+export function Metric({
   label,
   value,
   detail,
@@ -192,8 +196,8 @@ function formatHourWindow(hour: number) {
   const nextHour = (hour + 1) % 24
   const start = hour === 0 ? 12 : hour > 12 ? hour - 12 : hour
   const end = nextHour === 0 ? 12 : nextHour > 12 ? nextHour - 12 : nextHour
-  const period = hour >= 12 && hour < 23 ? "PM" : nextHour === 0 ? "AM" : "AM"
-  return `${start}–${end} ${period}`
+  if (hour === 11 || hour === 23) return `${formatHour(hour)}–${formatHour(nextHour)}`
+  return `${start}–${end} ${hour >= 12 ? "PM" : "AM"}`
 }
 
 function chartEventPoint(event: unknown): TimelinePoint | null {
@@ -351,6 +355,12 @@ export function TimelineTopApplicationsPanel({
   )
 }
 
+function describeHour(cell: InsightsData["rhythm"][number]) {
+  return `${cell.dayLabel}, ${formatHour(cell.hour)}: ${formatDuration(
+    cell.trackedMinutes
+  )} tracked, ${formatDuration(cell.focusedMinutes)} focused`
+}
+
 export function RhythmRail({ cells }: { cells: InsightsData["rhythm"] }) {
   const byDay = new Map<number, { label: string; cells: typeof cells }>()
   let peak: (typeof cells)[number] | null = null
@@ -366,9 +376,31 @@ export function RhythmRail({ cells }: { cells: InsightsData["rhythm"] }) {
   }
   const rows = [...byDay.values()]
   const maxTracked = Math.max(1, peak?.trackedMinutes ?? 0)
+  const [cursor, setCursor] = useState({ row: 0, column: 0 })
+  const [inspecting, setInspecting] = useState(false)
+  const selected = rows[cursor.row]?.cells[cursor.column] ?? rows[0]?.cells[0]
+  const detail = inspecting ? selected : peak
+  const today = rows.length === 1
+
+  function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.altKey || event.metaKey || event.ctrlKey) return
+    let { row, column } = cursor
+    switch (event.key) {
+      case "ArrowLeft": column--; break
+      case "ArrowRight": column++; break
+      case "ArrowUp": row--; break
+      case "ArrowDown": row++; break
+      case "Home": column = 0; break
+      case "End": column = rows[row].cells.length - 1; break
+      default: return
+    }
+    event.preventDefault()
+    event.currentTarget.querySelectorAll('[role="row"]')[row]
+      ?.querySelectorAll<HTMLElement>('[role="gridcell"]')[column]?.focus()
+  }
 
   return (
-    <div className="rhythm-rail">
+    <div className={today ? "rhythm-rail single-day" : "rhythm-rail"}>
       <div className="rhythm-rail-summary">
         <div>
           <span>Peak window</span>
@@ -390,30 +422,40 @@ export function RhythmRail({ cells }: { cells: InsightsData["rhythm"] }) {
         <span>12 PM</span>
         <span>6 PM</span>
       </div>
-      <div className="rhythm-rows">
-        {rows.map((row) => (
-          <div className="rhythm-row" key={row.label}>
-            <strong>{row.label}</strong>
-            <div className="rhythm-band">
-              {row.cells.map((cell) => {
+      <div
+        className="rhythm-rows"
+        role="grid"
+        aria-label="Activity by hour. Use arrow keys to explore."
+        onKeyDown={navigate}
+        onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setInspecting(false)
+        }}
+      >
+        {rows.map((row, rowIndex) => (
+          <div className="rhythm-row" role="row" key={row.label}>
+            <strong role="rowheader">{row.label}</strong>
+            <div className="rhythm-band" role="presentation">
+              {row.cells.map((cell, column) => {
                 const strength = cell.trackedMinutes / maxTracked
-                const label = `${cell.dayLabel}, ${formatHour(
-                  cell.hour
-                )}: ${formatDuration(
-                  cell.trackedMinutes
-                )} tracked, ${formatDuration(cell.focusedMinutes)} focused`
+                const label = describeHour(cell)
                 return (
                   <span
                     className="rhythm-segment"
                     key={`${cell.dayIndex}-${cell.hour}`}
-                    tabIndex={0}
+                    role="gridcell"
+                    tabIndex={cell === selected ? 0 : -1}
+                    onClick={event => event.currentTarget.focus()}
+                    onFocus={() => {
+                      setCursor({ row: rowIndex, column })
+                      setInspecting(true)
+                    }}
                     aria-label={label}
                     title={label}
                     style={{
                       "--rhythm-strength": `${Math.round(
                         Math.max(0.035, strength) * 86
                       )}%`,
-                      "--rhythm-height": `${Math.round(34 + strength * 66)}%`,
+                      "--rhythm-height": `${Math.round(today ? strength * 100 : 34 + strength * 66)}%`,
                     } as CSSProperties}
                   />
                 )
@@ -422,6 +464,11 @@ export function RhythmRail({ cells }: { cells: InsightsData["rhythm"] }) {
           </div>
         ))}
       </div>
+      {detail && (
+        <div className="rhythm-detail" aria-hidden="true">
+          {describeHour(detail)}
+        </div>
+      )}
     </div>
   )
 }
@@ -434,7 +481,7 @@ function FocusQualityPanel({ quality, focusThresholdMinutes }: { quality: FocusQ
           <p className="eyebrow">Attention continuity</p>
           <h2>Focus quality</h2>
           <p>
-            Sessions over {focusThresholdMinutes} minutes count as focused.
+            Sessions of at least {focusThresholdMinutes} minutes count as focused.
           </p>
         </div>
         <div className="focus-score">
@@ -645,8 +692,9 @@ export const OverviewPage = memo(function OverviewPage({
   range,
   refreshVersion,
   onOpenDataflow,
+  onOpenSettings,
   mappingRules,
-}: Omit<AnalyticsPageProps, "focusThresholdMinutes"> & { onOpenDataflow: () => void }) {
+}: Omit<AnalyticsPageProps, "focusThresholdMinutes"> & { onOpenDataflow: () => void; onOpenSettings?: () => void }) {
   const scopeKey = JSON.stringify([range, mappingRules])
   const query = useDesktopQuery<OverviewData>(
     () => getOverview(range, mappingRules),
@@ -674,8 +722,16 @@ export const OverviewPage = memo(function OverviewPage({
     return (
       <EmptyState
         title="No activity yet"
-        description="Keep the collector running and this overview will fill in automatically."
-      />
+        description={onOpenSettings
+          ? "Try a longer date range or check that recording is enabled in Settings."
+          : "Try a longer date range or check that the HyprTrack collector is running."}
+      >
+        {onOpenSettings && (
+          <button type="button" className="button secondary" onClick={onOpenSettings}>
+            Open Settings
+          </button>
+        )}
+      </EmptyState>
     )
   }
 
@@ -688,10 +744,10 @@ export const OverviewPage = memo(function OverviewPage({
       <RefreshStatus refreshing={query.refreshing} error={query.error} />
       <section className="hero-panel overview-hero">
         <div>
-          <p className="eyebrow"><span className="hero-kicker-line" />{data.range.label} · Your activity, at a glance</p>
-          <h1>A little clarity for your day.</h1>
+          <p className="eyebrow"><span className="hero-kicker-line" />{data.range.label}</p>
+          <h1>Your screen time</h1>
           <p className="hero-copy">
-            Your active hours, most-used apps, and the rhythm of your day.
+            See when you were active and which apps you used most.
           </p>
         </div>
         <div className="hero-meta">
@@ -875,7 +931,7 @@ export function InsightsPage({
       : data.comparisons.averageTrackedMinutesPerActiveDay
 
   return (
-    <div className="page-stack" aria-busy={query.refreshing}>
+    <div className="page-stack insights-layout" aria-busy={query.refreshing}>
       <RefreshStatus refreshing={query.refreshing} error={query.error} />
       <section className="hero-panel insights-hero">
         <div>
@@ -915,14 +971,14 @@ export function InsightsPage({
         />
       </section>
 
-      <div className="insights-focus-grid">
+      <div className="insights-focus-grid" data-range={range}>
         <FocusQualityPanel quality={data.focusQuality} focusThresholdMinutes={focusThresholdMinutes} />
         <section className="panel heatmap-panel">
           <div className="panel-header">
             <div>
-              <p className="eyebrow">Recurring windows</p>
-              <h2>Weekly rhythm</h2>
-              <p>Taller, warmer segments contain more tracked time.</p>
+              <p className="eyebrow">{range === "today" ? "Today" : "Recurring windows"}</p>
+              <h2>{range === "today" ? "Hourly rhythm" : "Weekly rhythm"}</h2>
+              <p>{range === "today" ? "Select an hour for tracked and focused time." : "Select an hour to see totals for that weekday."}</p>
             </div>
           </div>
           <RhythmRail cells={data.rhythm} />

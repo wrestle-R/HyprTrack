@@ -113,7 +113,7 @@ button {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
-  outline: 3px solid color-mix(in oklab, var(--ring) 45%, transparent);
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
@@ -151,7 +151,8 @@ select:focus-visible {
   flex-direction: column;
   gap: 0.8rem;
   backdrop-filter: blur(24px);
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
   min-height: 0;
 }
 
@@ -220,7 +221,7 @@ select:focus-visible {
 }
 
 .nav-stack {
-  overflow: hidden;
+  flex: none;
 }
 
 .utility-nav {
@@ -260,6 +261,7 @@ select:focus-visible {
 }
 
 .workspace {
+  container: workspace / inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -440,19 +442,18 @@ select:focus-visible {
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  scrollbar-width: none;
 }
 
-.content-area::-webkit-scrollbar,
-.table-scroll::-webkit-scrollbar,
-.sidebar::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-}
-
+.content-area,
 .table-scroll,
 .sidebar {
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--muted-foreground) 55%, transparent) transparent;
+}
+
+.table-scroll:focus-visible, .content-area:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 
 .hero-panel,
@@ -841,14 +842,13 @@ select:focus-visible {
   display: flex;
   gap: 0.45rem;
   margin: -0.15rem 0 0.9rem;
-  padding-bottom: 0.15rem;
+  padding-bottom: 0.5rem;
   overflow-x: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
 }
 
-.timeline-day-strip::-webkit-scrollbar {
-  width: 0;
-  height: 0;
+.timeline-day-strip button:focus-visible {
+  outline-offset: -3px;
 }
 
 .timeline-day-strip button {
@@ -1411,11 +1411,12 @@ select:focus-visible {
 }
 
 .switch span {
+  cursor: pointer;
   width: 3rem;
   height: 1.75rem;
   border-radius: 999px;
-  background: color-mix(in oklab, var(--muted) 80%, transparent);
-  border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--muted-foreground) 24%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--muted-foreground) 55%, var(--card));
   position: relative;
   transition: background 150ms ease;
 }
@@ -1434,10 +1435,12 @@ select:focus-visible {
 }
 
 .switch input:checked + span {
-  background: color-mix(in oklab, var(--primary) 30%, var(--card));
+  background: var(--primary);
+  border-color: var(--primary);
 }
 
 .switch input:checked + span::after {
+  background: var(--primary-foreground);
   transform: translateX(1.2rem);
 }
 
@@ -1736,20 +1739,9 @@ select:focus-visible {
     padding-inline: 0;
   }
 
-  .topbar-actions,
   .filters-row,
   .pager {
     flex-wrap: wrap;
-  }
-
-  .topbar {
-    align-items: flex-start;
-    padding-inline: 1rem;
-  }
-
-  .topbar-actions {
-    justify-content: flex-end;
-    min-width: 0;
   }
 
   .content-area {
@@ -1814,15 +1806,6 @@ select:focus-visible {
     min-height: 2.75rem;
   }
 
-  .topbar {
-    flex-direction: column;
-  }
-
-  .topbar-actions {
-    width: 100%;
-    justify-content: flex-start;
-  }
-
   .metrics-grid,
   .settings-grid,
   .coverage-grid,
@@ -1832,10 +1815,6 @@ select:focus-visible {
   .comparison-grid,
   .highlight-grid {
     grid-template-columns: 1fr;
-  }
-
-  .header-button-label {
-    display: none;
   }
 
   .hero-panel {
@@ -1936,37 +1915,6 @@ select:focus-visible {
 }
 
 @media (max-width: 560px) {
-  .topbar {
-    gap: 0.75rem;
-    padding: 0.8rem;
-  }
-
-  .topbar h2 {
-    font-size: 1.28rem;
-  }
-
-  .topbar-actions {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: 0.5rem;
-  }
-
-  .segmented-control {
-    width: 100%;
-    grid-column: 1 / -1;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .segmented-control button {
-    min-width: 0;
-    padding-inline: 0.5rem;
-  }
-
-  .auto-refresh-control {
-    justify-content: space-between;
-    min-width: 0;
-  }
-
   .content-area {
     padding: 0.65rem;
   }

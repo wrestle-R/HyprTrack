@@ -1,14 +1,37 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import { getOverview } from "../lib/desktop-api"
 
 import type { RankedApplication, RhythmCell, TimelinePoint } from "../lib/types"
 import {
   ActivityTooltip,
+  OverviewPage,
   TimelineTopApplicationsPanel,
   RhythmRail,
   trackedTimeComparisonLabel,
 } from "./analytics-pages"
+
+vi.mock("../lib/desktop-api", () => ({ getOverview: vi.fn() }))
+
+it("only offers recording settings where the desktop supports them", async () => {
+  const user = userEvent.setup()
+  const props = {
+    range: "today" as const, refreshVersion: 0, mappingRules: [], onOpenDataflow: vi.fn(),
+  }
+  vi.mocked(getOverview).mockResolvedValue({
+    range: { key: "today", label: "Today", start: "", end: "" },
+    trackedMinutes: 0, averageTrackedMinutes: 0, streakDays: 0, timeline: [],
+    applications: [], applicationMinutes: 0, latestSampleAt: null,
+  })
+  const { rerender } = render(<OverviewPage {...props} />)
+  expect(await screen.findByText(/collector is running/)).toBeVisible()
+  expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull()
+  const openSettings = vi.fn()
+  rerender(<OverviewPage {...props} onOpenSettings={openSettings} />)
+  await user.click(screen.getByRole("button", { name: "Open Settings" }))
+  expect(openSettings).toHaveBeenCalledOnce()
+})
 
 function appUsage(windowTitle: string, minutes: number): RankedApplication {
   return {
@@ -129,5 +152,36 @@ describe("weekly rhythm rail", () => {
 
     expect(screen.getByText("Peak window")).toBeInTheDocument()
     expect(screen.getByText("10–11 AM")).toBeInTheDocument()
+  })
+})
+
+describe("rhythm navigation", () => {
+  const week: RhythmCell[] = Array.from({ length: 168 }, (_, index) => ({
+    dayIndex: Math.floor(index / 24),
+    dayLabel: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][Math.floor(index / 24)],
+    hour: index % 24,
+    trackedMinutes: index === 23 ? 45 : 2,
+    focusedMinutes: 0,
+  }))
+
+  it("uses one tab stop and lets arrow keys inspect hours and days", async () => {
+    const user = userEvent.setup()
+    render(<><RhythmRail cells={week} /><button>After rhythm</button></>)
+    await user.tab()
+    expect(screen.getByRole("gridcell", { name: /Mon, 12 AM/ })).toHaveFocus()
+    await user.keyboard("{ArrowRight}{ArrowDown}")
+    expect(screen.getByRole("gridcell", { name: /Tue, 1 AM/ })).toHaveFocus()
+    expect(screen.getByText(/Tue, 1 AM: 2m tracked/)).toBeVisible()
+    await user.keyboard("{ArrowUp}{End}")
+    expect(screen.getByRole("gridcell", { name: /Mon, 11 PM/ })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByText("After rhythm")).toHaveFocus()
+  })
+
+  it("labels peaks crossing midnight and noon unambiguously", () => {
+    const { rerender } = render(<RhythmRail cells={week} />)
+    expect(screen.getByText("11 PM–12 AM")).toBeVisible()
+    rerender(<RhythmRail cells={[week[11]]} />)
+    expect(screen.getByText("11 AM–12 PM")).toBeVisible()
   })
 })

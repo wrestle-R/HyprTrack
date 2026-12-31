@@ -4,11 +4,20 @@
   container-type: inline-size;
   --settings-subtle: color-mix(in oklab, var(--muted-foreground) 75%, var(--foreground));
 }
+.content-area:has(> .settings-page) {
+  padding-top: 0;
+  scroll-padding-top: 4.25rem;
+}
 .settings-nav {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding-top: .65rem;
+  background: var(--background);
   display: flex;
   gap: clamp(.4rem, 3cqw, 2rem);
   border-bottom: 1px solid var(--border);
-  margin-bottom: 1.65rem;
+  margin-bottom: 1.45rem;
 }
 .settings-nav button, .setting-options button {
   color: var(--settings-subtle);
@@ -27,12 +36,19 @@
   border-color: var(--primary);
   font-weight: 600;
 }
-.settings-page button:hover { color: var(--foreground); }
+.settings-nav button:hover, .setting-options button:hover { color: var(--foreground); }
+.settings-nav button:hover:not([aria-current]) { border-color: var(--settings-subtle); }
+.setting-options button:hover:not([aria-pressed="true"]) { background: color-mix(in oklab, var(--card) 55%, transparent); }
 .settings-page button:focus-visible, .policy-list label:focus-within {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
 }
-.settings-section { margin-bottom: 2.15rem; }
+.settings-section { margin-bottom: 1.55rem; }
+.settings-section + .settings-section {
+  border-top: 1px solid var(--border);
+  padding-top: 1.55rem;
+}
+.settings-section .error-state { margin-bottom: .75rem; overflow-wrap: anywhere; }
 .settings-section h2 {
   font: 600 1.3rem/1.25 "Bricolage Grotesque", sans-serif;
   letter-spacing: -.035em;
@@ -53,10 +69,10 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: .8rem 1.5rem;
-  padding: 1.15rem 0;
+  padding: .95rem 0;
 }
 .choice-row + .choice-row { border-top: 1px solid var(--border); }
-.choice-row .input { width: min(100%, 18rem); }
+.choice-row .input { flex: 0 1 21rem; min-width: 0; }
 .setting-options {
   display: inline-flex;
   flex-wrap: wrap;
@@ -71,11 +87,12 @@
   background: var(--card);
   box-shadow: 0 1px 4px #0002, 0 0 0 1px var(--border);
 }
-.settings-section .theme-options { grid-template-columns: repeat(6, minmax(0, 1fr)); padding-bottom: 1rem; }
+.palette-setting { border-block: 1px solid var(--border); padding-block: .95rem 1.15rem; }
+.settings-section .theme-options { grid-template-columns: repeat(6, minmax(0, 1fr)); margin-top: .8rem; }
 .settings-section .theme-option { padding: .5rem; border-radius: .8rem; }
 .settings-section .theme-option small { display: none; }
-.settings-section .theme-preview { height: 4.3rem; }
-.settings-section .theme-option-name { font-size: .87rem; margin-top: .55rem; }
+.settings-section .theme-preview { height: 3.65rem; }
+.settings-section .theme-option-name { font-size: .85rem; margin-top: .2rem; }
 .policy-list { border: 0; padding: 0; margin: 1.4rem 0; display: grid; gap: .8rem; min-width: 0; }
 .policy-list label {
   display: flex;
@@ -99,15 +116,25 @@
 .settings-page .button.confirm-delete { background: #aa271c; color: white; }
 .settings-page .storage-warning { font-weight: 600; color: color-mix(in oklab,var(--danger) 63%,var(--foreground)); }
 .settings-section .productive-app-list { margin-top: 0; }
-.settings-section .productive-app-row { min-height: 3.9rem; }
+.settings-section .productive-app-row { min-height: 3.9rem; cursor: pointer; }
+.productive-app-row:hover, .productive-app-row:focus-within {
+  background: color-mix(in oklab, var(--primary) 5%, var(--card));
+}
+.settings-section .productive-app-copy > span {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--settings-subtle);
+  font-size: .8rem;
+}
 @container (max-width: 44rem) {
   .settings-section .theme-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .choice-row { align-items: stretch; flex-direction: column; }
-  .choice-row .input { width: 100%; }
+  .choice-row .input { flex: none; width: 100%; }
+  .settings-section .theme-preview { height: 3rem; }
   .setting-options button { padding-inline: .55rem; }
 }
 @container (max-width: 25rem) {
-  .settings-nav { justify-content: space-between; gap: .12rem; }
+  .settings-nav { padding-top: .25rem; margin-bottom: 1rem; justify-content: space-between; gap: .12rem; }
   .settings-nav button { font-size: .8rem; }
   .policy-list label { padding: .9rem; gap: .65rem; }
   .settings-section .theme-option-name { font-size: .75rem; }

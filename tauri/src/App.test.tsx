@@ -172,13 +172,69 @@ describe("App", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("enables auto refresh by default", async () => {
+  it("moves focus through the sidebar without changing pages until activation", async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const overview = await screen.findByRole("button", { name: "Overview" })
+    expect(overview).toHaveAttribute("aria-keyshortcuts", "Control+Alt+1")
+    overview.focus()
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}")
+    expect(screen.getByRole("button", { name: "Dataflow" })).toHaveFocus()
+    expect(overview).toHaveAttribute("aria-current", "page")
+    await user.keyboard("{End}")
+    expect(screen.getByRole("button", { name: "Keybindings" })).toHaveFocus()
+    await user.keyboard("{ArrowUp}{Enter}")
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument()
+  })
+
+  it("opens settings sections at the top and saves table spacing across visits", async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole("button", { name: "Settings" }))
+    await user.click(screen.getByRole("button", { name: "Compact" }))
+    const viewport = screen.getByRole("region", { name: "Settings" })
+    viewport.scrollTop = 280
+    screen.getByRole("button", { name: "General" }).focus()
+    await user.keyboard("{ArrowRight}{Enter}")
+    expect(await screen.findByLabelText("Search productive applications")).toBeInTheDocument()
+    expect(viewport.scrollTop).toBe(0)
+    await user.click(screen.getByRole("button", { name: "Overview" }))
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    expect(screen.getByRole("button", { name: "Compact" })).toHaveAttribute("aria-pressed", "true")
+  })
+
+  it("can retry a failed productive app list and toggle a whole row", async () => {
+    const user = userEvent.setup()
+    const original = invokeMock.getMockImplementation()!
+    let failed = false
+    await invokeMock.withImplementation(async (command, args) => {
+      if (command !== "get_applications") return original(command, args)
+      if (!failed) {
+        failed = true
+        throw new Error("Temporarily unavailable")
+      }
+      return { items: [{ appClass: "editor", windowTitle: "Text editor" }] }
+    }, async () => {
+      render(<App />)
+      await user.click(await screen.findByRole("button", { name: "Settings" }))
+      await user.click(screen.getByRole("button", { name: "Focus" }))
+      await user.click(await screen.findByRole("button", { name: "Retry" }))
+      const toggle = await screen.findByRole("checkbox", { name: "Count Text editor as productive" })
+      expect(toggle).not.toBeChecked()
+      await user.click(screen.getByText("Text editor"))
+      expect(toggle).toBeChecked()
+    })
+  })
+
+  it("enables auto refresh by default and accepts clicks on its label", async () => {
     render(<App />)
 
     const autoRefresh = await screen.findByRole("checkbox", {
       name: /refresh dashboard every minute/i,
     })
     expect(autoRefresh).toBeChecked()
+    await userEvent.click(screen.getByText("Auto 1m"))
+    expect(autoRefresh).not.toBeChecked()
   })
 
   it("keeps Overview activity-led and moves focus quality to Insights", async () => {
@@ -202,6 +258,7 @@ describe("App", () => {
 
     await user.click(screen.getByRole("button", { name: "Open Dataflow internet usage" }))
     expect(invokeMock).toHaveBeenCalledWith("get_network", { range: "today" })
+    expect(screen.getByRole("region", { name: "Dataflow" })).toHaveFocus()
   })
 
   it("loads the Insights page with the configured focus threshold", async () => {
@@ -211,7 +268,7 @@ describe("App", () => {
     await user.click(await screen.findByRole("button", { name: "Insights" }))
 
     expect(
-      await screen.findByRole("heading", { name: "Weekly rhythm" })
+      await screen.findByRole("heading", { name: "Hourly rhythm" })
     ).toBeInTheDocument()
     expect(invokeMock).toHaveBeenCalledWith(
       "get_insights",
@@ -348,6 +405,19 @@ describe("App", () => {
     invokeMock.mockImplementation(defaultImplementation)
   })
 
+  it.each([
+    ["Applications", "Search applications"],
+    ["Activity", "Search activity"],
+  ])("keeps the %s search focused as results change", async (page, name) => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole("button", { name: page }))
+    const input = await screen.findByLabelText(name)
+    await user.type(input, "code")
+    expect(screen.getByLabelText(name)).toHaveFocus()
+    expect(screen.getByLabelText(name)).toHaveValue("code")
+  })
+
   it("renders the last hour coverage box on the activity page", async () => {
     const user = userEvent.setup()
 
@@ -375,6 +445,20 @@ describe("App", () => {
     expect(
       screen.getByRole("button", { name: "Save mappings" })
     ).toBeDisabled()
+  })
+
+  it("leaves dashboard shortcuts inactive while a modal is open", async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const dialog = document.createElement("dialog")
+    document.body.append(dialog)
+    onTestFinished(() => dialog.remove())
+    dialog.open = true
+    await user.keyboard("{Control>}{Alt>}2{/Alt}{/Control}")
+    expect(screen.getByRole("button", { name: "Overview" })).toHaveAttribute("aria-current", "page")
+    dialog.open = false
+    await user.keyboard("{Control>}{Alt>}2{/Alt}{/Control}")
+    expect(screen.getByRole("button", { name: "Applications" })).toHaveAttribute("aria-current", "page")
   })
 
   it("runs configured shortcuts only inside the app window", async () => {
