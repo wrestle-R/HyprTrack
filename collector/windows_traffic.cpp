@@ -1,5 +1,5 @@
 // Microsoft-Windows-Kernel-Network real-time events. Only process names and
-// byte totals cross the DLL boundary. No trace file, packet data or endpoints.
+// byte totals leave the collector. No trace file, packet data or endpoints.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -11,6 +11,12 @@
 #include <string>
 #include <thread>
 
+#ifdef HT_TRAFFIC_HELPER
+#define HT_API static
+#else
+#define HT_API extern "C" __declspec(dllexport)
+#endif
+
 namespace {
 constexpr GUID network = {0x7dd42a49,0x5329,0x4832,{0x8d,0xfd,0x43,0xd9,0x79,0x15,0x3a,0x88}};
 struct Properties {
@@ -21,20 +27,24 @@ struct Row {
     ULONG64 rx{}, tx{};
     WCHAR name[260]{};
 };
+static_assert(sizeof(Row) == 536);
+
+bool sameSession(DWORD pid) {
+    DWORD own, other;
+    return ProcessIdToSessionId(GetCurrentProcessId(), &own) &&
+           ProcessIdToSessionId(pid, &other) && own == other;
+}
+
 struct Process {
     Row row;
     HANDLE handle{};
     LONGLONG birth{};
     ~Process() { if (handle) CloseHandle(handle); }
     void identify(DWORD pid) {
-        DWORD session;
-        if (pid <= 4 || !ProcessIdToSessionId(pid, &session)) return;
-        DWORD own;
-        // Don't identify applications belonging to other signed-in users.
-        if (!ProcessIdToSessionId(GetCurrentProcessId(), &own) || session != own) return;
+        if (pid <= 4) return;
         handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
         FILETIME created, exit, kernel, user;
-        if (!handle || !GetProcessTimes(handle, &created, &exit, &kernel, &user)) return;
+        if (!handle || !sameSession(pid) || !GetProcessTimes(handle, &created, &exit, &kernel, &user)) return;
         birth = (LONGLONG(created.dwHighDateTime) << 32) | created.dwLowDateTime;
         WCHAR path[1024];
         DWORD count = ARRAYSIZE(path);
@@ -93,7 +103,7 @@ void WINAPI record(PEVENT_RECORD event) {
         auto [it, inserted] = processes.try_emplace(pid);
         auto& process = it->second;
         if (inserted) process.identify(pid);
-        // A handle pins its process object through this short sampling window.
+        // The pinned process must already have existed when ETW recorded the event.
         if (*process.row.name && process.birth <= header.TimeStamp.QuadPart)
             row = &process.row;
     }
@@ -110,7 +120,7 @@ Properties properties() {
 }
 }
 
-extern "C" __declspec(dllexport) void ht_stop() {
+HT_API void ht_stop() {
     if (session) {
         auto p = properties();
         ControlTraceW(session, nullptr, &p.trace, EVENT_TRACE_CONTROL_STOP);
@@ -127,7 +137,7 @@ extern "C" __declspec(dllexport) void ht_stop() {
     losses = 0;
 }
 
-extern "C" __declspec(dllexport) ULONG ht_start(ULONG* stage) {
+HT_API ULONG ht_start(ULONG* stage) {
     *stage = 1;
     if (session) return ERROR_ALREADY_EXISTS;
     DWORD desktop;
@@ -170,18 +180,28 @@ extern "C" __declspec(dllexport) ULONG ht_start(ULONG* stage) {
     return status;
 }
 
-extern "C" __declspec(dllexport) int ht_drain(Row* rows, ULONG capacity, ULONG* incomplete) {
+HT_API int ht_drain(Row* rows, ULONG capacity, ULONG* incomplete) {
     auto p = properties();
     if (!session || finished || ControlTraceW(session, nullptr, &p.trace, EVENT_TRACE_CONTROL_QUERY))
         return -1;
     int count = 0;
     std::lock_guard lock(guard);
     if (capacity < processes.size() + 1) return -2;
-    for (auto& [pid, process] : processes) {
-        if (process.row.rx || process.row.tx) rows[count++] = process.row;
+    for (auto it = processes.begin(); it != processes.end();) {
+        auto& process = it->second;
+        auto& row = process.row;
+        const bool active = row.rx || row.tx;
+        if (active) rows[count++] = row;
+        // Reuse live handles only while traffic continues. Drop idle entries
+        // after one interval, including processes we could not identify.
+        if (active && WaitForSingleObject(process.handle, 0) == WAIT_TIMEOUT) {
+            row.rx = row.tx = 0;
+            ++it;
+        } else {
+            it = processes.erase(it);
+        }
     }
     if (unknown.rx || unknown.tx) rows[count++] = unknown;
-    processes.clear();
     unknown = {};
     ULONG lost = p.trace.EventsLost + p.trace.RealTimeBuffersLost;
     *incomplete = partial || lost != losses;
@@ -189,3 +209,102 @@ extern "C" __declspec(dllexport) int ht_drain(Row* rows, ULONG capacity, ULONG* 
     losses = lost;
     return count;
 }
+
+#ifdef HT_TRAFFIC_HELPER
+namespace {
+struct Handle {
+    HANDLE value;
+    ~Handle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
+};
+
+// The recorder reads a little-endian header followed by exactly count rows.
+// Static storage keeps the maximum frame off the thread's stack.
+struct Frame {
+    ULONG count, incomplete;
+    Row rows[maxProcesses + 1];
+};
+static_assert(offsetof(Frame, rows) == 8);
+Frame frame{};
+
+DWORD recorderPid(const WCHAR* argument) {
+    DWORD pid = 0;
+    for (; *argument; ++argument) {
+        if (*argument < L'0' || *argument > L'9') return 0;
+        const DWORD digit = *argument - L'0';
+        if (pid > (MAXDWORD - digit) / 10) return 0;
+        pid = pid * 10 + digit;
+    }
+    return pid;
+}
+
+DWORD writeFrame(HANDLE pipe, HANDLE recorder, HANDLE completed) {
+    OVERLAPPED operation{};
+    operation.hEvent = completed;
+    const DWORD size = static_cast<DWORD>(offsetof(Frame, rows) + frame.count * sizeof(Row));
+    DWORD written = 0;
+    if (!WriteFile(pipe, &frame, size, &written, &operation)) {
+        const DWORD error = GetLastError();
+        if (error != ERROR_IO_PENDING) return error;
+        HANDLE waits[] = {recorder, completed};
+        // The recorder normally drains the pipe every five seconds.
+        const DWORD state = WaitForMultipleObjects(2, waits, FALSE, 7000);
+        if (state != WAIT_OBJECT_0 + 1) {
+            // A stalled reader must not keep the elevated session alive.
+            CancelIoEx(pipe, &operation);
+            GetOverlappedResult(pipe, &operation, &written, TRUE);
+            return state == WAIT_OBJECT_0 ? ERROR_BROKEN_PIPE : ERROR_TIMEOUT;
+        }
+        if (!GetOverlappedResult(pipe, &operation, &written, FALSE)) return GetLastError();
+    }
+    return written == size ? ERROR_SUCCESS : ERROR_WRITE_FAULT;
+}
+
+int stream(HANDLE pipe, HANDLE recorder, HANDLE completed) {
+    // The zero-initialized first frame acknowledges a successful trace start.
+    for (;;) {
+        const DWORD error = writeFrame(pipe, recorder, completed);
+        if (error == ERROR_BROKEN_PIPE || error == ERROR_NO_DATA || error == ERROR_PIPE_NOT_CONNECTED) return 0;
+        if (error) return error;
+        const DWORD state = WaitForSingleObject(recorder, 1000);
+        if (state == WAIT_OBJECT_0) return 0;
+        if (state != WAIT_TIMEOUT) return ERROR_INVALID_HANDLE;
+        const int count = ht_drain(frame.rows, ARRAYSIZE(frame.rows), &frame.incomplete);
+        if (count < 0) return ERROR_GEN_FAILURE;
+        frame.count = static_cast<ULONG>(count);
+    }
+}
+}
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR argument, int) {
+    const DWORD pid = recorderPid(argument);
+    if (pid <= 4 || pid == GetCurrentProcessId()) return ERROR_INVALID_PARAMETER;
+
+    // Pin the original process before connecting. Reject a replacement that
+    // acquired the PID after this helper launched, and never reconnect.
+    Handle recorder{OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)};
+    if (!recorder.value) return GetLastError();
+    FILETIME serverStart, helperStart, exit, kernel, user;
+    if (!sameSession(pid) ||
+        !GetProcessTimes(recorder.value, &serverStart, &exit, &kernel, &user) ||
+        !GetProcessTimes(GetCurrentProcess(), &helperStart, &exit, &kernel, &user) ||
+        CompareFileTime(&serverStart, &helperStart) > 0) return ERROR_ACCESS_DENIED;
+
+    WCHAR name[64];
+    swprintf_s(name, L"\\\\.\\pipe\\HyprTrack.Network.%lu", pid);
+    Handle pipe{CreateFileW(name, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr)};
+    if (pipe.value == INVALID_HANDLE_VALUE) return GetLastError();
+    ULONG server;
+    if (!GetNamedPipeServerProcessId(pipe.value, &server) || server != pid ||
+        WaitForSingleObject(recorder.value, 0) != WAIT_TIMEOUT) return ERROR_ACCESS_DENIED;
+
+    Handle completed{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+    if (!completed.value) return GetLastError();
+    ULONG stage;
+    const ULONG status = ht_start(&stage);
+    if (status != ERROR_SUCCESS) return status;
+    const int result = stream(pipe.value, recorder.value, completed.value);
+    ht_stop();
+    return result;
+}
+#endif

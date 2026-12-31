@@ -5,10 +5,10 @@ from ctypes import wintypes as wt
 import os
 from pathlib import Path
 import subprocess
-
-from windows_traffic import ProcessTraffic
 import sys
 import time
+
+from windows_traffic import ApprovedTraffic, ProcessTraffic, pipe_name
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "HyprTrack Recorder"
@@ -131,15 +131,20 @@ def capture(db_path, stop, maintenance):
             source = ProcessTraffic()
         except OSError as error:
             reason = ("access" if getattr(error, "winerror", None) == 5 else "unavailable")
-            source = None
-        else:
+            try:
+                source = ApprovedTraffic()
+            except OSError:
+                source = None
+                reason = "unavailable"
+        if source is not None:
             resources.callback(source.close)
         previous, started = None, None
         partial = False
         while not stop.is_set():
             maintenance()
-            if source:
-                pending, dropped = source.read()
+            sample = source.read() if source is not None else None
+            if sample is not None:
+                pending, dropped = sample
                 partial |= dropped
                 detail = "windows:partial" if partial else "windows:apps"
             else:
@@ -206,10 +211,36 @@ def start_recorder():
         time.sleep(0.1)
 
 
+def request_traffic():
+    # Only this explicit dashboard action can request Windows approval. The
+    # recorder and dashboard keep their existing permissions and login entries.
+    helper = Path(__file__).with_name("hyprtrack_traffic.exe")
+    if not helper.is_file() or not running():
+        return 4
+    available = _function(kernel, "WaitNamedPipeW", wt.BOOL, wt.LPCWSTR, wt.DWORD)
+    launch = _function(ctypes.WinDLL("shell32", use_last_error=True), "ShellExecuteW",
+                       wt.HANDLE, wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR, ctypes.c_int)
+    own = psutil.Process()
+    for process in psutil.process_iter(["name"]):
+        if process.pid == os.getpid() or process.info["name"] != own.name():
+            continue
+        try:
+            if (process.username() == own.username()
+                    and os.path.normcase(process.exe()) == os.path.normcase(sys.executable)
+                    and available(pipe_name(process.pid), 1)):
+                result = launch(None, "runas", str(helper), str(process.pid), str(helper.parent), 0)
+                return 0 if result and result > 32 else 5
+        except psutil.Error:
+            continue
+    return 4
+
+
 def login(action):
     """Return codes for the windowless recorder: 0 OK, 2 off, 3 needs repair."""
     if not getattr(sys, "frozen", False):
         raise OSError("Use the installed HyprTrack recorder.")
+    if action == "traffic":
+        return request_traffic()
     command = f'"{sys.executable}"'
     if action == "stop":
         stop_recorder()

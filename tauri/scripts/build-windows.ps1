@@ -23,11 +23,18 @@ try {
     python -m PyInstaller --noconfirm --clean --onedir --windowed --name hyprtrack-recorder `
         --distpath "$recorderBuild/dist" --workpath "$recorderBuild/work" --specpath "$recorderBuild" `
         --add-binary "$recorderBuild/hyprtrack_traffic.dll;." `
+        --add-binary "$recorderBuild/hyprtrack_traffic.exe;." `
         --paths "$repo/collector" --add-data "$repo/collector/network-schema.sql;." `
         "$repo/collector/hyprtrack-monitor.py"
     if ($LASTEXITCODE -ne 0) { throw 'Recorder packaging failed' }
 
-    $recordedFiles = Get-ChildItem "$recorderBuild/dist/hyprtrack-recorder" -Recurse -File
+    $recorder = "$recorderBuild/dist/hyprtrack-recorder"
+    foreach ($binary in 'hyprtrack_traffic.dll', 'hyprtrack_traffic.exe') {
+        if (!(Test-Path "$recorder/_internal/$binary" -PathType Leaf)) {
+            throw "Missing bundled traffic collector _internal/$binary"
+        }
+    }
+    $recordedFiles = Get-ChildItem $recorder -Recurse -File
     if (@($recordedFiles | Where-Object Name -eq 'network-schema.sql').Count -ne 1 -or
         @($recordedFiles | Where-Object Name -match '\.(db|sqlite3?)(-|$)').Count -ne 0) {
         throw 'Unexpected recorder resource contents'

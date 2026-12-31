@@ -1,4 +1,4 @@
-# Ephemeral GitHub Windows runners only. Use fresh logons for each group change.
+# Ephemeral GitHub Windows runners only. Exercise both ends of the approval boundary.
 param([Parameter(Mandatory)][string] $Directory)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') {
@@ -18,16 +18,20 @@ try {
     $log = Join-Path $temporary 'trace.log'
     New-Item -ItemType File -Path $log | Out-Null
     & icacls.exe $log /grant ("${name}:M")
-    foreach ($expected in @('denied', 'allowed')) {
-        if ($expected -eq 'allowed') {
-            Add-LocalGroupMember -SID 'S-1-5-32-559' -Member $account
-        }
-        $p = Start-Process -FilePath $python -ArgumentList @('-B', 'smoke-traffic.py', 'hyprtrack_traffic.dll', $expected, $env:GITHUB_SHA) -WorkingDirectory $temporary -Credential $credential -LoadUserProfile -PassThru -Wait
-        Get-Content $log
-        if ($p.ExitCode -ne 0) { throw "Traffic permissions test ($expected) failed with exit code $($p.ExitCode)" }
-        Write-Host "Standard account with process traffic $expected passed"
+    $p = Start-Process -FilePath $python -ArgumentList @('-B', 'smoke-traffic.py', 'hyprtrack_traffic.dll', $env:GITHUB_SHA) -WorkingDirectory $temporary -Credential $credential -LoadUserProfile -PassThru
+    $deadline = (Get-Date).AddSeconds(60)
+    while (!(Select-String -Path $log -Pattern 'Waiting for approved helper' -Quiet)) {
+        if ($p.HasExited -or (Get-Date) -gt $deadline) { throw 'Standard account did not open the counter pipe' }
+        Start-Sleep -Milliseconds 200
     }
+    # Run the exact approved binary under the runner's administrator token.
+    $helper = Start-Process -FilePath "$Directory/hyprtrack_traffic.exe" -ArgumentList @([string]$p.Id) -PassThru
+    if (!$p.WaitForExit(45000) -or $p.ExitCode -ne 0) { throw 'Standard account did not receive its transfer counters' }
+    if (!$helper.WaitForExit(5000) -or $helper.ExitCode -ne 0) { throw "Helper exit code $($helper.ExitCode)" }
+    Write-Host 'Standard account denied by default, attributed download after approval, helper stopped'
 } finally {
+    if ($p -and !$p.HasExited) { $p.Kill() }
+    if (Test-Path $log) { Get-Content $log }
     Remove-LocalUser -SID $account.SID
     Remove-Item -LiteralPath $temporary -Recurse -Force
 }

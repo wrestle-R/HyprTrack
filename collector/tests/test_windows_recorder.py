@@ -11,6 +11,7 @@ import contextlib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import hyprtrack_network as network
 import windows_recorder as win
+from windows_traffic import group
 
 
 def counter(rx, tx):
@@ -25,7 +26,39 @@ class WindowsTests(unittest.TestCase):
                    "Loopback Pseudo-Interface 1": counter(980, 1000)}
         self.assertEqual(win.traffic(previous, current), {("adapter:wi-fi", "Wi-Fi", "system"): (50, 0)})
 
-    def test_network_coverage_excludes_sleep_and_first_sample(self):
+    def test_app_traffic_groups_browser_processes_and_preserves_unknown(self):
+        self.assertEqual(group([SimpleNamespace(name=name, rx=rx, tx=tx) for name, rx, tx in (
+            ("Browser.exe", 1, 200), ("Browser.exe", 3, 2), ("tool.EXE", 2000, 0), ("", 4, 5)
+        )]), {("windows:browser.exe", "Browser", "app"): (4, 202),
+              ("windows:tool.exe", "tool", "app"): (2000, 0),
+              ("unknown", "Unattributed", "unknown"): (4, 5)})
+
+    def test_switching_to_process_traffic_never_counts_two_sources(self):
+        stop, source, stats = Mock(), Mock(), Mock()
+        stop.is_set.side_effect = [False] * 5 + [True]
+        error = PermissionError()
+        error.winerror = 5
+        rows = {("windows:app.exe", "app", "app"): (18, 7)}
+        source.read.side_effect = [None, None, (rows, False), (rows, True), (rows, False)]
+        stats.net_io_counters.side_effect = [{"Wi-Fi": counter(rx, 0)} for rx in (100, 120)]
+        with tempfile.TemporaryDirectory() as folder, patch.object(win, "psutil", stats, create=True), \
+             patch.object(win, "ProcessTraffic", side_effect=error), \
+             patch.object(win, "ApprovedTraffic", return_value=source), \
+             patch.object(win.time, "time", side_effect=[100, 105, 110, 190, 195]):
+            path = Path(folder) / "history.db"
+            network.initialize(path)
+            win.capture(path, stop, lambda: None)
+            source.close.assert_called_once()
+            with contextlib.closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("SELECT app_id, sum(rx_bytes), sum(tx_bytes) "
+                                            "FROM network_samples GROUP BY app_id ORDER BY app_id").fetchall(),
+                                 [("adapter:wi-fi", 20, 0), ("windows:app.exe", 36, 14)])
+                self.assertEqual(db.execute("SELECT detail FROM network_status").fetchone(), ("windows:partial",))
+                self.assertEqual(db.execute("SELECT sum(ended_at-started_at) FROM network_coverage").fetchone(), (15,))
+
+    @patch.object(win, "ApprovedTraffic", side_effect=OSError)
+    @patch.object(win, "ProcessTraffic", side_effect=OSError)
+    def test_network_coverage_excludes_sleep_and_first_sample(self, direct, approved):
         stop = Mock()
         stop.is_set.side_effect = [False] * 4 + [True]
         stats = Mock()

@@ -8,7 +8,10 @@ New-Item -ItemType Directory -Path $Directory -Force | Out-Null
 Push-Location $Directory
 try {
     $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
-    $command = 'call "{0}" >nul && cl /nologo /LD /O2 /MT /W4 /EHsc /std:c++17 "{1}" advapi32.lib /link /OUT:hyprtrack_traffic.dll' -f $vcvars, $source
+    $compile = 'cl /nologo /O2 /MT /W4 /EHsc /std:c++17 "{0}" advapi32.lib' -f $source
+    $dll = "$compile /LD /link /OUT:hyprtrack_traffic.dll"
+    $helper = "$compile /DHT_TRAFFIC_HELPER /link /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 /MANIFESTUAC:level='requireAdministrator' /OUT:hyprtrack_traffic.exe"
+    $command = 'call "{0}" >nul && {1} && {2}' -f $vcvars, $dll, $helper
     & cmd.exe /d /c $command
     if ($LASTEXITCODE -ne 0) { throw 'Building Windows traffic collector failed' }
 } finally {

@@ -1030,7 +1030,7 @@ def parse_args():
         help="Record one sample and exit.",
     )
     if sys.platform == "win32":
-        parser.add_argument("--login", choices=("enable", "disable", "status", "stop", "resume"))
+        parser.add_argument("--login", choices=("enable", "disable", "status", "stop", "resume", "traffic"))
         parser.set_defaults(backend="windows")
     elif sys.platform == "darwin":
         parser.add_argument("--login", choices=("enable", "disable", "status"))

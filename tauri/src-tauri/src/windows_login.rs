@@ -1,11 +1,11 @@
 use std::process::Command;
 use tauri::Manager;
 
-// The windowless recorder reports status by exit code. Only expose these three
+// The windowless recorder reports status by exit code. Only expose these
 // actions to the dashboard. Stop and resume belong to the installer.
 #[tauri::command]
 pub async fn windows_login(app: tauri::AppHandle, action: String) -> Result<String, String> {
-    if !matches!(action.as_str(), "status" | "enable" | "disable") {
+    if !matches!(action.as_str(), "status" | "enable" | "disable" | "traffic") {
         return Err("Unknown login action.".into());
     }
     let recorder = app
@@ -20,6 +20,9 @@ pub async fn windows_login(app: tauri::AppHandle, action: String) -> Result<Stri
             .status()
             .map_err(|_| "Could not start the recorder. Reinstall HyprTrack Desktop.")?;
         match (action.as_str(), result.code()) {
+            ("traffic", Some(5)) => Err("Windows did not approve per-app usage. Adapter totals are still recording.".into()),
+            ("traffic", Some(0)) => Ok("requested".into()),
+            ("traffic", _) => Err("Could not connect to the recorder. Check Record at login in Settings and try again.".into()),
             ("disable", Some(0)) | ("status", Some(2)) => Ok("disabled".into()),
             ("status", Some(3)) => Ok("repair".into()),
             (_, Some(0)) => Ok("enabled".into()),
