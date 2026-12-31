@@ -14,7 +14,7 @@ Calendar days follow the phone's time zone. A session crossing midnight contribu
 
 ## Lifecycle
 
-A persisted Android job reconciles daily summaries and the last recorded day after restart. Opening the app refreshes the report. With no widgets or limits the job requests a four-hour interval. A widget brings that down to 30 minutes and a daily limit to 15 minutes. Android decides when to run it. The job is cancelled when neither Usage Access nor an active focus timer needs it.
+A persisted Android job reconciles daily summaries and the last recorded day after restart. Opening the app refreshes the report. The dashboard refreshes once a minute while visible. Routine network imports are spaced at least 15 minutes apart except at a date or time zone change. Pulling a fresh report with the refresh button also requests network totals. With no widgets or limits the job requests a four-hour interval. A widget brings that down to 30 minutes and a daily limit to 15 minutes. Android decides when to run it. The job is cancelled when neither Usage Access nor an active focus timer needs it.
 
 Focus sessions store a deadline and use the monotonic clock until a reboot. After a reboot the wall clock supplies the remaining time. A one-shot inexact alarm requests a completion check. Battery saving can delay notifications. Identical completion attempts cannot add a session twice. Completed sessions count toward the day they finish. Cancelling a session discards it.
 
@@ -29,3 +29,9 @@ Smart storage folds network identities into daily totals after 90 days. Keep all
 ## Optional sync later
 
 The LocalHistory boundary returns calendar summaries independently of Android's collectors. No sync service, network client, account or pairing key exists in this app. If sync is added, make it a separate opt-in adapter. Pair devices explicitly, use an established authenticated encrypted transport and protect device credentials with Android Keystore. Send only approved aggregates with their source device, time zone, date, schema version and revision. Replace a previously synced revision instead of summing duplicates. Keep devices separate for overlapping minutes. Respect deletion boundaries, propagate removals and let the user revoke a device. Keep package identities out of sync by default.
+
+## Wrapped
+
+Open Wrapped in Settings to see a portrait story about the current year. The year menu appears when other years have saved activity. The story uses one set of numbers from start to finish, even if a new import runs while you watch. Typical use is the median of days with screen time. A streak needs consecutive calendar days. Missing days break the streak. Peak hour adds time within the same local hour across days.
+
+Use the arrows or swipe to change chapters. Tap the center to pause. With system animations off, the story waits for you to advance. The share icon opens the preview directly. Save PNG writes a 1080 × 1600 image under Pictures/HyprTrack. Share opens Android’s chooser. A saved or shared copy is outside HyprTrack’s history controls. Clearing local history does not remove copies you saved to Pictures or sent elsewhere.
