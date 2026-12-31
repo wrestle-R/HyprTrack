@@ -279,9 +279,67 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
         },
         confirmButton = { TextButton(onClick = { choosing = false }) { Text("Cancel") } }
     )
-    if (custom) CustomDates(range, today, { custom = false }) {
-        custom = false
-        select(it)
+    if (custom) {
+        val close = { custom = false }
+        val apply: (String) -> Unit = { close(); select(it) }
+        if (compact) CompactDates(range, today, close, apply)
+        else CustomDates(range, today, close, apply)
+    }
+}
+
+// The full Material calendar needs seven columns. Keep both dates and
+// actions reachable on narrow displays and at large text scales.
+@Composable private fun CompactDates(
+    range: ReportRange, today: LocalDate, close: () -> Unit, select: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var from by rememberSaveable { mutableStateOf(range.from.toString()) }
+    var through by rememberSaveable { mutableStateOf(range.through.toString()) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    val start = LocalDate.parse(from)
+    val end = LocalDate.parse(through)
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Custom date range") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for ((name, value) in listOf("From" to start, "Through" to end)) {
+                    TextButton(onClick = { editing = name }, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Note(name)
+                            Text(ReportRange(value, value).label)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = { select("$from/$through") }) { Text("Apply dates") } },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } }
+    )
+    editing?.let { field ->
+        DisposableEffect(field, context, today) {
+            val first = field == "From"
+            val date = if (first) start else end
+            val zone = java.time.ZoneId.systemDefault()
+            val dialog = android.app.DatePickerDialog(context, { _, y, m, d ->
+                val value = LocalDate.of(y, m + 1, d)
+                if (first) {
+                    from = value.toString()
+                    if (value > end) through = from
+                } else {
+                    through = value.toString()
+                    if (value < start) from = through
+                }
+            }, date.year, date.monthValue - 1, date.dayOfMonth)
+            dialog.datePicker.minDate = LocalDate.of(1970, 1, 1).start(zone)
+            dialog.datePicker.maxDate = today.start(zone)
+            dialog.setOnDismissListener { editing = null }
+            dialog.show()
+            onDispose {
+                dialog.setOnDismissListener(null)
+                dialog.dismiss()
+            }
+        }
     }
 }
 
