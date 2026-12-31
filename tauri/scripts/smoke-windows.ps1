@@ -11,12 +11,12 @@ $recorder = Join-Path $installRoot 'collector/hyprtrack-recorder.exe'
 $schema = Join-Path $installRoot 'collector/_internal/network-schema.sql'
 $uninstaller = Join-Path $installRoot 'uninstall.exe'
 $db = Join-Path $env:LOCALAPPDATA 'com.hyprtrack.desktop/hyprtrack.db'
-$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$runKey = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
 $runName = 'HyprTrack Recorder'
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'HyprTrack Desktop.lnk'
 
 function Get-RunCommand {
-    Get-ItemPropertyValue $runKey $runName -ErrorAction SilentlyContinue
+    [Microsoft.Win32.Registry]::GetValue($runKey, $runName, $null)
 }
 
 function Wait-For([string] $Description, [scriptblock] $Condition, [int] $Seconds = 60) {
@@ -28,8 +28,10 @@ function Wait-For([string] $Description, [scriptblock] $Condition, [int] $Second
     throw "Timed out waiting for $Description"
 }
 
-function Invoke-Checked([string] $Path, [string[]] $Arguments, [int] $ExpectedExit = 0) {
-    $process = Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru
+function Invoke-Checked(
+    [string] $Path, [string[]] $Arguments, [int] $ExpectedExit = 0, [switch] $WaitForTree
+) {
+    $process = Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru -Wait:$WaitForTree
     try {
         if (!$process.WaitForExit(180000)) {
             $process.Kill()
@@ -71,7 +73,7 @@ try:
         print(json.dumps(dict(end=coverage[0], seconds=coverage[1], activity=activity,
                               integrity=db.execute("PRAGMA integrity_check").fetchall() == [("ok",)])))
 except sqlite3.OperationalError:
-    print("{}")
+    print('{"end":0,"seconds":0,"activity":0,"integrity":false}')
 '@ | python - $db
     if ($LASTEXITCODE -ne 0) { throw 'Could not query smoke database' }
     $result | ConvertFrom-Json
@@ -172,9 +174,11 @@ print(int(bool(focus and focus[1].casefold() == "hyprtrack-desktop")))
     Invoke-Recorder enable
     Invoke-Recorder status
     Wait-For 'recorder before uninstall' { [bool](Get-RecorderProcess) }
-    Invoke-Checked $uninstaller @('/S')
+    # NSIS copies itself to a temporary directory and runs the copy.
+    Invoke-Checked $uninstaller @('/S') -WaitForTree
     Wait-For 'uninstaller cleanup' {
-        !(Test-Path $desktop) -and !(Test-Path $recorder) -and !(Test-Path $menu) -and
+        !(Test-Path $desktop) -and !(Test-Path $recorder) -and !(Test-Path $uninstaller) -and
+            !(Test-Path $menu) -and
             !(Get-RunCommand) -and !(Get-RecorderProcess)
     }
     $after = Get-DatabaseState
@@ -186,7 +190,7 @@ print(int(bool(focus and focus[1].casefold() == "hyprtrack-desktop")))
     if ($dashboard -and !$dashboard.HasExited) { $dashboard.Kill() }
     if ((Test-Path $uninstaller) -and (Test-Path $recorder)) {
         try {
-            Invoke-Checked $uninstaller @('/S')
+            Invoke-Checked $uninstaller @('/S') -WaitForTree
         } catch {
             Write-Warning 'Cleanup could not uninstall the smoke installation'
         }
