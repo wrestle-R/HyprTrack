@@ -39,6 +39,7 @@ import androidx.test.espresso.matcher.RootMatchers
 import androidx.test.espresso.matcher.ViewMatchers
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.*
 import org.junit.Assume
 import org.junit.After
@@ -51,7 +52,11 @@ import java.time.ZoneId
 import kotlin.concurrent.timer
 
 class JourneysTest {
-    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    // Room and icon loads can complete on a worker during a range change.
+    // Queue their continuations on the Compose test clock instead of
+    // letting the unconfined test dispatcher resume composition inline.
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>(effectContext = StandardTestDispatcher())
     private val inst = InstrumentationRegistry.getInstrumentation()
     private val app get() = inst.targetContext.tracker
     private val scheduler get() = app.getSystemService(JobScheduler::class.java)
@@ -657,8 +662,18 @@ class JourneysTest {
             show("Screen time")
             show("Field Notes")
             capture("06-today")
-            chooseRange("Last 7 days")
-            show("Field Notes")
+            // Switch while both the current and comparison ranges have
+            // history. Verify the chart and ranked apps on each pass.
+            repeat(3) { turn ->
+                if (turn != 0) {
+                    chooseRange(TODAY)
+                    find(hasContentDescription("Screen time by hour"))
+                    show("Field Notes")
+                }
+                chooseRange("Last 7 days")
+                find(hasContentDescription("Screen time by day"))
+                show("Field Notes")
+            }
             capture("07-week")
             tab("Insights")
             show("Weekly rhythm")
