@@ -39,11 +39,12 @@ import kotlinx.coroutines.withContext
 val tabs = listOf(TODAY, INSIGHTS, FLOW, APPS, MORE)
 private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
 
-@Composable fun Dashboard(s: State, page: String, go: (String) -> Unit) = HyprTheme {
+@Composable fun Dashboard(s: State, page: String, widgetPeriod: String? = null, go: (String) -> Unit) = HyprTheme {
     val app = LocalContext.current.tracker
     val prefs = app.prefs
     val preferences = prefVersion()
-    val stored = remember(preferences) { prefs.getString("range", TODAY) ?: TODAY }
+    var requestedPeriod by rememberSaveable { mutableStateOf(widgetPeriod) }
+    val stored = requestedPeriod ?: remember(preferences) { prefs.getString("range", TODAY) ?: TODAY }
     val range = remember(stored, s.today) { ReportRange.selected(stored, s.today) }
     val setup = !prefs.getBoolean("setupComplete", false)
     val onboarding = rememberSaveableStateHolder()
@@ -118,6 +119,7 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
                                     Title(if (current == TODAY) "HyprTrack" else tabName(current),
                                         if (compact) 19 else 22, modifier = Modifier.weight(1f))
                                     if (reports) RangeButton(stored, range, s.today, compact) {
+                                        requestedPeriod = null
                                         prefs.edit().putString("range", it).apply()
                                     }
                                     if (s.refreshing) CircularProgressIndicator(
@@ -176,8 +178,6 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
 ) {
     val app = LocalContext.current.tracker
     val version = prefVersion()
-    val report = remember(days) { Report(days.sortedBy { it.date }) }
-    val categories = rememberCategories(report, remote, version)
     val activity = remember(range) { ActivityFilters(app.prefs) }
     val flowFilters = remember(range) { FlowFilters(app.prefs) }
     val list = key(range) { rememberLazyListState() }
@@ -185,11 +185,40 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
     var detail by remember { mutableStateOf<String?>(null) }
     val id = detail
     val inspect: (String) -> Unit = { detail = it }
+    val onTimeline = page == APPS && activity.view == "Timeline"
+    val detailDate = when {
+        !remote -> null
+        onTimeline -> activity.date ?: range.through
+        id != null && range.count == 1 && id != "desktop:#other" -> range.from
+        else -> null
+    }
+    val history = detailDate?.let { selectedTimeline(it) }
+    val selectedDay = history?.day
+    val report = remember(days, selectedDay) {
+        val sorted = days.sortedBy { it.date }
+        Report(if (selectedDay == null) sorted else sorted.map { if (it.date == selectedDay.date) selectedDay else it })
+    }
+    val categories = rememberCategories(report, remote, version)
+    val effective = remember(s, history?.labels) {
+        if (history == null || history.labels.isEmpty()) s else s.copy(labels = history.labels + s.labels)
+    }
     BackHandler(id != null) { detail = null }
     if (id != null) {
         key(id, range) {
-            AppDetail(s, report, range, id, categories[id], remote, wide) { detail = null }
+            if (onTimeline && selectedDay != null) {
+                // A selected interval opens its own day, including apps outside the summary ranking.
+                val dayOnly = remember(selectedDay) { Report(listOf(selectedDay)) }
+                AppDetail(effective, dayOnly, ReportRange(selectedDay.date, selectedDay.date), id, categories[id], remote, wide) { detail = null }
+            } else {
+                AppDetail(effective, report, range, id, categories[id], remote, wide) { detail = null }
+            }
         }
+        return
+    }
+    val devices = LocalDesktopSource.current
+    val combined = LocalOverlap.current
+    if (remote && page == TODAY && devices?.phone != null && combined != null) {
+        CombinedDashboard(s, range, devices, combined, LocalCombinedSeries.current, wide, inspect, go)
         return
     }
     val past = if (!remote && page != APPS) localDays(range.previous, s) else null
@@ -215,10 +244,19 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
                 item { DashboardStats(s, report, range, categories, remote, wide, go) }
             }
             INSIGHTS -> item { key(range) { Insights(s, report, range, previous, priorNote, categories, remote, wide, inspect) } }
-            APPS -> applications(s, report, range, categories, activity, remote, inspect)
+            APPS -> applications(effective, report, range, categories, activity, remote, inspect, history)
             FLOW -> dataflow(s, report, range, past, flowFilters, remote, wide, inspect)
         }
         if (wrapped && !remote && page in listOf(TODAY, INSIGHTS)) item { WrappedLink { go(WRAPPED) } }
+        if (!remote) item {
+            val kind = when (page) {
+                TODAY -> WidgetKind.Screen
+                APPS -> WidgetKind.Apps
+                FLOW -> WidgetKind.Network
+                else -> WidgetKind.Week
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { AddWidgetButton(kind) }
+        }
     }
 }
 

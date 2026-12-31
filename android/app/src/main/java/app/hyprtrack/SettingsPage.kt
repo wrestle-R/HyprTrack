@@ -1,10 +1,7 @@
 package app.hyprtrack
 
-import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
@@ -43,7 +40,7 @@ private enum class Section(val label: String, val detail: String, val keywords: 
     Notifications("Notifications", "Reminders and notification counts",
         "alerts android permission app limits count notifications frequency"),
     Exclusions("Application exclusions", "Choose which apps to track", "exclude exclusions ignore privacy hidden apps package"),
-    Widgets("Widgets", "Add reports to your home screen", "widget launcher pin goal top apps phone pickups network weekly screen time"),
+    Widgets("Widgets", "Add or edit home screen widgets", "widget launcher pin goal top apps phone pickups network weekly screen time"),
     Devices("Connected devices", "Pair a desktop or manage access", "connect QR code scan sync pairing laptop revoke unpair reconnect rename latency"),
     Connection("Connection preferences", "Choose how your devices connect",
         "sync synchronization direct internet Tailscale local only Wi-Fi wifi LAN relay network disable offline"),
@@ -111,7 +108,7 @@ private val sections = linkedMapOf(
                     Title(current.label, 22, modifier = Modifier.weight(1f).semantics { heading() })
                 }
                 Gap(8)
-                Panel {
+                if (current == Section.Widgets) WidgetOptions(s) else Panel {
                     when (current) {
                         Section.Appearance -> AppearanceSettings()
                         Section.Tracking -> {
@@ -135,10 +132,9 @@ private val sections = linkedMapOf(
                         Section.Storage -> StorageSettings(s) { open(Section.Privacy) }
                         Section.Privacy -> PrivacySettings(s, go)
                         Section.Archives -> ArchiveSettings()
-                        Section.Widgets -> WidgetOptions(s)
                         Section.Help -> RecoverySettings(s, go)
                         Section.About -> AboutSettings()
-                        Section.Devices, Section.Connection, Section.Exclusions -> Unit
+                        Section.Devices, Section.Connection, Section.Exclusions, Section.Widgets -> Unit
                     }
                 }
             }
@@ -220,38 +216,6 @@ private val sections = linkedMapOf(
     }
     if (confirm) Confirmation("Turn off Focus?", "This cancels the running timer. Completed sessions stay saved.",
         "Turn off Focus", { confirm = false }) { app.setFocusEnabled(false) }
-}
-
-@Composable private fun WidgetOptions(s: State) {
-    val context = LocalContext.current
-    val manager = remember(context) { AppWidgetManager.getInstance(context) }
-    val version = resumeVersion()
-    val pin = remember(version) { manager.isRequestPinAppWidgetSupported }
-    val help = "Long press an empty spot on your home screen, choose Widgets, then HyprTrack."
-    Note("Widgets show this device's activity. Long press a widget on the home screen to resize it.")
-    Gap(10)
-    if (!pin) Note(help)
-    val widgets = listOf(
-        "Screen time" to TodayWidget::class.java, "Daily goal" to GoalWidget::class.java,
-        "Top apps" to TopAppsWidget::class.java, "Last 7 days" to WeekWidget::class.java,
-        "Pickups" to PickupsWidget::class.java, "Data today" to NetworkWidget::class.java,
-        "Focus" to FocusWidget::class.java
-    )
-    for ((title, provider) in widgets) {
-        if (provider == FocusWidget::class.java && !s.focusEnabled) continue
-        val component = ComponentName(context, provider)
-        val active = remember(component, version) { manager.getAppWidgetIds(component).isNotEmpty() }
-        if (pin) {
-            TextButton(onClick = {
-                val requested = runCatching { manager.requestPinAppWidget(component, null, null) }.getOrDefault(false)
-                if (!requested) Toast.makeText(context, help, Toast.LENGTH_LONG).show()
-            }) { Text("Add $title widget") }
-        } else {
-            Gap(12)
-            Text(title, style = MaterialTheme.typography.titleMedium)
-        }
-        if (active) Note("Already on your home screen")
-    }
 }
 
 @Composable private fun RecoverySettings(s: State, go: (String) -> Unit) {

@@ -17,7 +17,28 @@ run_test HistoryTest
 run_test LedgerV2Test
 run_test WrappedPosterTest
 run_test ConnectTest
+run_test DesktopTimelineTest
 failed=0
+run_test WidgetArtTest || failed=1
+run_test WidgetSpeechTest || failed=1
+run_test WidgetRenderTest || failed=1
+mkdir -p evidence/widgets
+adb exec-out run-as app.hyprtrack tar -cf - files/widget-evidence |
+    tar -xf - -C evidence/widgets --strip-components=2 || failed=1
+for kind in screen goal apps week pickups network focus; do
+    test -s "evidence/widgets/picker-$kind.png" || failed=1
+    test -s "evidence/widgets/picker-$kind-day.png" || failed=1
+done
+grep -q '^kind=mixed ' evidence/widgets/measurements.txt || failed=1
+run_test WidgetHostTest || failed=1
+run_test CombinedDashboardTest || failed=1
+mkdir -p evidence/combined
+adb exec-out run-as app.hyprtrack tar -cf - files/combined |
+    tar -xf - -C evidence/combined --strip-components=2 || failed=1
+for title in overview details unavailable; do
+    test -s "evidence/combined/$title.png" || failed=1
+    test -s "evidence/combined/$title-dark.png" || failed=1
+done
 for name in firstVisitAndFocus importedReportAndLimits settingsAndRetention sampleSnapshotsAndWidgetLayouts limitsOnlyRemindOnce focusCompletionInBackground wrappedStoryAndReplay syntheticScreenshots;do
     run_test "JourneysTest#$name" || failed=1
 done

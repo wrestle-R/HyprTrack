@@ -253,6 +253,31 @@ type command struct {
 func encode(value any) string       { data, _ := json.Marshal(value); return string(data) }
 func problem(message string) string { return encode(map[string]string{"error": message}) }
 
+// Only approved peers appear in devices. Check the handshake time as well
+// as the ID to detect a reconnect while a local snapshot is being read.
+func (d *dashboard) phoneConnection(id string) int64 {
+	var state struct {
+		Mode    string
+		Devices []struct {
+			ID             string
+			Online, Paused bool
+			LastConnected  int64
+		}
+	}
+	if id == "" || d.host.failed.Load() || json.Unmarshal([]byte(d.node.Command(`{"op":"status"}`)), &state) != nil {
+		return 0
+	}
+	switch state.Mode {
+	case "local", "direct", "tailscale":
+		for _, device := range state.Devices {
+			if device.ID == id && device.Online && !device.Paused {
+				return device.LastConnected
+			}
+		}
+	}
+	return 0
+}
+
 func (d *dashboard) run(ctx context.Context, c command) string {
 	if c.Op == "status" {
 		rev := d.watch(ctx, c.Revision)
@@ -277,6 +302,26 @@ func (d *dashboard) run(ctx context.Context, c command) string {
 	}
 	if d.host.failed.Load() {
 		return problem(errStorage.Error())
+	}
+	if c.Op == "localReport" {
+		// This command belongs only to the authenticated loopback dashboard.
+		// Use the same read-only provider as incoming reports, never a peer RPC.
+		var q struct {
+			V    int
+			Kind string
+		}
+		if json.Unmarshal([]byte(c.Request), &q) != nil || q.V != 1 || (q.Kind != "day" && q.Kind != "summary" && q.Kind != "intervals") {
+			return problem("Invalid report request.")
+		}
+		connection := d.phoneConnection(c.ID)
+		if connection == 0 || ctx.Err() != nil {
+			return problem("Phone unavailable.")
+		}
+		result := d.host.QueryContext(ctx, c.Request)
+		if ctx.Err() != nil || d.phoneConnection(c.ID) != connection || !json.Valid([]byte(result)) {
+			return problem("Desktop unavailable.")
+		}
+		return result
 	}
 	if c.Op == "query" {
 		token := secret()

@@ -6,6 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -23,15 +25,26 @@ private fun Intent.entryPage() = getStringExtra("page")?.takeIf {
 class MainActivity : ComponentActivity() {
     private val destination = mutableStateOf(TODAY)
     private var updates: Job? = null
+    private val widgetPeriod = mutableStateOf<String?>(null)
+    private val entry = mutableIntStateOf(0)
+
+    private fun Intent.widgetRange(): String? {
+        val kind = WidgetKind.entries.firstOrNull { it.name == getStringExtra("fromWidget") } ?: return null
+        return if (kind == WidgetKind.Week) "Last 7 days" else TODAY
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         destination.value = savedInstanceState?.getString("tab") ?: intent.entryPage()
+        widgetPeriod.value = savedInstanceState?.getString("widgetPeriod") ?: intent.widgetRange()
         if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         enableEdgeToEdge()
         setContent {
             val model by tracker.state.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
-            Dashboard(model, destination.value) { destination.value = it }
+            // A widget tap opens this phone, even if a live desktop report was in front.
+            key(entry.intValue) {
+                Dashboard(model, destination.value, widgetPeriod.value) { destination.value = it }
+            }
         }
     }
     override fun onResume() {
@@ -49,10 +62,14 @@ class MainActivity : ComponentActivity() {
     }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("tab",destination.value)
+        outState.putString("widgetPeriod",widgetPeriod.value)
         super.onSaveInstanceState(outState)
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         destination.value = intent.entryPage()
+        widgetPeriod.value = intent.widgetRange()
+        if (widgetPeriod.value != null) entry.intValue++
     }
 }

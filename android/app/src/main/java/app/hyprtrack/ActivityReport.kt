@@ -94,9 +94,11 @@ internal class ActivityFilters(private val prefs: SharedPreferences) {
 
 internal fun LazyListScope.applications(
     s: State, report: Report, range: ReportRange, classes: Map<String, Classification>,
-    filters: ActivityFilters, remote: Boolean, inspect: (String) -> Unit
+    filters: ActivityFilters, remote: Boolean, inspect: (String) -> Unit, history: TimelineDetail?
 ) {
     val f = filters
+    val sorts = if (remote && report.sessionCounts.isEmpty()) appSorts - "Sessions" else appSorts
+    val order = f.order.takeIf { it in sorts } ?: sorts.first()
     item {
         Column {
             SettingsSearch("Find an app", f.query) { f.query = it }
@@ -104,14 +106,14 @@ internal fun LazyListScope.applications(
             val views = if (remote) listOf("Apps", "Timeline") else listOf("Apps", "Timeline", "Installed", "Excluded")
             Options(views, f.view) { f.view = it }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                if (f.view != "Timeline") ChooseValue("Sort apps by", f.order, appSorts, "Sort · ${f.order}", f::sortBy)
+                if (f.view != "Timeline") ChooseValue("Sort apps by", order, sorts, "Sort · $order", f::sortBy)
                 if (!remote) ActivityFilterButton(classes, f)
             }
             Note(range.label)
         }
     }
     if (f.view == "Timeline") {
-        timeline(s, report, f, classes, remote, inspect)
+        timeline(s, report, f, classes, remote, inspect, history)
         return
     }
     val times = report.apps.toMap()
@@ -123,7 +125,7 @@ internal fun LazyListScope.applications(
     }
     val apps = ids.filter { f.matches(s, it, classes) }.sortedWith(
         compareByDescending<String> {
-            when (f.order) {
+            when (order) {
                 "Sessions" -> report.sessionCounts[it]?.toLong() ?: -1L
                 "Data usage" -> traffic[it]?.total ?: -1L
                 "Name" -> 0L
@@ -152,12 +154,12 @@ internal fun LazyListScope.applications(
                 if (ms != null && report.total > 0) "${percent(ms, report.total)} of screen time" else null,
                 if (s.label(id) != id && !remote && f.view == "Installed") id else null
             ).joinToString(" · ").ifBlank { null }
-            val value = when (f.order) {
+            val value = when (order) {
                 "Sessions" -> count?.let { "$it ${if (it == 1) "session" else "sessions"}" }
                 "Data usage" -> bytes?.let(::formatBytes)
                 else -> ms?.let(::duration)
             }
-            val share = when (f.order) {
+            val share = when (order) {
                 "Data usage" -> fraction(bytes ?: 0L, report.bytes.total)
                 "Sessions" -> fraction(count?.toLong() ?: 0L, report.sessionCounts.values.sumOf { it.toLong() })
                 else -> fraction(ms ?: 0L, report.total)
@@ -191,7 +193,7 @@ internal fun LazyListScope.applications(
 
 private fun LazyListScope.timeline(
     s: State, report: Report, f: ActivityFilters, categories: Map<String, Classification>,
-    remote: Boolean, inspect: (String) -> Unit
+    remote: Boolean, inspect: (String) -> Unit, history: TimelineDetail?
 ) {
     val dates = report.days.asReversed()
     if (dates.isEmpty()) {
@@ -217,7 +219,10 @@ private fun LazyListScope.timeline(
                     Spacer(Modifier.weight(1f))
                     if (!remote) DeleteDayButton(day)
                 }
-                if (!day.sessions.isNullOrEmpty()) {
+                history?.note?.let { Note(it) }
+                if (history?.loading == true) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else if (!day.sessions.isNullOrEmpty()) {
                     Gap(6)
                     SeriesChart(hourReadings(day.hours, day), "Filter sessions by hour", selectedIndex = hour ?: -1) {
                         f.hour = it
@@ -225,7 +230,7 @@ private fun LazyListScope.timeline(
                     if (hour != null) TextButton(onClick = { f.hour = null }) { Text("Show all hours") }
                     else Note("Select an hour to filter the sessions below.")
                     Note("The chart shows all activity in ${day.zoneId}.")
-                } else Note(if (day.sessions == null) "Only a summary is available for this date."
+                } else if (history?.note == null) Note(if (day.sessions == null) "Only a summary is available for this date."
                     else "No sessions on this date.")
             }
         }
@@ -239,7 +244,8 @@ private fun LazyListScope.timeline(
                     Badge(if (remote) "#remote" else session.id, s.label(session.id))
                     Column(Modifier.weight(1f)) {
                         Text(s.label(session.id), style = MaterialTheme.typography.labelLarge)
-                        Note("${day.stamp(session.start)} to ${day.stamp(session.end)}")
+                        val device = if (!remote) "" else if (session.id.startsWith("desktop:")) "Desktop · " else "Phone · "
+                        Note("$device${day.stamp(session.start)} to ${day.stamp(session.end)}")
                     }
                     Text(duration(session.duration), color = accent)
                 }

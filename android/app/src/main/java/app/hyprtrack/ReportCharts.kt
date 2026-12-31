@@ -38,7 +38,7 @@ internal data class Reading(val label: String, val tick: String, val amount: Lon
 
 // Keep the gesture detector alive as the cursor moves. A vertical swipe belongs
 // to the page, a horizontal drag or a tap inspects the nearest interval.
-@Composable private fun Modifier.inspect(
+@Composable internal fun Modifier.inspect(
     columns: Int, rows: Int, index: Int, title: String, description: String, move: (Int) -> Unit
 ): Modifier {
     val onMove by rememberUpdatedState(move)

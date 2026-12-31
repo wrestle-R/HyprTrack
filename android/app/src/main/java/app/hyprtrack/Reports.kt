@@ -47,7 +47,6 @@ internal fun percent(part: Long, total: Long): String {
     inspect: (String) -> Unit, go: (String) -> Unit
 ) {
     val readings = report.days.count { it.hasUsageReading }
-    val overlap = LocalOverlap.current
     val hourly = range.count == 1
     val parts = remember(report, range) {
         if (hourly) emptyList() else range.buckets(report.days,
@@ -64,7 +63,7 @@ internal fun percent(part: Long, total: Long): String {
     Split(wide, {
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Note(if (overlap == null) "Screen time" else if (overlap.combined != null) "Combined screen time" else "Device totals added", Modifier.weight(1f))
+                Note("Screen time", Modifier.weight(1f))
                 Note(range.label)
             }
             Gap(3)
@@ -73,14 +72,8 @@ internal fun percent(part: Long, total: Long): String {
                 Gap(6)
                 Note("Choose a different date range or refresh after using an app.")
             } else {
-                Title(duration(overlap?.combined ?: report.total), 42)
-                if (overlap != null) {
-                    Note("Phone " + duration(overlap.phone) + " · Desktop " + duration(overlap.desktop))
-                    Note(overlap.simultaneous?.let { duration(it) + " on both at once, counted once above." }
-                        ?: "Overlap unavailable. Check interval coverage and device clocks.")
-                    Note("Charts and app totals count each device separately.")
-                }
-                if (range.count > 1) Note("${duration((overlap?.combined ?: report.total) / readings)} per recorded day · $readings of ${range.count} days")
+                Title(duration(report.total), 42)
+                if (range.count > 1) Note("${duration(report.total / readings)} per recorded day · $readings of ${range.count} days")
                 else if (!remote && s.updated > 0 && range.through == s.today) Note("Updated at ${clock(s.updated)}")
                 Gap(14)
                 if (!hourly || report.hours.sum() > 0 || report.total == 0L)

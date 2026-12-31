@@ -216,6 +216,9 @@ func TestIndependentArchivesCoverageAndMissingDays(t *testing.T) {
 		t.Fatal(r)
 	}
 	a, b, c, d, e, f := r.Days[0], r.Days[1], r.Days[2], r.Days[3], r.Days[4], r.Days[5]
+	if !a.Available || !b.Available || !c.Available || d.Available || e.Available || f.Available {
+		t.Fatal("activity coverage must include archived totals and exclude network-only days")
+	}
 	if a.Detail || a.MS != 3125 || a.Hours[1] != 2000 || a.Apps["editor"] != 3125 || a.RX != 48 || a.TX != 71 ||
 		a.Traffic["editor"] != [2]int64{48, 71} || !a.Network || r.Labels["editor"] != "Editor" ||
 		b.Detail || !b.Network || b.RX != 0 || b.MS != 60000 || !c.Detail || !c.Network || c.MS != 15000 ||
@@ -231,7 +234,7 @@ func TestIndependentArchivesCoverageAndMissingDays(t *testing.T) {
 		}
 	}
 	utc := report(t, path, rpc("day", "2025-03-01", "2025-03-01", "UTC", 0)).Days[0]
-	if utc.Detail || utc.Network || utc.MS != 0 || utc.RX != 0 {
+	if utc.Available || utc.Detail || utc.Network || utc.MS != 0 || utc.RX != 0 {
 		t.Fatal("misattributed IST summary", utc)
 	}
 }

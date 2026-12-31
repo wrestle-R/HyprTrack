@@ -51,6 +51,7 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     val compose = platform("androidx.compose:compose-bom:2025.05.01")
     implementation(compose)
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")

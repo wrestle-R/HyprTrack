@@ -1,0 +1,171 @@
+// Only the currently visible selection owns these pages. The caller commits
+// the next set atomically after both devices have finished and are still live.
+export const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+const dayKey = date => date.toISOString().slice(0, 10)
+export const today = () => new Intl.DateTimeFormat('sv-SE', {
+  timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit'
+}).format(new Date())
+
+function requireValid(condition) {
+  if (!condition) throw new Error('Invalid report')
+}
+
+function dayBounds(date) {
+  const [year, month, n] = date.split('-').map(Number)
+  return {start: +new Date(year, month - 1, n), end: +new Date(year, month - 1, n + 1)}
+}
+
+const missing = 'Screen time history is missing. Choose dates when both devices recorded activity.'
+const incomplete = 'Only device totals are available. Choose a day with activity detail on both devices.'
+const skew = 'Couldn’t verify the clocks. Check the time on both devices and their connection.'
+const mismatch = 'Activity intervals don’t match the daily totals. Connect will check again automatically.'
+
+export async function fetchReport(call, id, count, through, signal, pages, combined) {
+  const first = new Date(through + 'T00:00:00Z')
+  first.setUTCDate(first.getUTCDate() - count + 1)
+  const from = dayKey(first)
+  const next = new Map()
+  let changed = false
+  let reliable = true
+  let hasDetail = true
+  async function page(op, kind, cursor) {
+    signal.throwIfAborted()
+    const key = JSON.stringify([id, op, kind, from, through, zone, cursor])
+    const cached = pages.get(key)
+    const request = JSON.stringify({v: 1, kind, from, through, zone, cursor, tag: cached?.tag || ''})
+    const sent = Date.now()
+    const reply = await call({op, id, request}, signal)
+    const received = Date.now()
+    signal.throwIfAborted()
+    if (reply.v !== 1) throw new Error('version')
+    // A short conditional response has its own fresh clock. Use that clock
+    // even if none of the activity changed since the previous refresh.
+    if (!Number.isSafeInteger(reply.now) || received < sent || received - sent > 5000 ||
+        reply.now < sent - 2000 || reply.now > received + 2000) reliable = false
+    const result = reply.unchanged === true ? cached : reply
+    requireValid(result && typeof result.more === 'boolean' && (result.zone == null || result.zone === zone))
+    if (result !== cached) changed = true
+    if (typeof result.tag === 'string' && result.tag && result.tag.length <= 43) next.set(key, result)
+    return result === cached ? {...result, now:reply.now} : result
+  }
+
+  async function summary(op) {
+    const date = new Date(first)
+    const days = []
+    const labels = new Map()
+    while (days.length < count) {
+      const result = await page(op, count === 1 ? 'day' : 'summary', days.length)
+      requireValid(result.zone === zone && Array.isArray(result.days) && result.days.length &&
+        days.length + result.days.length <= count)
+      for (const day of result.days) {
+        requireValid(day.date === dayKey(date) && Number.isSafeInteger(day.ms) && day.ms >= 0)
+        if (combined) {
+          const {start, end} = dayBounds(day.date)
+          requireValid(day.ms <= end - start)
+          requireValid(typeof day.detail === 'boolean' && typeof day.network === 'boolean' &&
+            (day.available == null || typeof day.available === 'boolean'))
+          const available = day.available !== false && (day.detail || day.ms > 0)
+          if (day.network) requireValid([day.rx, day.tx].every(n => Number.isSafeInteger(n) && n >= 0))
+          days.push({...day, available})
+        } else days.push(day)
+        date.setUTCDate(date.getUTCDate() + 1)
+      }
+      for (const [key, value] of Object.entries(result.labels || {})) labels.set(key, value)
+      requireValid(result.more === (days.length < count) && (!result.more || result.next === days.length))
+    }
+    return {days, labels}
+  }
+
+  async function intervals(op) {
+    const low = dayBounds(from).start
+    const high = dayBounds(through).end
+    const spans = []
+    for (let n = 0; n < 128; n++) {
+      const result = await page(op, 'intervals', spans.length)
+      if (result.detail !== true) hasDetail = false
+      if (!reliable || !hasDetail) return null
+      const part = result.intervals
+      requireValid(Array.isArray(part) && part.length <= 1024 && spans.length + part.length <= 100000)
+      requireValid(result.next === spans.length + part.length && (!result.more || part.length > 0))
+      for (const pair of part) {
+        requireValid(Array.isArray(pair) && pair.length === 2 && pair.every(Number.isSafeInteger) &&
+          pair[0] >= low && pair[0] < pair[1] && pair[1] <= high && pair[1] <= result.now)
+        spans.push(pair)
+      }
+      if (!result.more) return spans
+    }
+    return null
+  }
+
+  const [phone, desktop] = await Promise.all([summary('query'), combined && summary('localReport')])
+  let reason = ''
+  let comparison
+  if (combined) {
+    const days = phone.days.concat(desktop.days)
+    if (!reliable) reason = skew
+    else if (days.some(d => !d.available)) reason = missing
+    else if (days.some(d => !d.detail)) reason = incomplete
+    else {
+      const [mobile, local] = await Promise.all([intervals('query'), intervals('localReport')])
+      if (!reliable) reason = skew
+      else if (!mobile || !local) reason = incomplete
+      else {
+        comparison = compare(phone.days, desktop.days, mobile, local)
+        if (!comparison) reason = mismatch
+      }
+    }
+    // A new current hour also changes which bars can be selected, even
+    // when neither device reported any new activity.
+    const now = Date.now()
+    const current = comparison?.points.find(p => p.start > now)?.start
+    if (reason !== pages.get('reason') || current !== pages.get('upcoming')) changed = true
+    next.set('reason', reason)
+    next.set('upcoming', current)
+  }
+  signal.throwIfAborted()
+  return {phone, desktop, comparison, reason, changed, next}
+}
+
+// Count the union of half-open intervals in each bucket. The same operation
+// handles duplicate events on one device and concurrent use across devices.
+function measure(points, spans, key) {
+  let i = 0
+  let until = -Infinity
+  for (const [start, end] of spans.sort((a, b) => a[0] - b[0])) {
+    let t = Math.max(start, until)
+    if (end <= t) continue
+    while (t < end) {
+      while (points[i].end <= t) i++
+      const stop = Math.min(points[i].end, end)
+      points[i][key] += stop - t
+      t = stop
+    }
+    until = end
+  }
+}
+
+function compare(phone, desktop, mobile, local) {
+  const points = []
+  const hourly = phone.length === 1
+  for (const day of phone) {
+    const {start, end} = dayBounds(day.date)
+    for (let t = start; t < end;) {
+      // Step in real elapsed time. A local day can skip or repeat an hour.
+      const next = hourly ? Math.min(end, t + (60 - new Date(t).getMinutes()) * 60000) : end
+      points.push({start: t, end: next, phone: 0, desktop: 0, either: 0})
+      t = next
+    }
+  }
+  if (!points.length) return null
+  measure(points, mobile, 'phone')
+  measure(points, local, 'desktop')
+  measure(points, mobile.concat(local), 'either')
+  const total = {phone: 0, desktop: 0, either: 0, shared: 0}
+  for (const p of points) {
+    p.shared = p.phone + p.desktop - p.either
+    for (const key of Object.keys(total)) total[key] += p[key]
+  }
+  // Equal range totals can hide a gap on one date and an overcount on another.
+  if ((hourly ? [total] : points).some((p, i) => p.phone !== phone[i].ms || p.desktop !== desktop[i].ms)) return null
+  return {points, total, hourly}
+}

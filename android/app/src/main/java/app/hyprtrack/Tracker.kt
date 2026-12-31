@@ -20,6 +20,9 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
@@ -83,6 +86,11 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
     val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val state = MutableStateFlow(State())
+    // Only the visible remote report subscribes. Reuse the foreground refresh
+    // cycle without persisting a timestamp or starting a second timer.
+    private val refreshEvents = MutableSharedFlow<Boolean>(
+        extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    internal val reportRefreshes = refreshEvents.asSharedFlow()
     val boot by lazy { android.provider.Settings.Global.getInt(contentResolver, "boot_count", -1) }
     private val serial = Mutex()
     private var periodicScheduled: Boolean? = null
@@ -99,6 +107,12 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
         notifications.createNotificationChannels(listOf(
             NotificationChannel(ALERTS, "Daily limits", NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel(SESSIONS, "Focus sessions", NotificationManager.IMPORTANCE_DEFAULT)))
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // The launcher bitmap uses the app's fonts, the current system palette and density.
+        if (state.value.ready) scope.launch { updateWidgets(this@Tracker, state.value) }
     }
 
     fun notificationsEnabled(): Boolean = notifications.areNotificationsEnabled() &&
@@ -154,7 +168,7 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
     }
 
     fun startFocus(minutes: Int) = change {
-        if (focusEnabled && timer() == null && minutes in 1..180) {
+        if (focusEnabled && timer() == null && breakRemaining() == 0L && minutes in 1..180) {
             val duration = minutes * MINUTE
             prefs.edit().putLong("start", System.currentTimeMillis()).putLong("duration", duration)
                 .putLong("elapsed", SystemClock.elapsedRealtime() + duration).putInt("boot",boot).commit()
@@ -264,6 +278,7 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
     private fun failed() {
         state.value = state.value.copy(ready=true, refreshing=false, allowed=hasUsageAccess(),
             problem="Couldn't update your report. Check Usage Access, available storage and try again.")
+        updateWidgets(this, state.value)
     }
 
     fun observeRange(from: LocalDate, through: LocalDate): Flow<List<Day>> = store.observe(from, through)
@@ -385,6 +400,8 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
                 }
                 publish(issue)
             } catch (e: CancellationException) { throw e } catch (_: Exception) { failed() }
+            // A missing permission or failed phone import must not block a desktop read.
+            if (!restore) refreshEvents.tryEmit(force)
         }
     }
 }

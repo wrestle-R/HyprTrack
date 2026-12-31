@@ -93,19 +93,21 @@ private val desktopDark = darkScheme.copy(
 @Composable private fun themeScheme(key: String): ColorScheme {
     val night = isSystemInDarkTheme()
     val context = LocalContext.current
-    return when (key) {
+    return remember(context, key, night, LocalConfiguration.current) { hyprScheme(context, key, night) }
+}
+
+// Launcher surfaces use exactly the same neutral ramps and wallpaper colors as the app.
+internal fun hyprScheme(context: android.content.Context, key: String, night: Boolean): ColorScheme =
+    when (key) {
         "light" -> light
         "dark" -> dark
         "amoled" -> oled
         "original" -> if (night) desktopDark else desktopLight
         "dynamic" -> if (Build.VERSION.SDK_INT >= 31) {
-            remember(context, night, LocalConfiguration.current) {
-                if (night) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            }
+            if (night) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         } else if (night) dark else light
         else -> if (night) dark else light
     }
-}
 
 private val type = Typography(
     bodyLarge = TextStyle(fontFamily=Outfit, fontSize=16.sp, lineHeight=23.sp),

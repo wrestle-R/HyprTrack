@@ -14,6 +14,8 @@ Choose **Allow Usage Access**, enable HyprTrack in Android Settings and come bac
 
 Tap a bar to inspect an hour. Open **Activity** to set an app reminder. **Dataflow** shows the Wi-Fi and mobile totals Android reports, which can arrive late. Limits remind you. They don’t block apps.
 
+Open **Settings → Widgets** to preview a [home screen widget](guide/design.md#home-screen-widgets). You can give two copies different layouts and colors.
+
 To add a laptop later, open **Settings → Connected devices** and scan the QR code from the [desktop companion](guide/connect.md). The regular desktop installer doesn’t include it yet.
 
 [Permissions and storage](guide/design.md) · [Pairing and privacy](guide/connect.md) · [Tests and performance](guide/verification.md) · [Build and signing](guide/build.md)

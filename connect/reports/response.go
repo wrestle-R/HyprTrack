@@ -8,18 +8,19 @@ import (
 )
 
 type day struct {
-	Date     string              `json:"date"`
-	MS       int64               `json:"ms"`
-	Hours    [24]int64           `json:"hours"`
-	Apps     map[string]int64    `json:"apps"`
-	RX       int64               `json:"rx"`
-	TX       int64               `json:"tx"`
-	Traffic  map[string][2]int64 `json:"traffic"`
-	Network  bool                `json:"network"`
-	Detail   bool                `json:"detail"`
-	Longest  int64               `json:"longest"`
-	Switches int                 `json:"switches"`
-	names    map[string]string
+	Date      string              `json:"date"`
+	MS        int64               `json:"ms"`
+	Hours     [24]int64           `json:"hours"`
+	Apps      map[string]int64    `json:"apps"`
+	RX        int64               `json:"rx"`
+	TX        int64               `json:"tx"`
+	Traffic   map[string][2]int64 `json:"traffic"`
+	Network   bool                `json:"network"`
+	Available bool                `json:"available"`
+	Detail    bool                `json:"detail"`
+	Longest   int64               `json:"longest"`
+	Switches  int                 `json:"switches"`
+	names     map[string]string
 }
 
 func trim[V any](entries map[string]V, limit int, weight func(V) uint64, sum func(V, V) V) {
@@ -67,6 +68,9 @@ func (s *snapshot) summary(q request, periods []period, now int64) (string, erro
 		return "", err
 	}
 	for i := range days {
+		// The desktop records activity spans and archived totals. Without
+		// either, network coverage alone cannot establish zero screen time.
+		days[i].Available = days[i].MS > 0
 		days[i].rank()
 	}
 	return fit(len(days), func(n int) any {
