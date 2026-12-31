@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -42,39 +43,109 @@ func (l loopback) Dial(ctx context.Context, endpoint string) (net.Conn, error) {
 	return dialer.DialContext(ctx, "tcp4", addr)
 }
 
-func fakeReport(ctx context.Context, raw string) string {
+// Keep the sample cutoff fixed between pages, even during a live session.
+func demoQuery(desktop bool) func(context.Context, string) string {
+	cutoff := time.Now()
+	return func(_ context.Context, raw string) string { return fakeReport(desktop, raw, cutoff) }
+}
+
+// Use the same sessions for totals, hourly bars and overlap in browser tests.
+func fakeReport(desktop bool, raw string, cutoff time.Time) string {
 	var q struct {
-		From, Through, Zone string
-		Cursor              int
+		Kind, From, Through, Zone string
+		Cursor                    int
+		Tag                       *string
 	}
-	if json.Unmarshal([]byte(raw), &q) != nil {
+	if json.Unmarshal([]byte(raw), &q) != nil || q.Cursor < 0 {
 		return problem("invalid request")
 	}
-	start, err := time.Parse(time.DateOnly, q.From)
+	loc, err := time.LoadLocation(q.Zone)
+	if err != nil {
+		return problem("invalid zone")
+	}
+	start, err := time.ParseInLocation(time.DateOnly, q.From, loc)
 	if err != nil {
 		return problem("invalid date")
 	}
-	end, err := time.Parse(time.DateOnly, q.Through)
-	if err != nil {
+	end, err := time.ParseInLocation(time.DateOnly, q.Through, loc)
+	if err != nil || end.Before(start) || !end.Before(start.AddDate(0, 0, 31)) {
 		return problem("invalid date")
 	}
+	type session struct {
+		hour, minute, duration int
+		app                    string
+	}
+	labels := map[string]string{"one": "Library", "two": "Messages", "three": "<b>Phone only</b>"}
+	rx, tx := 100<<20, 10<<20
+	if desktop {
+		labels = map[string]string{"one": "Editor", "two": "Browser", "three": "Terminal"}
+		rx, tx = 620<<20, 78<<20
+	}
+	complete := true
 	var days []any
-	date := start.AddDate(0, 0, q.Cursor)
-	for ; !date.After(end) && len(days) < 4; date = date.AddDate(0, 0, 1) {
+	spans := make([][2]int64, 0)
+	for date := start; !date.After(end); date = date.AddDate(0, 0, 1) {
+		extra := date.Day() % 5
+		sessions := []session{
+			{0, 0, 10, "three"}, {7, 30, 30, "one"}, {9, 30, 20, "two"}, {11, 45, 15, "two"},
+			{13, 0, 45, "one"}, {16, 15, 25, "two"}, {19, 0, 40 + 5*extra, "one"},
+		}
+		if desktop {
+			sessions = []session{
+				{8, 45, 105, "one"}, {11, 0, 50, "two"}, {13, 30, 60, "two"},
+				{15, 0, 90, "one"}, {17, 0, 45 - 10*extra, "three"}, {20, 0, 40, "one"},
+			}
+		}
 		var hours [24]int
-		for _, i := range []int{8, 9, 13, 17, 19, 20} {
-			hours[i] = (i + date.Day()) * 30000
-		}
+		apps := map[string]int{}
 		total := 0
-		for _, value := range hours {
-			total += value
+		for _, item := range sessions {
+			begin := time.Date(date.Year(), date.Month(), date.Day(), item.hour, item.minute, 0, 0, loc)
+			ms := int(min(int64(item.duration*60000), cutoff.Sub(begin).Milliseconds()))
+			if ms <= 0 {
+				continue
+			}
+			spans = append(spans, [2]int64{begin.UnixMilli(), begin.UnixMilli() + int64(ms)})
+			apps[item.app] += ms
+			total += ms
+			for used := 0; used < ms; used += 60000 {
+				hours[item.hour+(item.minute+used/60000)/60] += min(ms-used, 60000)
+			}
 		}
-		days = append(days, map[string]any{"date": date.Format(time.DateOnly), "ms": total, "hours": hours, "detail": true,
-			"pickups": 16, "unlocks": 12, "network": true, "rx": 104857600, "tx": 10240,
-			"apps": map[string]int{"one": total - 600000, "two": 600000}, "traffic": map[string][2]int{"two": {104857600, 10240}}})
+		complete = complete && total > 0
+		day := map[string]any{"date": date.Format(time.DateOnly), "ms": total, "hours": hours, "detail": total > 0, "available": total > 0,
+			"network": true, "rx": rx, "tx": tx, "apps": apps, "traffic": map[string][2]int{"two": {rx, tx}}}
+		if !desktop {
+			day["pickups"], day["unlocks"] = 16, 12
+		}
+		days = append(days, day)
 	}
-	return encode(map[string]any{"v": 1, "days": days, "zone": q.Zone, "now": time.Now().UnixMilli(),
-		"more": !date.After(end), "next": q.Cursor + len(days), "labels": map[string]string{"one": "Library", "two": "<b>Phone only</b>"}})
+	result := map[string]any{"v": 1, "zone": q.Zone}
+	if q.Kind == "intervals" && q.Cursor <= len(spans) {
+		next := min(len(spans), q.Cursor+16)
+		result["intervals"], result["detail"] = spans[q.Cursor:next], complete
+		result["next"], result["more"] = next, next < len(spans)
+		if desktop {
+			delete(result, "zone")
+		}
+	} else if (q.Kind == "day" || q.Kind == "summary") && q.Cursor < len(days) {
+		next := min(len(days), q.Cursor+4)
+		result["days"], result["labels"] = days[q.Cursor:next], labels
+		result["next"], result["more"] = next, next < len(days)
+	} else {
+		return problem("invalid request")
+	}
+	if q.Tag != nil {
+		sum := sha256.Sum256([]byte(encode(result)))
+		tag := base64.RawURLEncoding.EncodeToString(sum[:])
+		if tag == *q.Tag {
+			result = map[string]any{"v": 1, "unchanged": true}
+		} else {
+			result["tag"] = tag
+		}
+	}
+	result["now"] = time.Now().UnixMilli()
+	return encode(result)
 }
 
 type demo struct {
@@ -85,6 +156,11 @@ type demo struct {
 }
 
 func setupDemo(t *testing.T) *demo {
+	t.Helper()
+	return setupDemoWithReport(t, demoQuery(true))
+}
+
+func setupDemoWithReport(t *testing.T, query func(context.Context, string) string) *demo {
 	t.Helper()
 	dir := t.TempDir()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -100,10 +176,10 @@ func setupDemo(t *testing.T) *demo {
 	d.login = entry
 	v := &vault{path: filepath.Join(dir, "devices.enc"), keys: &memoryKeys{}}
 	d.prepare = func() error { return v.unlock(true) }
-	d.host = &desktopHost{changed: d.changed, save: v.store, stop: make(chan struct{}), query: func(context.Context, string) string { return `{"desktop":true}` }}
+	d.host = &desktopHost{changed: d.changed, save: v.store, stop: make(chan struct{}), query: query}
 	factories := map[string]engine.Factory{"local": newLoopback}
 	d.node = engine.New(d.host, d.name, true, factories)
-	p := &desktopHost{changed: func() {}, save: func([]byte) error { return nil }, stop: make(chan struct{}), query: fakeReport}
+	p := &desktopHost{changed: func() {}, save: func([]byte) error { return nil }, stop: make(chan struct{}), query: demoQuery(false)}
 	phone := engine.New(p, "Pixel", false, factories)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -248,6 +324,8 @@ func TestLivePairing(t *testing.T) {
 		t.Fatal("cannot enable loopback")
 	}
 	var peer string
+	const day = `{"v":1,"kind":"day","from":"2025-01-15","through":"2025-01-15","zone":"UTC"}`
+	local := func() string { return api(command{Op: "localReport", ID: peer, Request: day}) }
 	for _, decision := range []string{"reject", "accept"} {
 		var invitation struct {
 			Image   string
@@ -272,7 +350,7 @@ func TestLivePairing(t *testing.T) {
 		}()
 		waitFor(t, func() bool { update(); return len(state.Pending) == 1 })
 		peer = state.Pending[0].ID
-		if len(state.Devices) != 0 || !strings.Contains(api(command{Op: "query", ID: peer, Request: "{}"}), "error") {
+		if len(state.Devices) != 0 || !strings.Contains(api(command{Op: "query", ID: peer, Request: day}), "error") || !strings.Contains(local(), "error") {
 			t.Fatal("access before confirmation")
 		}
 		if api(command{Op: decision, ID: peer}) != "{}" {
@@ -288,11 +366,11 @@ func TestLivePairing(t *testing.T) {
 		}
 	}
 	waitFor(t, func() bool { update(); return len(state.Devices) == 1 && state.Devices[0].Online })
-	if !strings.Contains(s.phone.Command(encode(command{Op: "query", ID: state.ID, Request: "{}"})), `"desktop":true`) {
+	if !strings.Contains(s.phone.Command(encode(command{Op: "query", ID: state.ID, Request: day})), "Editor") {
 		t.Fatal("reverse query failed")
 	}
 	get := func() string {
-		return api(command{Op: "query", ID: peer, Request: `{"v":1,"kind":"day","from":"2026-01-01","through":"2026-01-01","zone":"UTC"}`})
+		return api(command{Op: "query", ID: peer, Request: day})
 	}
 	if !strings.Contains(get(), "Library") {
 		t.Fatal("missing phone report")
@@ -300,7 +378,7 @@ func TestLivePairing(t *testing.T) {
 	if api(command{Op: "rename", Name: "Mobile", ID: peer}) != "{}" {
 		t.Fatal("rename failed")
 	}
-	if api(command{Op: "disconnect", ID: peer}) != "{}" || !strings.Contains(get(), "error") {
+	if api(command{Op: "disconnect", ID: peer}) != "{}" || !strings.Contains(get(), "error") || !strings.Contains(local(), "error") {
 		t.Fatal("still serving after disconnect")
 	}
 	update()
@@ -309,7 +387,10 @@ func TestLivePairing(t *testing.T) {
 	}
 	api(command{Op: "reconnect", ID: peer})
 	waitFor(t, func() bool { update(); return state.Devices[0].Online })
-	if api(command{Op: "revoke", ID: "*"}) != "{}" || !strings.Contains(get(), "error") {
+	if !strings.Contains(local(), "Editor") {
+		t.Fatal("missing local report after reconnect")
+	}
+	if api(command{Op: "revoke", ID: "*"}) != "{}" || !strings.Contains(get(), "error") || !strings.Contains(local(), "error") {
 		t.Fatal("still serving after revocation")
 	}
 	update()
