@@ -11,9 +11,16 @@ if [[ "$(adb shell getprop ro.boot.qemu | tr -d '\r')" != 1 &&
     echo "Android did not identify itself as an emulator" >&2
     exit 1
 fi
+mkdir -p evidence
+api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+pages=$(adb shell getconf PAGE_SIZE | tr -d '\r')
+echo "api=$api page_bytes=$pages" | tee evidence/runtime.txt
+[[ "$api" == "${EXPECTED_API:?Missing expected Android API}" ]]
+if [[ "$api" == 37 ]]; then
+    [[ "$pages" == 16384 ]] || { echo "Expected a 16 KB system image" >&2; exit 1; }
+fi
 adb install packages/debug/app-debug.apk
 adb install packages/androidTest/debug/app-debug-androidTest.apk
-mkdir -p evidence
 run_test() {
     local target="$1"
     echo "Running $target"

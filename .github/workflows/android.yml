@@ -150,6 +150,14 @@ jobs:
             profile: pixel_6
             screen: 1080x2400
             dpi: 420
+          - api: 37
+            platform: '37.0'
+            target: google_apis_ps16k
+            profile: pixel_6
+            screen: 1840x2208
+            dpi: 420
+    env:
+      EXPECTED_API: ${{ matrix.api }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -167,9 +175,12 @@ jobs:
           if [ "$(df --output=avail -k "$HOME" | tail -1)" -lt 19000000 ]; then
             sudo rm -rf /usr/share/dotnet
           fi
+      # Major.minor system images need recent command-line tools.
+      - if: matrix.api == 37
+        uses: android-actions/setup-android@v4
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
-          api-level: ${{ matrix.api }}
+          api-level: ${{ matrix.platform || matrix.api }}
           profile: ${{ matrix.profile }}
           target: ${{ matrix.target }}
           arch: x86_64

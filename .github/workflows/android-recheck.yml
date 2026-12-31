@@ -8,7 +8,7 @@ on:
         required: true
       api:
         type: choice
-        options: ['29', '33', '36']
+        options: ['29', '33', '36', '37']
         description: Android API level
         required: true
 permissions:
@@ -18,6 +18,8 @@ jobs:
   inspect:
     runs-on: ubuntu-24.04
     timeout-minutes: 22
+    env:
+      EXPECTED_API: ${{ inputs.api }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -42,16 +44,18 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - if: inputs.api == '37'
+        uses: android-actions/setup-android@v4
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
-          api-level: ${{ inputs.api }}
-          target: ${{ inputs.api == '29' && 'default' || 'google_apis' }}
+          api-level: ${{ inputs.api == '37' && '37.0' || inputs.api }}
+          target: ${{ inputs.api == '29' && 'default' || inputs.api == '37' && 'google_apis_ps16k' || 'google_apis' }}
           profile: ${{ inputs.api == '29' && 'pixel_2' || inputs.api == '33' && 'pixel_c' || 'pixel_6' }}
           arch: x86_64
           disk-size: 3072M
           emulator-boot-timeout: 360
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -skin ${{ inputs.api == '29' && '720x1280' || inputs.api == '33' && '1920x1200' || '1080x2400' }} -dpi-device ${{ inputs.api == '29' && '320' || inputs.api == '33' && '240' || '420' }}
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -skin ${{ inputs.api == '29' && '720x1280' || inputs.api == '33' && '1920x1200' || inputs.api == '37' && '1840x2208' || '1080x2400' }} -dpi-device ${{ inputs.api == '29' && '320' || inputs.api == '33' && '240' || '420' }}
           script: cd android && bash ci/probe/recheck.sh
       - uses: actions/upload-artifact@v4
         if: always()
