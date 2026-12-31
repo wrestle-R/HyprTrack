@@ -15,6 +15,7 @@ import (
 )
 
 type frame struct {
+	Tunnel    bool               `json:"tunnel,omitempty"`
 	Type      string             `json:"type"`
 	ID        string             `json:"id,omitempty"`
 	Key       string             `json:"key,omitempty"`
@@ -76,13 +77,20 @@ func (t *transport) dial(ctx context.Context, room string, c *credential, mode s
 	if err != nil {
 		return nil, err
 	}
-	defer ws.CloseNow()
 	ready, err := receive(ctx, ws)
 	_, invalid := decode32(ready.Nonce)
 	if err != nil || ready.Type != "ready" || ready.ID != id || invalid != nil {
+		ws.CloseNow()
 		return nil, errUnauthorized
 	}
 	x := exchange{room, id, guestNonce, ready.Nonce, mode, c}
+	if mode == "relay" && ready.Tunnel && len(ready.ICE) == 0 {
+		return t.tunnel(ctx, ws, x, true)
+	}
+	defer ws.CloseNow()
+	if ready.Tunnel {
+		return nil, errUnauthorized
+	}
 	p, err := t.peer(mode, ready.ICE)
 	if err != nil {
 		return nil, err
@@ -192,15 +200,16 @@ func (t *transport) serve() {
 				}
 				continue
 			}
-			x := exchange{t.room, m.ID, m.Nonce, nonce(), m.Mode, cred}
+			x := exchange{t.room, m.ID, m.Nonce, nonce(), m.Mode, nil}
 			requests[m.ID] = pending{x, m.Key, time.Now().Add(25 * time.Second)}
 			if send(ctx, ws, frame{Type: "approve", ID: m.ID, Nonce: x.hostNonce}) != nil {
 				return
 			}
-		case "offer":
+		case "offer", "attach":
 			req, ok := requests[m.ID]
 			delete(requests, m.ID)
-			if !ok || t.lookup(req.key) == nil {
+			req.cred = t.lookup(req.key)
+			if !ok || req.cred == nil || (m.Type == "attach" && req.mode != "relay") {
 				continue
 			}
 			select {
@@ -219,6 +228,13 @@ func (t *transport) answer(parent context.Context, ws *websocket.Conn, m frame, 
 	defer func() { <-t.permits }()
 	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	defer cancel()
+	if m.Type == "attach" {
+		conn, err := t.attach(ctx, x)
+		if err == nil {
+			t.deliver(ctx, conn)
+		}
+		return
+	}
 	sdp, err := x.open("offer", m.Data)
 	if err != nil {
 		return
@@ -242,6 +258,10 @@ func (t *transport) answer(parent context.Context, ws *websocket.Conn, m frame, 
 	if err != nil {
 		return
 	}
+	t.deliver(ctx, conn)
+}
+
+func (t *transport) deliver(ctx context.Context, conn net.Conn) {
 	select {
 	case t.accept <- conn:
 	case <-ctx.Done():

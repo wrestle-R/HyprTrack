@@ -57,20 +57,38 @@ func limit(kind byte) int {
 	return -1
 }
 
-func deflate(b []byte) []byte {
+// A lazy compressor belongs to one connection, never a global pool.
+// Reset starts an independent stream for each response, with no shared
+// dictionary. Dropping the link also drops its compression workspace.
+type frameWriter struct {
+	zip *flate.Writer
+}
+
+func (fw *frameWriter) deflate(b []byte) []byte {
 	var buf bytes.Buffer
-	w, _ := flate.NewWriter(&buf, flate.BestSpeed)
-	w.Write(b)
-	w.Close()
-	return buf.Bytes()
+	if fw.zip == nil {
+		fw.zip, _ = flate.NewWriter(&buf, flate.BestSpeed)
+	} else {
+		fw.zip.Reset(&buf)
+	}
+	fw.zip.Write(b)
+	fw.zip.Close()
+	out := buf.Bytes()
+	buf = bytes.Buffer{}
+	return out
 }
 
 func writeFrame(w io.Writer, f frame) error {
+	var fw frameWriter
+	return fw.write(w, f)
+}
+
+func (fw *frameWriter) write(w io.Writer, f frame) error {
 	if len(f.body) > limit(f.kind) {
 		return errProtocol
 	}
 	if f.kind == response && len(f.body) >= compressAt {
-		if b := deflate(f.body); len(b) < len(f.body) {
+		if b := fw.deflate(f.body); len(b) < len(f.body) {
 			f.kind |= compressed
 			f.body = b
 		}

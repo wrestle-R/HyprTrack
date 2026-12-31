@@ -1,0 +1,10 @@
+{
+  "name": "hyprtrack-signaling",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.19.0" },
+  "scripts": { "test": "node --test test/*.test.mjs", "test:peers": "cd ../connect/direct && go test -race -count=1 -tags integration ./..." },
+  "devDependencies": {
+    "miniflare": "5.20261217.1"
+  }
+}

@@ -116,6 +116,10 @@ func (n *Node) persist() {
 	n.saveMu.Lock()
 	defer n.saveMu.Unlock()
 	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
+		return
+	}
 	data, err := json.Marshal(n.state)
 	n.mu.Unlock()
 	if err == nil {
@@ -179,6 +183,9 @@ func (n *Node) Close() {
 	close(n.done)
 	n.mu.Unlock()
 	n.stop()
+	// A restored node must not race a late write from its predecessor.
+	n.saveMu.Lock()
+	n.saveMu.Unlock()
 }
 
 func (n *Node) stop() {

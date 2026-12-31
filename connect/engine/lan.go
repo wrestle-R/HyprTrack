@@ -56,19 +56,19 @@ type lan struct {
 	cancel    context.CancelFunc
 	opts      Options
 	inventory func() []network
-	multicast bool
+	group     *net.UDPAddr
 	mu        sync.Mutex
 	bindings  map[network]binding
 	incoming  chan net.Conn
 }
 
 func startLAN(parent context.Context, opts Options) (Transport, error) {
-	return newLAN(parent, opts, networks, true), nil
+	return newLAN(parent, opts, networks, mdnsGroup), nil
 }
 
-func newLAN(parent context.Context, opts Options, inventory func() []network, multicast bool) *lan {
+func newLAN(parent context.Context, opts Options, inventory func() []network, group *net.UDPAddr) *lan {
 	ctx, cancel := context.WithCancel(parent)
-	l := &lan{ctx: ctx, cancel: cancel, opts: opts, inventory: inventory, multicast: multicast, bindings: make(map[network]binding), incoming: make(chan net.Conn)}
+	l := &lan{ctx: ctx, cancel: cancel, opts: opts, inventory: inventory, group: group, bindings: make(map[network]binding), incoming: make(chan net.Conn)}
 	if opts.Desktop {
 		l.refresh()
 		go func() {
@@ -114,8 +114,8 @@ func (l *lan) refresh() {
 			continue
 		}
 		b := binding{tcp: listener}
-		if l.multicast {
-			b.mdns = respond(nw, l.opts.ID, uint16(listener.Addr().(*net.TCPAddr).Port))
+		if l.group != nil {
+			b.mdns = respond(nw, l.opts.ID, uint16(listener.Addr().(*net.TCPAddr).Port), l.group)
 		}
 		l.bindings[nw] = b
 		changed = true
@@ -201,8 +201,8 @@ func (l *lan) Dial(ctx context.Context, endpoint string) (net.Conn, error) {
 			}
 		}
 	}
-	if l.multicast && len(nets) != 0 && ctx.Err() == nil {
-		return discover(ctx, nets, id)
+	if l.group != nil && len(nets) != 0 && ctx.Err() == nil {
+		return discover(ctx, nets, id, l.group)
 	}
 	return nil, errUnavailable
 }

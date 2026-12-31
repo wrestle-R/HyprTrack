@@ -104,6 +104,7 @@ func (n *Node) incoming(r *run, raw net.Conn, route string) error {
 	known := n.state.Peers[id]
 	n.mu.Unlock()
 	var p *approval
+	var waiting chan error
 	if h.Nonce != "" {
 		p, err = n.reserve(r, id, h)
 		if err != nil {
@@ -117,10 +118,18 @@ func (n *Node) incoming(r *run, raw net.Conn, route string) error {
 			}
 			n.mu.Unlock()
 		}()
+		// While the prompt is visible a dead phone connection must remove
+		// it immediately. An early acknowledgement is not a confirmation.
+		c.SetReadDeadline(p.expires)
+		waiting = make(chan error, 1)
+		go func() {
+			_, err := readFrame(c, ack)
+			waiting <- err
+		}()
 		select {
 		case <-r.Done():
 			return errOffline
-		case <-time.After(time.Until(p.expires)):
+		case <-waiting:
 			return errPair
 		case accepted := <-p.answer:
 			if !accepted || time.Now().After(p.expires) {
@@ -133,12 +142,19 @@ func (n *Node) incoming(r *run, raw net.Conn, route string) error {
 
 	c.SetDeadline(time.Now().Add(10 * time.Second))
 	reply := hello{Version: version, Name: n.name, Addresses: r.addresses()}
+	started := time.Now()
 	if writeFrame(c, frame{kind: approved, body: []byte(encode(reply))}) != nil {
 		return errOffline
 	}
-	if _, err = readFrame(c, ack); err != nil {
+	if waiting != nil {
+		err = <-waiting
+	} else {
+		_, err = readFrame(c, ack)
+	}
+	if err != nil {
 		return err
 	}
+	latency := time.Since(started)
 	secret := known.Secret
 	if p != nil {
 		secret, err = pairSecret(c)
@@ -167,6 +183,7 @@ func (n *Node) incoming(r *run, raw net.Conn, route string) error {
 		return errOffline
 	}
 	l := newLink(n, r, c, id, route)
+	l.latency.Store(max(1, latency.Milliseconds()))
 	l.advertised = reply.Addresses
 	return n.attach(r, l, secret)
 }
@@ -191,27 +208,65 @@ func (n *Node) attach(r *run, l *link, secret string) error {
 	return nil
 }
 
+// A private address can be reassigned to an unrelated TLS service. Only
+// select a route after checking its pin, BEFORE sending a pairing nonce.
+func (n *Node) pinned(ctx context.Context, raw net.Conn, id string) (*tls.Conn, error) {
+	handshake, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	c, _, err := n.handshake(handshake, raw, id)
+	if err != nil {
+		raw.Close()
+	}
+	return c, err
+}
+
+func (n *Node) dial(ctx context.Context, r *run, id string, a Addresses, secret string) (*tls.Conn, string, error) {
+	lan, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	raw, err := r.local.Dial(lan, id+"@"+a.Local)
+	if err == nil {
+		// Reserve part of the deadline for discovery if a stale address
+		// accepts TCP but does not complete a valid TLS handshake.
+		first, end := context.WithTimeout(lan, 1500*time.Millisecond)
+		c, e := n.pinned(first, raw, id)
+		end()
+		if e == nil {
+			return c, "local", nil
+		}
+		if a.Local != "" && lan.Err() == nil {
+			if raw, e = r.local.Dial(lan, id+"@"); e == nil {
+				if c, e = n.pinned(lan, raw, id); e == nil {
+					return c, "local", nil
+				}
+			}
+		}
+	}
+	cancel()
+	if r.remote == nil || a.Remote == "" || ctx.Err() != nil {
+		return nil, "", errUnavailable
+	}
+	dial, end := context.WithTimeout(ctx, 45*time.Second)
+	defer end()
+	if t, ok := r.remote.(AuthorizedTransport); ok {
+		raw, err = t.DialAuthorized(dial, a.Remote, secret)
+	} else {
+		raw, err = r.remote.Dial(dial, a.Remote)
+	}
+	if err != nil {
+		return nil, "", errUnavailable
+	}
+	c, err := n.pinned(ctx, raw, id)
+	return c, r.mode, err
+}
+
 // The phone establishes the stream. Both devices can query it. This avoids
 // a phone-side listener and simultaneous reconnects after a network change.
 func (n *Node) connect(ctx context.Context, r *run, id string, a Addresses, secret, target string, j *join) error {
-	route := "local"
-	// The LAN implementation validates *every* address and never resolves DNS.
-	lan, cancel := context.WithTimeout(ctx, 4*time.Second)
-	raw, err := r.local.Dial(lan, id+"@"+a.Local)
-	cancel()
-	if err != nil && r.remote != nil && a.Remote != "" && ctx.Err() == nil {
-		route = r.mode
-		dial, cancel := context.WithTimeout(ctx, 45*time.Second)
-		if t, ok := r.remote.(AuthorizedTransport); ok {
-			raw, err = t.DialAuthorized(dial, a.Remote, secret)
-		} else {
-			raw, err = r.remote.Dial(dial, a.Remote)
-		}
-		cancel()
-	}
+	c, route, err := n.dial(ctx, r, id, a, secret)
 	if err != nil {
-		return errUnavailable
+		return err
 	}
+	raw := c.NetConn()
 	kept := false
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
 	defer func() {
@@ -220,12 +275,7 @@ func (n *Node) connect(ctx context.Context, r *run, id string, a Addresses, secr
 			raw.Close()
 		}
 	}()
-	started := time.Now()
-	raw.SetDeadline(started.Add(10 * time.Second))
-	c, _, err := n.handshake(ctx, raw, id)
-	if err != nil {
-		return err
-	}
+	c.SetDeadline(time.Now().Add(10 * time.Second))
 	h := hello{Version: version, Name: n.name}
 	if j != nil {
 		h.Nonce, h.Target = secret, target
@@ -239,7 +289,7 @@ func (n *Node) connect(ctx context.Context, r *run, id string, a Addresses, secr
 	if err != nil || !reply.Addresses.valid() || (j != nil && target != reply.Name) {
 		return errPair
 	}
-	started = time.Now()
+	started := time.Now()
 	c.SetDeadline(started.Add(10 * time.Second))
 	if writeFrame(c, frame{kind: ack}) != nil {
 		return errOffline
@@ -325,4 +375,31 @@ func (n *Node) reconnectLocked(id string) {
 			}
 		}
 	}()
+}
+
+// While on a remote route, occasionally try to upgrade to a pinned LAN
+// stream. Keep the existing stream usable until the replacement is ready.
+func (n *Node) preferLocal(l *link) {
+	n.mu.Lock()
+	r := n.active
+	id := l.peer
+	if r == nil || n.desktop || l.route == "local" || n.links[id] != l || r.dials[id] != nil {
+		n.mu.Unlock()
+		return
+	}
+	p := n.state.Peers[id]
+	ctx, cancel := context.WithCancel(r)
+	r.dials[id] = cancel
+	a := Addresses{Local: p.Addresses["local"], Method: r.mode}
+	n.mu.Unlock()
+	defer cancel()
+	probe, end := context.WithTimeout(ctx, 6*time.Second)
+	_ = n.connect(probe, r, id, a, p.Secret, "", nil)
+	end()
+	n.mu.Lock()
+	if ctx.Err() == nil {
+		delete(r.dials, id)
+		n.reconnectLocked(id)
+	}
+	n.mu.Unlock()
 }

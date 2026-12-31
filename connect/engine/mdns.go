@@ -11,7 +11,7 @@ import (
 	"golang.org/x/net/ipv4"
 )
 
-var group = &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
+var mdnsGroup = &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
 
 // A known-instance SRV query avoids browsing for every user's devices.
 // Only a truncated public fingerprint is used on the LAN. No display name,
@@ -45,7 +45,7 @@ func answer(packet []byte, name dnsmessage.Name, addr netip.AddrPort) []byte {
 	return out
 }
 
-func respond(nw network, id string, port uint16) *net.UDPConn {
+func respond(nw network, id string, port uint16, group *net.UDPAddr) *net.UDPConn {
 	socket, err := net.ListenMulticastUDP("udp4", &net.Interface{Index: nw.index}, group)
 	if err != nil {
 		return nil
@@ -68,7 +68,7 @@ func respond(nw network, id string, port uint16) *net.UDPConn {
 				continue
 			}
 			remote := src.(*net.UDPAddr).AddrPort()
-			if remote.Port() < 1024 || remote.Port() == 5353 || !nw.contains(remote.Addr().Unmap()) || time.Since(last) < 100*time.Millisecond {
+			if remote.Port() < 1024 || int(remote.Port()) == group.Port || !nw.contains(remote.Addr().Unmap()) || time.Since(last) < 100*time.Millisecond {
 				continue
 			}
 			b := answer(buf[:size], name, addr)
@@ -84,7 +84,7 @@ func respond(nw network, id string, port uint16) *net.UDPConn {
 
 // Legacy unicast mDNS (RFC 6762 section 5.1) lets a phone ask only when
 // disconnected. No multicast receiver, polling service or wake lock.
-func discover(parent context.Context, nets []network, id string) (net.Conn, error) {
+func discover(parent context.Context, nets []network, id string, group *net.UDPAddr) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(parent, 1200*time.Millisecond)
 	defer cancel()
 	results := make(chan net.Conn)
@@ -95,7 +95,7 @@ func discover(parent context.Context, nets []network, id string) (net.Conn, erro
 		}
 		active++
 		go func() {
-			conn := nw.resolve(ctx, service(id))
+			conn := nw.resolve(ctx, service(id), group)
 			select {
 			case results <- conn:
 			case <-ctx.Done():
@@ -118,7 +118,7 @@ func discover(parent context.Context, nets []network, id string) (net.Conn, erro
 	return nil, errUnavailable
 }
 
-func (nw network) resolve(ctx context.Context, name dnsmessage.Name) net.Conn {
+func (nw network) resolve(ctx context.Context, name dnsmessage.Name, group *net.UDPAddr) net.Conn {
 	s, err := net.ListenUDP("udp4", &net.UDPAddr{IP: nw.ip()})
 	if err != nil {
 		return nil
@@ -146,7 +146,7 @@ func (nw network) resolve(ctx context.Context, name dnsmessage.Name) net.Conn {
 			return nil
 		}
 		ip := src.Addr().Unmap()
-		if src.Port() != 5353 || !nw.contains(ip) {
+		if int(src.Port()) != group.Port || !nw.contains(ip) {
 			continue
 		}
 		var reply dnsmessage.Message

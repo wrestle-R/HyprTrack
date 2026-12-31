@@ -30,6 +30,7 @@ type link struct {
 	conn        *tls.Conn
 	out         chan frame
 	latency     atomic.Int64
+	queuedBytes atomic.Int64
 	mu          sync.Mutex
 	next        uint32
 	sent        map[uint32]*flight
@@ -51,6 +52,12 @@ func (l *link) close() {
 }
 
 func (l *link) send(f frame) bool {
+	// Bound queued data as well as the number of calls on slow links.
+	if f.kind == response && l.queuedBytes.Add(int64(len(f.body))) > 2*maxReply {
+		l.queuedBytes.Add(-int64(len(f.body)))
+		f.body = []byte(`{"error":"device busy"}`)
+		l.queuedBytes.Add(int64(len(f.body)))
+	}
 	select {
 	case <-l.ctx.Done():
 		return false
@@ -66,6 +73,8 @@ func (l *link) writer() {
 	defer l.close()
 	ticker := time.NewTicker(heartbeat)
 	defer ticker.Stop()
+	var fw frameWriter
+	var heartbeats uint
 	for {
 		var f frame
 		select {
@@ -79,12 +88,19 @@ func (l *link) writer() {
 				return
 			}
 			l.probe = time.Now()
+			heartbeats++
+			if l.route != "local" && !l.node.desktop && heartbeats%2 == 0 && len(l.sent) == 0 && len(l.received) == 0 {
+				go l.node.preferLocal(l)
+			}
 			l.mu.Unlock()
 			f = frame{kind: ping}
 		}
 		l.conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
-		if writeFrame(l.conn, f) != nil {
+		if fw.write(l.conn, f) != nil {
 			return
+		}
+		if f.kind == response {
+			l.queuedBytes.Add(-int64(len(f.body)))
 		}
 	}
 }

@@ -82,12 +82,7 @@ func localRelay(t *testing.T) (*monitor, webrtc.ICEServer) {
 func worker(t *testing.T, server *webrtc.ICEServer) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	deferOnError := true
-	defer func() {
-		if deferOnError {
-			cancel()
-		}
-	}()
+	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, "node", "test/server.mjs")
 	cmd.Dir = "../../signaling"
 	in, err := cmd.StdinPipe()
@@ -102,8 +97,12 @@ func worker(t *testing.T, server *webrtc.ICEServer) string {
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { in.Close(); cmd.Wait(); cancel() })
-	deferOnError = false
+	t.Cleanup(func() {
+		in.Close()
+		if err := cmd.Wait(); err != nil {
+			t.Error("Worker did not exit cleanly", err)
+		}
+	})
 	if err = json.NewEncoder(in).Encode(server); err != nil {
 		t.Fatal(err)
 	}
@@ -293,12 +292,14 @@ func TestDataChannels(t *testing.T) {
 	}
 }
 
-func TestMeteredRelayRefused(t *testing.T) {
+func TestFreeWorkerRelay(t *testing.T) {
 	cfg := config{loopback: true, url: worker(t, nil), blockDirect: true, directTimeout: time.Second}
 	h, g, secret := startPair(t, cfg)
-	if _, err := g.DialAuthorized(t.Context(), h.Endpoint(), secret); err == nil {
-		t.Fatal("unprovisioned relay connected")
+	client, server := connectPair(t, h, g, secret)
+	if _, ok := client.(*tunnel); !ok {
+		t.Fatal("expected Worker tunnel")
 	}
+	exerciseTLS(t, client, server)
 	h.Close()
 	if _, err := h.Accept(); !errors.Is(err, net.ErrClosed) {
 		t.Fatal("accept did not close")

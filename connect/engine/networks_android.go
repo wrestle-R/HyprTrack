@@ -2,9 +2,9 @@
 
 package engine
 
+/*
 // Android restricts RTM_GETLINK for app UIDs. Bionic getifaddrs is
 // available on all supported Android API levels and needs no VPN service.
-/*
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>

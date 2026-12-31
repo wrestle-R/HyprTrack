@@ -268,3 +268,27 @@ func BenchmarkResumeAndStop(b *testing.B) {
 		d.Close()
 	}
 }
+
+func TestExpiredNodeNeedsFreshLogin(t *testing.T) {
+	c := controlServer(t)
+	d := startDevice(t, t.Context(), c, true, nil)
+	before := d.login(t, c)
+	n := c.AllNodes()[0]
+	n.KeyExpiry = time.Now().Add(-time.Minute)
+	c.UpdateNode(n)
+	challenge := d.wait(t, true)
+	// testcontrol clones the expiring node for the replacement key,
+	// including its past expiry date. Simulate the new key's lifetime.
+	for _, replacement := range c.AllNodes() {
+		if replacement.Key != n.Key {
+			replacement.KeyExpiry = time.Now().Add(time.Hour)
+			c.UpdateNode(replacement)
+		}
+	}
+	if !c.CompleteAuth(challenge) {
+		t.Fatal("could not approve re-authentication")
+	}
+	if before != d.wait(t, false) {
+		t.Fatal("re-authentication changed the registered endpoint")
+	}
+}

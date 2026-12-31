@@ -2,11 +2,19 @@ name: Android
 on:
   push:
     paths:
-      - '**'
+      - 'app/**'
+      - 'gradle/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'ci/emulator-tests.sh'
       - '.github/workflows/android.yml'
   pull_request:
     paths:
-      - '**'
+      - 'app/**'
+      - 'gradle/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'ci/emulator-tests.sh'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 permissions:

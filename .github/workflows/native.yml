@@ -1,7 +1,7 @@
 name: Connect
 on:
   push:
-    paths: ['connect/**', 'ci/native.sh', '.github/workflows/native.yml']
+    paths: ['connect/**', 'signaling/**', 'ci/native.sh', '.github/workflows/native.yml']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -38,3 +38,19 @@ jobs:
           go test -race ./...
           (cd mesh && go test -race -tags=mesh,ts_omit_logtail,ts_omit_netlog,ts_omit_cachenetmap,ts_omit_portmapper ./...)
           (cd direct && go test -race ./...)
+  signaling:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: connect/direct/go.mod
+          cache-dependency-path: connect/direct/go.sum
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund && npm test && npm run test:peers
+        working-directory: signaling
