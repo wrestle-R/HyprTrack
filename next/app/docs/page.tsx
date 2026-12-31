@@ -1,2 +1,2 @@
 import { redirect } from "next/navigation";
-export default function DocsIndex() { redirect("/docs/getting-started"); }
+export default function DocsIndex() { redirect("/docs/start"); }

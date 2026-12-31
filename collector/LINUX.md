@@ -75,7 +75,15 @@ The default database is `hyprtrack.db` beside the script.
 
 ## Start at login
 
-Use one method. Start the recorder inside the session so it inherits the
+The [installer](https://gethyprtrack.vercel.app/install.sh) with `--autostart`
+starts the recorder now and on subsequent graphical logins. It uses your
+standard Hyprland, Sway or niri config, or the XDG file
+`~/.config/autostart/hyprtrack-recorder.desktop`. No root privileges are
+needed. Check [login and permissions](https://gethyprtrack.vercel.app/docs/collector)
+for removal and bridge setup. See [measured background usage](https://gethyprtrack.vercel.app/docs/performance)
+for the cost of leaving the recorder running.
+
+For manual setup, choose one method. Start the recorder inside the session so it inherits the
 compositor socket. Replace `/home/YOUR_USERNAME` with your actual home path.
 
 **Hyprland** with hyprland.conf

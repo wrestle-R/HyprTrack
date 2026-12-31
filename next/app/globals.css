@@ -561,3 +561,10 @@
   }
 
 }
+
+#download { scroll-margin-top: 5rem; }
+.install-terminal .code-block pre, .doc-section .code-block pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.install-terminal p a { text-decoration: underline; text-underline-offset: .18em; }
+.usage-table { width: 100%; border-collapse: collapse; text-align: left; }
+.usage-table th, .usage-table td { padding: .8em .25em; border-bottom: 1px solid currentColor; font-size: clamp(.82rem, 1.6vw, 1rem); }
+.usage-table td { font-variant-numeric: tabular-nums; }

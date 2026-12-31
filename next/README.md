@@ -2,7 +2,7 @@
 
 The public feature showcase and handbook for HyprTrack Desktop. Built with
 Next.js 16, React, TypeScript, and plain CSS. Deployed on Vercel as the
-`hyprtrack` project at [hyprtrack-delta.vercel.app](https://hyprtrack-delta.vercel.app).
+`hyprtrack` project at [gethyprtrack.vercel.app](https://gethyprtrack.vercel.app).
 This site is independent of the desktop collector and
 never reads a user's activity database.
 
@@ -48,13 +48,13 @@ The Git-connected Vercel project uses repository root directory `next` and
 the Next.js framework preset. The root `.vercelignore` limits CLI uploads to
 website source, excluding desktop files, local environments, and build output.
 Node.js 24 is recommended. No
-secrets are needed by the website. The canonical URL uses
-`VERCEL_PROJECT_PRODUCTION_URL` on Vercel, or `NEXT_PUBLIC_SITE_URL` when
-explicitly configured.
+secrets are needed by the website. The canonical URL is https://gethyprtrack.vercel.app.
 
 `lib/site.ts` is the source of truth for the desktop version, release links,
 install command, handbook chapters, and palette colors. Update it with a
-new desktop release, and review the release page and corresponding docs.
+new desktop release. Update the asset URL and verified SHA-256 in
+`public/install.sh` together. Run `python3 tests/installer.py` in a normal user
+session, then review the release page and corresponding docs.
 
 ## Design and assets
 

@@ -1,40 +1,19 @@
 # HyprTrack
 
-Local screen-time and internet usage tracking for Linux.
-See where your time goes, which apps use your connection, and how your focus changes through the day. Activity history stays on your machine in SQLite. No account required.
+![HyprTrack dashboard with sample activity](assets/dashboard.png)
 
-[Download](https://github.com/wrestle-R/HyprTrack/releases/latest) · [Website](https://hyprtrack-delta.vercel.app) · [Handbook](https://hyprtrack-delta.vercel.app/docs)
+I built this dashboard because I'd spend all day on my laptop and still have no idea what I spent all that time doing.
 
-![HyprTrack dashboard in dark mode](tauri/public/dark_screenshot.png)
+It's called **Hypr**Track because it was only supposed to work on Hyprland. Now I'm trying to package it properly for every Linux distro, and the name's stuck. I'm not creative enough to come up with a better one and I don't care enough to try.
 
-Track application usage and window titles, browse activity sessions, and check download and upload totals in Dataflow. A built-in Pomodoro timer helps with focus blocks. Six colour palettes support light, dark, and system appearance.
+## Install on Linux
 
-## Widgets
-
-Today's usage, daily average, internet totals, and live network speed in the Hyprland sidebar.
-
-<img src="assets/widgets.png" alt="HyprTrack sidebar widget with usage totals, live network speed and a seven-day chart, above to-do and music widgets" width="380" />
-
-The screenshot uses generic data. This optional [end-4 sidebar integration](https://github.com/wrestle-R/Linux/tree/main/End-4/sidebar) is maintained separately from the desktop app.
-
-## Pomodoro
-
-![HyprTrack's Pomodoro timer](tauri/public/pomodoro_screenshot.png)
-
-## Get started
-
-Run the x86_64 AppImage once on a glibc Linux desktop with GTK 3 and WebKitGTK 4.1. Install Python 3.10+ and the [integration for your desktop](collector/LINUX.md). Existing Hyprland users can keep their startup command and restart the collector after upgrading.
+Run this in a desktop terminal. It installs the dashboard and starts the recorder now and at login. App names and window titles stay on your machine. Leave off `-s -- --autostart` if you'd rather start recording yourself.
 
 ```sh
-cd ~/.local/bin/hyprtrack/collector
-./hyprtrack-monitor.py --diagnose
-./hyprtrack-monitor.py
+curl -fsSL https://gethyprtrack.vercel.app/install.sh | bash -s -- --autostart
 ```
 
-Hyprland, Sway and niri use their own sockets. X11 needs Python Xlib. Other compatible wlroots sessions use wlrctl. GNOME and Plasma on Wayland need the optional bridges. The diagnostic checks focus without saving a window title. A desktop that hides focus cannot provide screen time.
+You'll need x86_64 Linux with glibc, GTK 3, WebKitGTK 4.1 and Python 3.10+. GNOME and Plasma on Wayland need a [desktop bridge](collector/LINUX.md). Mac builds are still in testing.
 
-For optional Dataflow capture, install NetHogs with TCP and UDP support, ACL tools and setcap. Read [the setup script](collector/setup-network.sh) before running `sudo bash ~/.local/bin/hyprtrack/collector/setup-network.sh "$USER"`. It gives a private NetHogs copy elevated capture permissions for your user.
-
-Settings → History lets you keep everything or limit retention. Smart storage keeps three calendar months of screen-time detail, 30 days of network detail and daily totals indefinitely. Privacy mode also deletes older summaries. See the [handbook](https://hyprtrack-delta.vercel.app/docs) for backups and updates.
-
-[MIT license](LICENSE)
+[Website](https://gethyprtrack.vercel.app) · [Setup and permissions](https://gethyprtrack.vercel.app/docs/collector) · [Background usage](https://gethyprtrack.vercel.app/docs/performance) · [Release files](https://github.com/wrestle-R/HyprTrack/releases/latest)

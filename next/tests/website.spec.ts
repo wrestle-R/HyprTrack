@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { DOWNLOAD } from "../lib/site";
+import { INSTALL } from "../lib/site";
 
-const chapters = ["getting-started","collector","themes-and-focus","mappings","shortcuts","updating","privacy","troubleshooting"];
+const chapters = ["start","collector","appearance","mappings","shortcuts","updating","privacy","performance","mac","troubleshooting"];
 
 test("home and every handbook chapter render without browser errors", async ({page}) => {
   const errors:string[] = [];
@@ -12,7 +12,8 @@ test("home and every handbook chapter render without browser errors", async ({pa
     expect(response?.status(),path).toBe(200);
     await expect(page.locator("h1")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),path).toBe(true);
-    await expect(page.locator(`a[href="${DOWNLOAD}"]`).first()).toHaveAttribute("href",DOWNLOAD);
+    await expect(page.locator('a[href$=".AppImage"]')).toHaveCount(0);
+    await expect(page.locator('a.header-download')).toHaveAttribute("href","/#download");
   }
   expect(errors).toEqual([]);
 });
@@ -101,14 +102,14 @@ test("screenshot tabs show matching appearances and work from the keyboard",asyn
 
 test("docs search, mobile navigation, and adjacent chapters work",async({page},testInfo) => {
   await page.goto("/docs");
-  await expect(page).toHaveURL(/\/docs\/getting-started$/);
+  await expect(page).toHaveURL(/\/docs\/start$/);
   if (testInfo.project.name === "mobile") await page.getByRole("button",{name:/Chapters/}).click();
   await page.getByRole("searchbox",{name:"Find a chapter"}).fill("collector");
   await expect(page.getByRole("navigation",{name:"Documentation chapters",exact:true}).getByRole("link")).toHaveCount(1);
   await page.getByRole("navigation",{name:"Documentation chapters",exact:true}).getByRole("link",{name:"The collector"}).click();
   await expect(page).toHaveURL(/\/docs\/collector$/);
   await page.getByRole("navigation",{name:"Adjacent documentation chapters"}).getByRole("link",{name:/Next.*Themes/}).click();
-  await expect(page).toHaveURL(/\/docs\/themes-and-focus$/);
+  await expect(page).toHaveURL(/\/docs\/appearance$/);
 });
 
 test("mobile menu closes with Escape and navigation",async({page},testInfo) => {
@@ -120,7 +121,7 @@ test("mobile menu closes with Escape and navigation",async({page},testInfo) => {
   await expect(page.getByRole("button",{name:"Open menu"})).toBeFocused();
   await page.getByRole("button",{name:"Open menu"}).click();
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:"Docs"}).click();
-  await expect(page).toHaveURL(/getting-started$/);
+  await expect(page).toHaveURL(/start$/);
   await expect(page.getByRole("button",{name:"Open menu"})).toBeVisible();
 });
 
@@ -130,8 +131,8 @@ test("install commands copy exactly and remain selectable",async({page,context})
   await page.getByRole("button",{name:"Copy Quick start / Linux x86_64 commands"}).click();
   await expect(page.getByText("Copied",{exact:true})).toBeVisible();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toContain(DOWNLOAD);
-  expect(copied).toContain("chmod +x ~/.local/bin/hyprtrack-desktop.AppImage");
+  expect(copied).toBe(INSTALL);
+  expect(copied).toBe("curl -fsSL https://gethyprtrack.vercel.app/install.sh | bash -s -- --autostart");
 });
 
 test("restricted browser storage does not break interactions",async({page}) => {
@@ -149,7 +150,7 @@ test("unknown chapters return a useful 404 and metadata routes work",async({page
 });
 
 test("key pages and both appearances pass automated accessibility checks",async({page}) => {
-  for (const path of ["/","/docs/getting-started","/docs/shortcuts","/releases"]) {
+  for (const path of ["/","/docs/start","/docs/shortcuts","/releases"]) {
     await page.goto(path);
     const results = await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa"]).analyze();
     expect(results.violations.map(v => ({id:v.id,nodes:v.nodes.map(n => n.target)})),path).toEqual([]);
@@ -198,4 +199,20 @@ test("previews are loaded before switching tabs and reuse their images",async({p
     await expect(page.getByRole("tabpanel").getByRole("img")).toBeVisible();
   }
   expect(imageRequests).toEqual([]);
+});
+
+test("the install link leads to a readable script and old handbook URLs still work", async ({page,request}) => {
+  await page.goto("/");
+  await page.getByRole("link",{name:"Install with curl"}).click();
+  await expect(page).toHaveURL(/#download$/);
+  await expect(page.getByText(INSTALL,{exact:true})).toBeVisible();
+  const script = await request.get("/install.sh");
+  expect(script.ok()).toBe(true);
+  expect(script.headers()["content-type"]).toContain("text/plain");
+  expect(await script.text()).toContain("main \"$@\"");
+  for (const [oldName,name] of [["getting-started","start"],["themes-and-focus","appearance"]]) {
+    const res = await request.get("/docs/"+oldName,{maxRedirects:0});
+    expect(res.status()).toBe(308);
+    expect(res.headers().location).toContain("/docs/"+name);
+  }
 });

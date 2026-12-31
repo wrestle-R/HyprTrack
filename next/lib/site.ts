@@ -1,23 +1,19 @@
 export const VERSION = "2.4.0";
 export const REPO = "https://github.com/wrestle-R/HyprTrack";
 export const RELEASE = `${REPO}/releases/tag/v${VERSION}`;
-export const DOWNLOAD = `${REPO}/releases/download/v${VERSION}/HyprTrack.Desktop_${VERSION}_amd64.AppImage`;
-export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL
-  ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "https://hyprtrack-delta.vercel.app");
-export const INSTALL = `mkdir -p ~/.local/bin
-wget -O ~/.local/bin/hyprtrack-desktop.AppImage \\
-  ${DOWNLOAD}
-chmod +x ~/.local/bin/hyprtrack-desktop.AppImage
-~/.local/bin/hyprtrack-desktop.AppImage`;
+export const SITE_URL = "https://gethyprtrack.vercel.app";
+export const INSTALL = `curl -fsSL ${SITE_URL}/install.sh | bash -s -- --autostart`;
 
 export const DOCS = [
-  { slug: "getting-started", title: "Getting started", description: "From download to your first recorded session." },
+  { slug: "start", title: "Getting started", description: "From download to your first recorded session." },
   { slug: "collector", title: "The collector", description: "A small listener. A continuous record." },
-  { slug: "themes-and-focus", title: "Themes & focus", description: "Make the workspace yours, then settle into a session." },
+  { slug: "appearance", title: "Themes & focus", description: "Make the workspace yours, then settle into a session." },
   { slug: "mappings", title: "App mappings", description: "Give your activity names that make sense to you." },
   { slug: "shortcuts", title: "Keyboard shortcuts", description: "Move around without leaving the keyboard." },
   { slug: "updating", title: "Updating safely", description: "A newer app. The same activity history." },
   { slug: "privacy", title: "Your data", description: "Where it lives, what it contains, and how to inspect it." },
+  { slug: "performance", title: "Background usage", description: "Measured memory and CPU costs, and how to check your own machine." },
+  { slug: "mac", title: "Mac testing", description: "What works in the test build and how to control recording at login." },
   { slug: "troubleshooting", title: "Troubleshooting", description: "A few useful checks when something feels off." },
 ] as const;
 

@@ -2,8 +2,20 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  async redirects() {
+    return [
+      { source: "/docs/getting-started", destination: "/docs/start", permanent: true },
+      { source: "/docs/themes-and-focus", destination: "/docs/appearance", permanent: true },
+    ];
+  },
   async headers() {
     return [{
+      source: "/install.sh",
+      headers: [
+        { key: "Content-Type", value: "text/plain; charset=utf-8" },
+        { key: "Cache-Control", value: "public, max-age=0, must-revalidate" },
+      ],
+    }, {
       source: "/:path*",
       headers: [
         { key: "X-Content-Type-Options", value: "nosniff" },

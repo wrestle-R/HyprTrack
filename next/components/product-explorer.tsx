@@ -43,7 +43,7 @@ export function ProductExplorer() {
         const next = e.key === "Home" ? 0 : e.key === "End" ? 2 : (index + (["ArrowDown","ArrowRight"].includes(e.key) ? 1 : 2)) % 3;
         setIndex(next); buttons.current[next]?.focus();
       }}>{views.map((view,i) => <button key={view.title} ref={el => { buttons.current[i] = el; }} id={`product-tab-${i}`} role="tab" aria-selected={index === i} aria-controls="product-panel" tabIndex={index === i ? 0 : -1} onClick={() => setIndex(i)} className={index === i ? "selected" : ""}><span className="mono">0{i+1}</span><span>{view.title}</span><Arrow /></button>)}</div>
-      <p aria-live="polite">{views[index].description}</p><Link href="/docs/getting-started" className="text-link">Take a closer look <Arrow /></Link>
+      <p aria-live="polite">{views[index].description}</p><Link href="/docs/start" className="text-link">Take a closer look <Arrow /></Link>
     </div>
   </div>;
 }
