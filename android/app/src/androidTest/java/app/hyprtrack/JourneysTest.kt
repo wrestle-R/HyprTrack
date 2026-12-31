@@ -17,6 +17,8 @@ import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
+import android.view.View
+import android.widget.DatePicker
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import android.widget.TextView
@@ -29,6 +31,12 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.UiController
+import androidx.test.espresso.ViewAction
+import androidx.test.espresso.action.ViewActions
+import androidx.test.espresso.matcher.RootMatchers
+import androidx.test.espresso.matcher.ViewMatchers
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -272,6 +280,20 @@ class JourneysTest {
         tap("Apps")
     }
 
+    private fun editDate(field: String, date: LocalDate) {
+        dialog(field)
+        val picker = ViewMatchers.isAssignableFrom(DatePicker::class.java)
+        onView(picker).inRoot(RootMatchers.isDialog()).perform(object : ViewAction {
+            override fun getDescription() = "Choose a date in Android's calendar"
+            override fun getConstraints() = picker
+            override fun perform(uiController: UiController, view: View) {
+                (view as DatePicker).updateDate(date.year, date.monthValue - 1, date.dayOfMonth)
+                uiController.loopMainThreadUntilIdle()
+            }
+        })
+        onView(ViewMatchers.withId(android.R.id.button1)).inRoot(RootMatchers.isDialog()).perform(ViewActions.click())
+    }
+
     @Test fun importedReportAndLimits() {
         reset()
         usageAccess(true)
@@ -294,10 +316,18 @@ class JourneysTest {
         chooseRange("Last 7 days")
         icon("Choose date range")
         dialog("Custom date range")
+        val today = app.state.value.today
+        val separateDates = exists(hasText("From") and hasAnyAncestor(isDialog()))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S_V2) assertTrue(separateDates)
+        val start = today.minusDays(if (separateDates) 8 else 6)
+        val end = if (separateDates) today.minusDays(1) else today
+        if (separateDates) {
+            editDate("From", start)
+            editDate("Through", end)
+        }
         dialog("Apply dates")
         find(hasContentDescription("Choose date range")).assertTextContains("Custom")
-        val today = app.state.value.today
-        assertEquals("${today.minusDays(6)}/$today", app.prefs.getString("range", null))
+        assertEquals("$start/$end", app.prefs.getString("range", null))
         chooseRange("Last 7 days")
         find(hasContentDescription("Screen time by day"))
             .performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }

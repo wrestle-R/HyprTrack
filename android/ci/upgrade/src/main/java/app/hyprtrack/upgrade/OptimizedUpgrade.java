@@ -3,6 +3,7 @@ package app.hyprtrack.upgrade;
 import android.app.Activity;
 import android.app.AppOpsManager;
 import android.app.Instrumentation;
+import android.app.KeyguardManager;
 import android.app.UiAutomation;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
@@ -12,6 +13,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.os.Debug;
+import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
@@ -89,17 +91,22 @@ public final class OptimizedUpgrade extends Instrumentation {
         require(home != null, "No launcher activity");
         Activity activity = startActivitySync(home);
         long deadline = SystemClock.elapsedRealtime() + 20_000;
-        boolean visible = false;
+        boolean target = false, dataflow = false, settingsTab = false;
         while (SystemClock.elapsedRealtime() < deadline) {
             AccessibilityNodeInfo root = reader.getRootInActiveWindow();
-            if (root != null && root.getPackageName() != null && pkg.contentEquals(root.getPackageName()) &&
-                    shows(root, "Dataflow") && shows(root, "Settings")) {
-                visible = true;
-                break;
-            }
+            target = root != null && root.getPackageName() != null && pkg.contentEquals(root.getPackageName());
+            dataflow = target && shows(root, "Dataflow");
+            settingsTab = target && shows(root, "Settings");
+            if (dataflow && settingsTab) break;
             SystemClock.sleep(150);
         }
-        require(visible && !activity.isFinishing(), "Optimized dashboard did not appear");
+        // Record only display and assertion flags. Never dump the contents of
+        // the dashboard or any other window into a diagnostic log.
+        require(dataflow && settingsTab && !activity.isFinishing(), "Optimized dashboard did not appear" +
+                " interactive=" + app.getSystemService(PowerManager.class).isInteractive() +
+                " locked=" + app.getSystemService(KeyguardManager.class).isKeyguardLocked() +
+                " focused=" + activity.hasWindowFocus() + " target=" + target +
+                " dataflow=" + dataflow + " settings=" + settingsTab);
         JobInfo job = app.getSystemService(JobScheduler.class).getPendingJob(104);
         require(job != null && job.isPersisted(), "Missing background refresh after update");
 

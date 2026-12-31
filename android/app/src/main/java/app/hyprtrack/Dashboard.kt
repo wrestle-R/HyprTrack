@@ -1,5 +1,6 @@
 package app.hyprtrack
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -301,9 +302,11 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
     val close = { choosing = false }
     val apply: (String) -> Unit = { close(); select(it) }
     var custom by rememberSaveable { mutableStateOf(false) }
-    // Keep a single window and accessibility focus chain while switching from
-    // the preset list to a calendar. The calendar alone needs the full width.
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = !custom || compact)) {
+    // The scrolling Material range calendar stalls on Android 11 and 12.
+    // Use Android's single-date picker for each endpoint on older phones.
+    // Narrow windows also need those controls so all seven columns fit.
+    val separateDates = compact || Build.VERSION.SDK_INT < Build.VERSION_CODES.S_V2
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = !custom || separateDates)) {
         when {
             !custom -> DatePanel("Date range", close) {
                 rangeOptions.forEach { option ->
@@ -318,7 +321,7 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
                     }
                 }
             }
-            compact -> CompactDates(range, today, close, apply)
+            separateDates -> CompactDates(range, today, close, apply)
             else -> CustomDates(range, today, close, apply)
         }
     }
