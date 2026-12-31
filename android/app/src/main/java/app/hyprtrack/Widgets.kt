@@ -14,8 +14,6 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.core.os.BundleCompat
@@ -34,7 +32,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -60,17 +61,62 @@ fun duration(ms: Long): String {
 fun clock(ms: Long): String = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
     .format(DateTimeFormatter.ofPattern("h:mm a"))
 
-// Android can clear a provider's RemoteViews without changing its options or data.
-// A running Glance session otherwise has no change to publish for that request.
-private val launcherUpdates by lazy { WidgetKind.entries.associateWith { mutableIntStateOf(0) } }
+// Glance permits only one snapshot composition per widget ID. Keep just the
+// lock between requests, never a cache of bitmaps or app names.
+private val launcherPublication = Mutex()
 
 abstract class HomeWidget : GlanceAppWidgetReceiver() {
     private val kind = WidgetKind.entries.first { it.provider == javaClass }
     override val glanceAppWidget: GlanceAppWidget get() = UsageWidget(kind)
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        launcherUpdates.getValue(kind).intValue++
+        if (BuildConfig.DEBUG) android.util.Log.i("HTWidgetHost", "Update count=" + appWidgetIds.size)
         super.onUpdate(context, appWidgetManager, appWidgetIds)
+        val app = context.tracker
+        // Cold starts need Glance's worker to load the phone history. With a
+        // live reading Android may have discarded a placement while Glance
+        // still considers its unchanged composition current. Fulfil that
+        // explicit launcher request independently of the running session.
+        if (!app.widgetState.value.ready) return
+        app.scope.launch {
+            val glance = GlanceAppWidgetManager(app)
+            for (id in appWidgetIds) {
+                try {
+                    launcherPublication.withLock {
+                        withTimeoutOrNull(4_000) {
+                            publishCurrent(app, appWidgetManager, glance, id)
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    // The normal Glance update is still scheduled. Launchers can
+                    // remove a placement at any point during composition.
+                    android.util.Log.w("GlanceAppWidget", "Launcher update interrupted: " + e.javaClass.simpleName)
+                }
+            }
+        }
+    }
+
+    private suspend fun publishCurrent(
+        app: Tracker, manager: AppWidgetManager, glance: GlanceAppWidgetManager, id: Int
+    ) {
+        if (WidgetKind.find(app, id) != kind) return
+        val placement = glance.getGlanceIdBy(id)
+        val options = manager.getAppWidgetOptions(id)
+        val original = app.widgetState.value
+        val look = app.widgetLook(id)
+        val sizes = glance.getAppWidgetSizes(placement)
+        val views = glanceAppWidget.compose(app, placement, options)
+        // An old render must never overwrite an edit, a new
+        // reading or a switch to a lock screen host.
+        if (WidgetKind.find(app, id) != kind || app.widgetLook(id) != look ||
+            glance.getAppWidgetSizes(placement) != sizes) return
+        val host = AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY
+        if (manager.getAppWidgetOptions(id).getInt(host) != options.getInt(host) ||
+            app.widgetState.value !== original) return
+        manager.updateAppWidget(id, views)
+        if (BuildConfig.DEBUG) android.util.Log.i("HTWidgetHost", "Published id=$id")
     }
 
     override fun onEnabled(context: Context) {
@@ -186,10 +232,7 @@ internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
                 val h = size.height.value.takeIf { it > 0 } ?: 152f
                 app.widgetViews(number, reading, look, settings, icons, w, h, alternatives)
             }
-            // Reattach the cached layout on a launcher request without redrawing its bitmap.
-            key(launcherUpdates.getValue(kind).intValue) {
-                AndroidRemoteViews(views, GlanceModifier.fillMaxSize().appWidgetBackground())
-            }
+            AndroidRemoteViews(views, GlanceModifier.fillMaxSize().appWidgetBackground())
         }
     }
 }

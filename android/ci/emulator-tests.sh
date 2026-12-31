@@ -55,8 +55,9 @@ grep -q '^kind=mixed ' evidence/widgets/measurements.txt || failed=1
 run_test WidgetHostTest || failed=1
 # Capture the two widget checks before later journeys rotate the log buffer.
 adb logcat -d -v raw -s HTMetrics:I | tr -d '\r' |
-    grep -Ex 'widget_republished=2|widget_provider_reset=2 hidden=1' |
+    grep -Ex 'widget_restore_cycles=3|widget_republished=2|widget_provider_reset=2 hidden=1' |
     tee evidence/widget-host.txt || failed=1
+grep -Fxq 'widget_restore_cycles=3' evidence/widget-host.txt || failed=1
 grep -Fxq 'widget_republished=2' evidence/widget-host.txt || failed=1
 if [[ "$api" == 32 ]]; then
     grep -Fxq 'widget_provider_reset=2 hidden=1' evidence/widget-host.txt || failed=1
