@@ -10,6 +10,22 @@ Times use absolute milliseconds with exclusive ends. Midnight splits a session. 
 
 [NetworkStatsManager](https://developer.android.com/reference/android/app/usage/NetworkStatsManager) supplies historical Wi-Fi and mobile counters, including background transfers. Android may group apps by UID, delay counts or withhold a network. Totals can differ from your carrier’s bill. Dataflow never inspects packets or installs a VPN.
 
+## Home screen widgets
+
+Open **Settings → Widgets** or use **Add widget** below a report. Pick a size to preview, choose Detailed or Simple, then adjust the theme and background opacity. Confirm placement in your launcher. If your launcher only lets you add widgets from the home screen, touch and hold an empty space and choose **Widgets → HyprTrack**.
+
+Touch and hold a placed widget to resize it. What fits depends on your launcher’s grid and padding. To change one copy, use the launcher’s edit action or return to **Settings → Widgets** and select that copy. Cancel leaves the previous design in place.
+
+- **Screen time** shows today’s total. Taller layouts add the hourly chart.
+- **Daily goal** shows how much of the target you’ve used. Tap it to set the target.
+- **Top apps** lists the apps you used most today. A removed app can appear with its initial.
+- **Last 7 days** includes today. Only days with readings count toward the average.
+- **Pickups** shows the events Android reports. Screen unlocks are a separate count.
+- **Data today** uses Android’s historical network counters. A missing transport stays unavailable.
+- **Focus** appears when enabled in **Settings → Focus and wellbeing**. The play control starts your last duration. Tap the time to open Focus.
+
+These widgets show only this phone’s readings, even when the app is displaying your desktop. A launcher can see the widget content you place on your home screen. The system picker uses example data. Widgets don’t request lock screen placement. If Android reports a lock screen host, HyprTrack hides the reading.
+
 ## What runs with the window closed
 
 Usage Access is needed to import screen time and system data counters. Notification permission is for reminders. Optional notification access counts incoming notifications by package when enabled separately. It does not retain notification text. Camera access is for QR scanning. Connect uses the internet permission for local sockets and the selected remote method. Standalone tracking needs no account or internet.

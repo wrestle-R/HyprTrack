@@ -10,9 +10,12 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
+import android.view.View
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withSave
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.PI
@@ -37,6 +40,7 @@ internal class WidgetArt(
 ) {
     private val colors = hyprScheme(context, if (look.theme == "app") settings.theme else look.theme,
         context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+    private val rtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
     private val paper = colors.surface.toArgb()
     private val ink = colors.onSurface.toArgb()
     private val muted = colors.onSurfaceVariant.toArgb()
@@ -56,7 +60,7 @@ internal class WidgetArt(
         val h = height.coerceIn(32f, 1200f)
         val maxPixels = 760_000f / alternatives.coerceAtLeast(1)
         val d = min(density, sqrt(maxPixels / (w * h)))
-        val out = Bitmap.createBitmap((w * d).roundToInt().coerceAtLeast(1),
+        val out = createBitmap((w * d).roundToInt().coerceAtLeast(1),
             (h * d).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         Canvas(out).apply {
             scale(out.width / w, out.height / h)
@@ -106,15 +110,25 @@ internal class WidgetArt(
         fill(color)
         paint.typeface = font
         paint.textSize = size
+        paint.textScaleX = 1f
         paint.letterSpacing = if (font == display) -.022f else 0f
         paint.textAlign = align
         if (shrink) {
-            val need = paint.measureText(value)
-            if (need > width) paint.textSize = max(min(10f, size), size * width / need * .99f)
+            // Bitmap-backed launcher canvases can round glyph advances differently
+            // after a font-size change. Measure the fitted run before deciding it fits.
+            repeat(2) {
+                val need = paint.measureText(value)
+                if (need > width) paint.textSize = max(min(10f, size), paint.textSize * width / need * .975f)
+            }
         }
-        val str = if (paint.measureText(value) > width)
+        // Keep the unit with a numeric value, even for the smallest grid at 200% font scale.
+        val measured = paint.measureText(value)
+        val numeric = font == display && value.any { it.isDigit() }
+        if (numeric && measured > width) paint.textScaleX = width / measured
+        val str = if (!numeric && measured > width)
             TextUtils.ellipsize(value, paint, width, TextUtils.TruncateAt.END).toString() else value
         drawText(str, x, y - (paint.ascent() + paint.descent()) / 2f, paint)
+        paint.textScaleX = 1f
     }
 
     private fun Canvas.center(value: String, x: Float, y: Float, width: Float, size: Float,
@@ -128,47 +142,47 @@ internal class WidgetArt(
     }
 
     private fun Canvas.symbol(x: Float, y: Float, size: Float, color: Int = accent) {
-        save()
-        translate(x - size / 2, y - size / 2)
-        scale(size / 24, size / 24)
-        fun line(a: Int,b: Int,c: Int,d: Int) = stroke(color,a.toFloat(),b.toFloat(),c.toFloat(),d.toFloat(),2.15f)
-        fun circle(cx: Float, cy: Float, r: Float) {
-            paint.color = color
-            paint.strokeWidth = 2.15f
-            paint.style = Paint.Style.STROKE
-            drawCircle(cx, cy, r, paint)
-        }
-        when (kind) {
-            WidgetKind.Screen -> {
-                line(4,3,4,21); line(20,3,20,21); line(1,12,9,12)
-                line(9,12,11,7); line(11,7,14,17); line(14,17,16,12); line(16,12,23,12)
-            }
-            WidgetKind.Goal -> {
-                circle(12f,12f,9f); circle(12f,12f,4f)
-                fill(color); drawCircle(12f,12f,1.2f,paint)
-            }
-            WidgetKind.Apps -> {
-                fill(color)
-                for (i in listOf(3f,13f)) for (j in listOf(3f,13f)) drawRoundRect(i,j,i+8f,j+8f,2.3f,2.3f,paint)
-            }
-            WidgetKind.Week -> {
-                line(4,20,4,14); line(9,20,9,7); line(14,20,14,11); line(19,20,19,3)
-            }
-            WidgetKind.Pickups -> {
-                circle(12f,18f,.5f)
+        withSave {
+            translate(x - size / 2, y - size / 2)
+            scale(size / 24, size / 24)
+            fun line(a: Int,b: Int,c: Int,d: Int) = stroke(color,a.toFloat(),b.toFloat(),c.toFloat(),d.toFloat(),2.15f)
+            fun circle(cx: Float, cy: Float, r: Float) {
+                paint.color = color
+                paint.strokeWidth = 2.15f
                 paint.style = Paint.Style.STROKE
-                drawRoundRect(5.5f,2f,18.5f,22f,3f,3f,paint)
-                line(10,5,14,5)
+                drawCircle(cx, cy, r, paint)
             }
-            WidgetKind.Network -> {
-                line(7,3,7,20); line(3,16,7,20); line(7,20,11,16)
-                line(17,21,17,4); line(13,8,17,4); line(17,4,21,8)
-            }
-            WidgetKind.Focus -> {
-                circle(12f,13.5f,8f); line(12,13,15,10); line(10,2,14,2)
+            when (kind) {
+                WidgetKind.Screen -> {
+                    line(4,3,4,21); line(20,3,20,21); line(1,12,9,12)
+                    line(9,12,11,7); line(11,7,14,17); line(14,17,16,12); line(16,12,23,12)
+                }
+                WidgetKind.Goal -> {
+                    circle(12f,12f,9f); circle(12f,12f,4f)
+                    fill(color); drawCircle(12f,12f,1.2f,paint)
+                }
+                WidgetKind.Apps -> {
+                    fill(color)
+                    for (i in listOf(3f,13f)) for (j in listOf(3f,13f)) drawRoundRect(i,j,i+8f,j+8f,2.3f,2.3f,paint)
+                }
+                WidgetKind.Week -> {
+                    line(4,20,4,14); line(9,20,9,7); line(14,20,14,11); line(19,20,19,3)
+                }
+                WidgetKind.Pickups -> {
+                    circle(12f,18f,.5f)
+                    paint.style = Paint.Style.STROKE
+                    drawRoundRect(5.5f,2f,18.5f,22f,3f,3f,paint)
+                    line(10,5,14,5)
+                }
+                WidgetKind.Network -> {
+                    line(7,3,7,20); line(3,16,7,20); line(7,20,11,16)
+                    line(17,21,17,4); line(13,8,17,4); line(17,4,21,8)
+                }
+                WidgetKind.Focus -> {
+                    circle(12f,13.5f,8f); line(12,13,15,10); line(10,2,14,2)
+                }
             }
         }
-        restore()
     }
 
     private val labelSize get() = min(18f, 13f * scale)
@@ -274,6 +288,18 @@ internal class WidgetArt(
     private fun Canvas.summary(a: RectF, centered: Boolean) {
         val h = a.height()
         val second = if (data.stale) "Last " + data.stamp else data.detail
+        if (!centered && a.width() >= 208f && a.width() >= h * 1.85f && second.isNotBlank()) {
+            val split = a.left + a.width() * .53f
+            val left = RectF(a.left, a.top, split - 8f, a.bottom)
+            val size = min(44f * scale, max(14f, (h - labelSize - 7f) * .78f))
+            header(left,a.centerY() - size*.55f, showTime = false)
+            text(data.value,left.left,a.centerY()+labelSize*.70f,left.width(),size,ink,display)
+            val last = data.footer.takeIf { it.isNotBlank() && it != second }
+            val dy = if (last != null) min(h*.20f,noteSize*.83f) else 0f
+            text(second,a.right,a.centerY()-dy,a.right-split,noteSize,muted,bold,Paint.Align.RIGHT)
+            if (last != null) text(last,a.right,a.centerY()+dy,a.right-split,noteSize,muted,body,Paint.Align.RIGHT)
+            return
+        }
         val extra = second.isNotBlank() && h >= labelSize + noteSize + 43f
         val footer = extra && data.footer.isNotEmpty() && data.footer != second && h >= labelSize + noteSize * 2 + 80
         val label = if (data.title.isBlank()) 0f else labelSize + 8f
@@ -288,7 +314,8 @@ internal class WidgetArt(
         if (extra) text(second, x, y + size * .6f + noteSize * .8f, a.width(), noteSize, muted, bold, align)
         if (footer) text(data.footer, x, y + size * .6f + noteSize * 2.1f + 3, a.width(), noteSize, muted, body, align)
     }
-private fun Canvas.history(a: RectF) {
+
+    private fun Canvas.history(a: RectF) {
         val weekly = kind == WidgetKind.Week
         val side = a.width() >= 218f && a.width() >= a.height() * 2.20f
         if (side) {
@@ -384,7 +411,7 @@ private fun Canvas.history(a: RectF) {
         val side = a.width() >= a.height() * 1.48f && a.width() >= 161f
         val r = if (side) min(a.height()*.46f, a.width()*.214f) else
             min(a.width() * .455f, (a.height() - noteSize - 5f) * .484f)
-        if (r < 25f) { summary(a,false); return }
+        if (r < 19f) { summary(a,false); return }
         val cx = if (side) a.right - r - 1f else a.centerX()
         val cy = if (side) a.centerY() else a.top + r + (a.height() - r*2 - noteSize - 5f) * .4f
         val weight = (r * .18f).coerceIn(4.5f, 14f)
@@ -420,8 +447,9 @@ private fun Canvas.history(a: RectF) {
         val labelsSideBySide = !split && a.width() >= 216f * min(scale,1.28f)
         val gap = min(13f, a.height() * .07f)
         val row = noteSize + 6f
-        val both = a.height() > 162f && a.width() >= 202f
-        val reserve = if (both) row + 4f else 0f
+        val both = a.height() > 162f && !split
+        val stacked = a.width() < 198f
+        val reserve = if (both) row * (if (stacked) 2 else 1) + 5f else 0f
         val details = if (split) RectF(a.left + a.width() * .49f, a.top, a.right, a.bottom) else
             RectF(a.left, a.bottom - (if (labelsSideBySide) row else row*2) - reserve - gap - 9f, a.right, a.bottom)
         val heading = if (split) RectF(a.left, a.top, details.left-10f,a.bottom) else
@@ -452,8 +480,11 @@ private fun Canvas.history(a: RectF) {
             text(entry,x+13f,y,span-15f,noteSize,ink,bold)
         }
         if (both) {
-            text(data.labels[0],a.left,a.bottom - noteSize/2f,a.width()*.49f,noteSize,muted)
-            text(data.labels[1],a.right,a.bottom - noteSize/2f,a.width()*.49f,noteSize,muted,body,Paint.Align.RIGHT)
+            val space = if (stacked) a.width() else a.width() * .49f
+            val line = a.bottom - noteSize/2f
+            text(data.labels[0], a.left, line - if (stacked) row else 0f, space,noteSize,muted)
+            text(data.labels[1], if (stacked) a.left else a.right, line,space,noteSize,muted,body,
+                if (stacked) Paint.Align.LEFT else Paint.Align.RIGHT)
         }
     }
 private fun Canvas.badge(app: WidgetApp, x: Float, y: Float, size: Float, index: Int) {
@@ -466,11 +497,11 @@ private fun Canvas.badge(app: WidgetApp, x: Float, y: Float, size: Float, index:
             val initial = app.label.take(Character.charCount(app.label.codePointAt(0))).uppercase()
             center(initial,x,y,size*.84f,size*.57f,color)
         } else {
-            save()
-            clipPath(Path().apply { addCircle(x,y,radius,Path.Direction.CW) })
-            fill(ink)
-            drawBitmap(icon,null,RectF(x-radius,y-radius,x+radius,y+radius),paint)
-            restore()
+            withSave {
+                clipPath(Path().apply { addCircle(x,y,radius,Path.Direction.CW) })
+                fill(ink)
+                drawBitmap(icon,null,RectF(x-radius,y-radius,x+radius,y+radius),paint)
+            }
         }
     }
 
@@ -520,7 +551,7 @@ private fun Canvas.badge(app: WidgetApp, x: Float, y: Float, size: Float, index:
         val play = canStart(w,h)
         if (play) {
             // The native play target occupies the last 60dp. Keep the report tap separate.
-            val center = w-36f
+            val center = if (rtl) 36f else w - 36f
             val y = h/2
             fill(accent)
             drawCircle(center,y,21f,paint)
@@ -528,10 +559,17 @@ private fun Canvas.badge(app: WidgetApp, x: Float, y: Float, size: Float, index:
             drawPath(Path().apply {
                 moveTo(center-5f,y-8f); lineTo(center+8f,y); lineTo(center-5f,y+8f); close()
             },paint)
-            val left = RectF(a.left, a.top, center-29f, a.bottom)
-            if (!look.plain && a.height() >= 96f && left.width() >= 100f) {
-                val dial = min(left.height()*.42f, left.width()*.44f)
-                val cx = left.centerX()
+            val labelArea = if (rtl) RectF(center + 29f, a.top, a.right, a.bottom)
+                else RectF(a.left, a.top, center - 29f, a.bottom)
+            if (labelArea.width() < 100f && a.height() >= 86f) {
+                // Both supporting lines span the full square, clear of the centered play button.
+                val offset = min(a.height() / 2f - noteSize * .6f, 54f)
+                header(a, y - offset, centered = true)
+                center(data.value,labelArea.centerX(),y,labelArea.width(), min(36f*scale, labelArea.width()*.48f))
+                center(data.detail,a.centerX(),y+offset,a.width(),noteSize,muted,bold)
+            } else if (!look.plain && a.height() >= 96f && labelArea.width() >= 100f) {
+                val dial = min(labelArea.height()*.42f, labelArea.width()*.44f)
+                val cx = labelArea.centerX()
                 repeat(60) { i ->
                     val angle = i * PI / 30.0
                     val outer = dial
@@ -543,7 +581,7 @@ private fun Canvas.badge(app: WidgetApp, x: Float, y: Float, size: Float, index:
                 }
                 center("Focus",cx,y - dial*.29f,dial*1.24f,min(noteSize,dial*.28f),muted,bold)
                 center(data.value,cx,y+dial*.145f,dial*1.35f,dial*.54f)
-            } else summary(left,false)
+            } else summary(labelArea,false)
         } else if (!look.plain && a.width() >= 192f && a.height() >= 72f && data.end > 0) {
             val r = min(a.width()*.18f,a.height()*.43f)
             val x = a.right - r

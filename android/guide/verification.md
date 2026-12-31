@@ -16,7 +16,7 @@ The signed build measurements use process CPU ticks from the Android emulator an
 
 ## Android 1.1.0 test builds
 
-These results were collected before moving the app back under `android/` on December 31, 2026. The tests used synthetic activity. The APK had no public release. See the [Android workflow](../../.github/workflows/android.yml) for current results.
+The Android 1.1.0 test builds use synthetic activity and have no public release. See the [Android workflow](../../.github/workflows/android.yml) for current results.
 
 On an Android 15 x86_64 emulator the first signed candidate upgraded 1.0 in place, with an identical certificate and a matching installed APK checksum. At the welcome screen the process used 0.10 seconds of CPU over 60.08 seconds, ending at 34.9 MiB PSS. In the background it used 0.09 seconds over 60.12 seconds, ending at 34.2 MiB. Those samples do not measure battery drain or a day of tracking.
 
@@ -24,12 +24,14 @@ On an Android 15 x86_64 emulator the first signed candidate upgraded 1.0 in plac
 
 The [manual test](../../.github/workflows/android-probe.yml) uses a fresh Android 16 emulator and a Linux companion with its LAN listener disabled. It decodes a synthetic desktop QR image, checks the phone identity, reads reports both ways and verifies revocation. The Linux peer can restrict its ICE candidates to force the encrypted Worker relay. Android runs its ordinary transport in both cases.
 
+The following two runs used commit [ed9d04f](https://github.com/wrestle-R/HyprTrack/commit/ed9d04f64e2c287a7c7e6e383dfd77b2c212c150). Both read the phone report on Linux, retrieved desktop sessions on Android and confirmed revocation.
+
 | Route | Setup including approval | Median | p95 | Android CPU for 21 requests |
 | --- | ---: | ---: | ---: | ---: |
-| WebRTC with public signaling | 5.16 s | 2.54 ms | 5.61 ms | 22 ms |
-| Encrypted Worker fallback | 16.85 s | 50.05 ms | 53.91 ms | 41 ms |
+| [TURN WebRTC](https://github.com/wrestle-R/HyprTrack/actions/runs/52995135429) | 12.14 s | 16.80 ms | 19.81 ms | 44 ms |
+| [Encrypted Worker fallback](https://github.com/wrestle-R/HyprTrack/actions/runs/52995139677) | 17.69 s | 99.76 ms | 104.67 ms | 51 ms |
 
-Each test made 21 warm requests for a 304-byte JSON day report. Both peers ran on the same GitHub runner. WebRTC used a short local network path. The relay carried encrypted bytes via Cloudflare after the direct attempt timed out. These figures exclude real camera scanning and human approval time. Results on a cellular connection can differ substantially.
+Each test made 21 warm requests for a 304-byte day report. Both peers ran on the same GitHub runner and used the public relay infrastructure. Setup excludes camera scanning and time spent waiting for a person to approve pairing. A mobile carrier, different physical devices or a different relay location can change the result.
 
 ### Embedded Tailscale
 

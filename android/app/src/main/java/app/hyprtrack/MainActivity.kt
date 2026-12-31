@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -25,7 +26,7 @@ class MainActivity : ComponentActivity() {
     private val destination = mutableStateOf(TODAY)
     private var updates: Job? = null
     private val widgetPeriod = mutableStateOf<String?>(null)
-    private val entry = mutableStateOf(0)
+    private val entry = mutableIntStateOf(0)
 
     private fun Intent.widgetRange(): String? {
         val kind = WidgetKind.entries.firstOrNull { it.name == getStringExtra("fromWidget") } ?: return null
@@ -41,7 +42,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val model by tracker.state.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
             // A widget tap opens this phone, even if a live desktop report was in front.
-            key(entry.value) {
+            key(entry.intValue) {
                 Dashboard(model, destination.value, widgetPeriod.value) { destination.value = it }
             }
         }
@@ -69,6 +70,6 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         destination.value = intent.entryPage()
         widgetPeriod.value = intent.widgetRange()
-        if (widgetPeriod.value != null) entry.value++
+        if (widgetPeriod.value != null) entry.intValue++
     }
 }

@@ -7,8 +7,8 @@ import android.appwidget.AppWidgetManager.INVALID_APPWIDGET_ID
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -31,6 +31,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.DpSize
+import androidx.core.graphics.withScale
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
@@ -69,14 +73,28 @@ internal fun Context.openWidgetEditor(kind: WidgetKind, id: Int = INVALID_APPWID
     Canvas(modifier.semantics { contentDescription = reading.description }) {
         drawIntoCanvas {
             val canvas = it.nativeCanvas
-            canvas.save()
             // Scale the finished layout to the editor, not the layout breakpoints.
             // A tall preview on a short screen must still show the tall widget.
-            canvas.scale(size.width / width, size.height / height)
-            art.draw(canvas, width.toFloat(), height.toFloat())
-            canvas.restore()
+            canvas.withScale(size.width / width, size.height / height) {
+                art.draw(this, width.toFloat(), height.toFloat())
+            }
         }
     }
+}
+
+// Android 12+ can provide a list of exact host sizes. Older launchers give a
+// portrait and landscape range, normalized by Glance. Avoid guessing a grid size.
+private suspend fun Context.placementSize(id: Int): DpSize? = withContext(Dispatchers.IO) {
+    val manager = GlanceAppWidgetManager(this@placementSize)
+    val options = AppWidgetManager.getInstance(this@placementSize).getAppWidgetOptions(id)
+    val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val width = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH
+        else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+    val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT
+        else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+    manager.getAppWidgetSizes(manager.getGlanceIdBy(id))
+        .filter { it.width.value in 32f..1200f && it.height.value in 32f..1200f }
+        .minByOrNull { kotlin.math.abs(it.width.value - width) + kotlin.math.abs(it.height.value - height) }
 }
 
 /** The launcher owns the ID. Until Save succeeds, back, dismissal and errors change nothing. */
@@ -103,9 +121,9 @@ class WidgetSetupActivity : ComponentActivity() {
         }
         setContent {
             HyprTheme {
-                val initial by produceState<WidgetLook?>(null, id) {
+                val initial by produceState<Pair<WidgetLook,DpSize?>?>(null, id) {
                     try {
-                        value = if (adding) WidgetLook() else widgetLook(id)
+                        value = if (adding) WidgetLook() to null else widgetLook(id) to placementSize(id)
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) {
                         Toast.makeText(this@WidgetSetupActivity,"Couldn't open this widget.",Toast.LENGTH_SHORT).show()
@@ -117,7 +135,7 @@ class WidgetSetupActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize().safeDrawingPadding(),contentAlignment=Alignment.Center) {
                         val look = initial
                         if (look == null) CircularProgressIndicator()
-                        else WidgetEditor(kind,look,!adding,saving,error,
+                        else WidgetEditor(kind,look.first,!adding,saving,error, actualSize = look.second,
                             onCancel = { if (!saving) finish() },
                             onSave = { chosen ->
                                 if (!saving) lifecycleScope.launch {
@@ -156,7 +174,7 @@ class WidgetSetupActivity : ComponentActivity() {
         // The system supplies the new appWidgetId. One explicit, one-shot callback per pin
         // avoids sharing or applying an abandoned draft to the next placement.
         val callback = Intent(this, WidgetActions::class.java).setAction(PINNED)
-            .setData(Uri.parse("hyprtrack://pin/" + UUID.randomUUID()))
+            .setData(("hyprtrack://pin/" + UUID.randomUUID()).toUri())
             .putExtra(KIND,kind.name).putExtra(LOOK,look.encoded())
         val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val pending = PendingIntent.getBroadcast(this,0,callback,PendingIntent.FLAG_ONE_SHOT or mutable)

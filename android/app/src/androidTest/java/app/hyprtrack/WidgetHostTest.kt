@@ -103,6 +103,7 @@ class WidgetHostTest {
                 if (!node.isDisplayed()) node.performScrollTo()
                 node.assertIsDisplayed().assertIsEnabled().performClick()
             }
+            ui.onNodeWithTag("widget-size-current").assertIsSelected()
             if (save) {
                 tap("size-tall")
                 ui.onNodeWithTag("widget-size-tall").assertIsSelected()

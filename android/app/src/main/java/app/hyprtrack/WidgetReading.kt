@@ -20,7 +20,7 @@ internal enum class WidgetKind(
     Week("Last 7 days", "7 days", INSIGHTS, WeekWidget::class.java, 4),
     Pickups("Pickups", "Pickups", INSIGHTS, PickupsWidget::class.java, 2),
     Network("Data today", "Data", FLOW, NetworkWidget::class.java),
-    Focus("Focus", "Focus", FOCUS, FocusWidget::class.java, 2);
+    Focus("Focus", "Focus", FOCUS, FocusWidget::class.java);
 
     fun component(context: Context) = ComponentName(context, provider)
 
@@ -83,17 +83,62 @@ internal data class WidgetReading(
     val open: String = kind.page
 ) {
     val description: String get() = buildList {
-        if (title.isNotBlank()) add(title)
-        if (apps.isEmpty()) add(value)
-        else apps.forEach { add(it.label + " " + it.time) }
-        if (detail.isNotBlank()) add(detail)
-        if (footer.isNotBlank()) add(footer)
-        if (stamp.isNotBlank()) add(if (stale) "Last reading " + stamp else "Updated " + stamp)
-        if (bins.any { it != null && it > 0 }) {
-            val i = bins.indices.maxBy { bins[it] ?: -1L }
-            val amount = bins[i] ?: 0
-            add("Peak " + (labels.getOrNull(i) ?: hourLabel(i)) + ", " +
-                if (kind == WidgetKind.Pickups) "$amount pickups" else duration(amount))
+        if (notice) {
+            if (title.isNotBlank()) add(title)
+            add(value)
+            if (detail.isNotBlank()) add(detail)
+        } else when (kind) {
+            WidgetKind.Screen -> {
+                add("Screen time today, $value")
+                // Without a goal, both visual layouts use the short peak note.
+                if (detail != footer) add(detail)
+            }
+            WidgetKind.Goal -> {
+                add("Daily screen time goal, $value used")
+                add(footer)
+                add(detail)
+            }
+            WidgetKind.Apps -> {
+                add("Top apps by screen time today")
+                apps.forEach { add("${it.label} ${it.time}") }
+            }
+            WidgetKind.Week -> {
+                add("Screen time over the last 7 days, $value")
+                add(detail.replace("daily avg", "daily average"))
+                add(footer)
+            }
+            WidgetKind.Pickups -> {
+                add(if (value == "1") "1 pickup today" else "$value pickups today")
+                if (detail != "Today") add(detail)
+            }
+            WidgetKind.Network -> {
+                add("Data used today, $value")
+                add(detail)
+                when (detail) {
+                    "Wi-Fi only" -> add("Mobile unavailable")
+                    "Mobile only" -> add("Wi-Fi unavailable")
+                    else -> add(footer)
+                }
+                addAll(labels)
+            }
+            WidgetKind.Focus -> {
+                add(if (end > 0) "$title at $value" else "Focus preset, $value")
+                add("$detail today")
+            }
+        }
+        bins.peakIndex()?.let { i ->
+            val amount = requireNotNull(bins[i])
+            val unit = when {
+                kind != WidgetKind.Pickups -> duration(amount)
+                amount == 1L -> "1 pickup"
+                else -> "$amount pickups"
+            }
+            add("Peak ${labels.getOrNull(i) ?: hourLabel(i)}, $unit")
+        }
+        when {
+            stale && stamp == "Refresh" -> add("Last reading may be out of date. Tap to refresh")
+            stale -> add("Last reading $stamp")
+            stamp.isNotBlank() -> add("Updated $stamp")
         }
     }.joinToString(". ")
 }
@@ -101,10 +146,9 @@ internal data class WidgetReading(
 internal fun hourLabel(hour: Int): String = java.time.LocalTime.of(hour, 0)
     .format(DateTimeFormatter.ofPattern("h a"))
 
-private fun List<Long?>.peakNote(): String {
-    val peak = indices.maxByOrNull { this[it] ?: 0 } ?: return ""
-    return if ((this[peak] ?: 0) > 0) "Peak " + hourLabel(peak) else ""
-}
+private fun List<Long?>.peakIndex() = indices.maxByOrNull { this[it] ?: 0L }?.takeIf { (this[it] ?: 0L) > 0 }
+
+private fun List<Long?>.peakNote() = peakIndex()?.let { "Peak " + hourLabel(it) }.orEmpty()
 
 /** Only Tracker.state (phone data) is accepted by widget entry points. No report or bitmap is saved. */
 internal fun readWidget(kind: WidgetKind, s: State, settings: WidgetSettings, hidden: Boolean = false): WidgetReading {
@@ -134,8 +178,9 @@ internal fun readWidget(kind: WidgetKind, s: State, settings: WidgetSettings, hi
     val reading = when (kind) {
         WidgetKind.Screen -> {
             val bins = if (day.detailed) day.hours.mapIndexed { i, v -> v.takeIf { day.includesHour(i) } } else emptyList()
-            WidgetReading(kind, duration(total), detail = if (goal > 0) "Goal " + duration(goal) else bins.peakNote(),
-                footer = bins.peakNote(), bins = bins)
+            val peak = bins.peakNote()
+            WidgetReading(kind, duration(total), detail = if (goal > 0) "Goal " + duration(goal) else peak,
+                footer = peak, bins = bins)
         }
         WidgetKind.Goal -> {
             val ratio = total.toFloat() / goal
@@ -156,13 +201,15 @@ internal fun readWidget(kind: WidgetKind, s: State, settings: WidgetSettings, hi
                 bins = bins, labels = names)
         }
         WidgetKind.Apps -> {
-            val top = day.apps.asSequence().filter { (id, time) ->
+            val eligible = day.apps.filter { (id, time) ->
                 time > 0 && !id.startsWith('#') && !id.startsWith("desktop:") && id !in s.excluded
-            }.sortedByDescending { it.value }.take(7).map { (id, time) ->
-                WidgetApp(id, s.label(id).ifBlank { id }, duration(time), time.toFloat() / total.coerceAtLeast(1))
-            }.toList()
-            if (top.isEmpty()) return status("No apps", "No activity yet")
-            WidgetReading(kind, top.first().time, apps = top)
+            }
+            val phoneTime = eligible.values.sum()
+            val top = eligible.entries.sortedByDescending { it.value }.take(7).map { (id, time) ->
+                WidgetApp(id, s.label(id).ifBlank { id }, duration(time), time.toFloat() / phoneTime)
+            }
+            if (top.isEmpty()) status("No apps", "No activity yet")
+            else WidgetReading(kind, top.first().time, apps = top)
         }
         WidgetKind.Pickups -> {
             val count = day.pickups ?: return status("No count", "Pickups unavailable")

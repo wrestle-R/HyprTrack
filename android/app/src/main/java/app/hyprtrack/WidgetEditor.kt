@@ -13,21 +13,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -84,7 +89,7 @@ private data class WidgetCopy(val id: Int, val look: WidgetLook?)
             }
         }
     }
-    Note(if (canPin) "Widgets show activity on this device. Touch and hold a widget on your home screen to resize it."
+    Note(if (canPin) "Widgets show activity from this device. Touch and hold one on your home screen to resize it."
         else "To add a widget, touch and hold an empty spot on your home screen, then choose Widgets and HyprTrack.")
     Gap(16)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -115,12 +120,13 @@ private data class WidgetCopy(val id: Int, val look: WidgetLook?)
         AddWidgetButton(kind)
     }
     Gap(6)
-    WidgetStage(kind, WidgetLook(), kind.columns * 84 - 16, 152, Modifier.height(180.dp))
+    WidgetStage(kind, WidgetLook(), kind.defaultPreview.bounds, Modifier.height(180.dp))
     copies.forEachIndexed { index, (id, look) ->
         val name = if (copies.size == 1) "Edit widget" else "Edit copy ${index + 1}"
         Row(Modifier.fillMaxWidth().testTag("widget-edit-$id").heightIn(min = 56.dp)
             .clickable(role = Role.Button, onClickLabel = "Edit ${kind.label} widget") { edit(id) }
-            .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.titleMedium)
                 Note(if (look == null) "Appearance unavailable" else
@@ -132,7 +138,7 @@ private data class WidgetCopy(val id: Int, val look: WidgetLook?)
 }
 
 // A two-tone backdrop makes changes to the widget's background opacity visible.
-@Composable private fun WidgetStage(kind: WidgetKind, look: WidgetLook, width: Int, height: Int, modifier: Modifier) {
+@Composable private fun WidgetStage(kind: WidgetKind, look: WidgetLook, bounds: DpSize, modifier: Modifier) {
     val palette = MaterialTheme.colorScheme
     val backdrop = palette.surfaceContainerHigh
     val warm = lerp(backdrop, palette.primary, .22f)
@@ -142,94 +148,154 @@ private data class WidgetCopy(val id: Int, val look: WidgetLook?)
         drawCircle(warm, size.width * .55f, Offset(size.width * .12f, size.height * 1.2f))
         drawCircle(cool, size.width * .46f, Offset(size.width, 0f))
     }.padding(14.dp), contentAlignment = Alignment.Center) {
-        WidgetPreview(kind, look, width, height, Modifier.sizeIn(maxWidth = width.dp, maxHeight = height.dp)
-            .aspectRatio(width.toFloat() / height))
+        WidgetPreview(kind, look, bounds.width.value.roundToInt(), bounds.height.value.roundToInt(),
+            Modifier.sizeIn(maxWidth = bounds.width, maxHeight = bounds.height)
+                .aspectRatio(bounds.width / bounds.height))
     }
 }
 
-private enum class PreviewSize(val width: Int, val height: Int, val label: String) {
-    Small(68, 68, "1 by 1"), Square(152, 152, "2 by 2"), Slim(320, 68, "4 by 1"),
-    Wide(320, 152, "4 by 2"), Tall(144, 218, "2 by 3")
+private enum class PreviewSize(
+    val columns: Int, val rows: Int,
+    val bounds: DpSize = DpSize((columns * 84 - 16).dp, (rows * 84 - 16).dp)
+) {
+    Small(1, 1), Square(2, 2), Standard(3, 2), Wide(4, 2), Slim(4, 1), Tall(2, 3, DpSize(144.dp, 218.dp))
 }
+
+private val WidgetKind.defaultPreview get() = PreviewSize.entries.first { it.columns == columns && it.rows == 2 }
 
 private val lookSaver = Saver<WidgetLook, String>(save = { it.encoded() }, restore = { WidgetLook.decode(it) })
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun WidgetEditor(
     kind: WidgetKind, initial: WidgetLook, editing: Boolean, saving: Boolean, error: String?,
-    onCancel: () -> Unit, onSave: (WidgetLook) -> Unit
+    onCancel: () -> Unit, onSave: (WidgetLook) -> Unit, actualSize: DpSize? = null
 ) {
     var look by rememberSaveable(kind, initial, stateSaver = lookSaver) {
         mutableStateOf(if (initial.theme in widgetThemes) initial else initial.copy(theme = "app"))
     }
-    var size by rememberSaveable(kind) {
-        mutableStateOf(if (kind.columns == 2) PreviewSize.Square else PreviewSize.Wide)
+    val current = actualSize?.takeIf {
+        editing && it != DpSize.Unspecified &&
+            it.width.value in 1f..Float.MAX_VALUE && it.height.value in 1f..Float.MAX_VALUE
     }
+    // A null preset shows the launcher's bounds, which need not match any standard grid.
+    var preset by rememberSaveable(kind) { mutableStateOf<PreviewSize?>(null) }
+    val size = if (current == null) preset ?: kind.defaultPreview else preset
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 18.dp), contentAlignment = Alignment.TopCenter) {
         val split = maxWidth >= 640.dp || (maxWidth > maxHeight && maxWidth >= 536.dp)
-        val previewHeight = (if (split) maxHeight - 132.dp else maxHeight * .31f).coerceIn(170.dp, 246.dp)
+        val keepPreview = !split && maxWidth >= 256.dp && maxHeight >= 560.dp * maxOf(1f, LocalDensity.current.fontScale)
+        val previewHeight = (if (split) maxHeight - 132.dp else maxHeight * .31f).coerceIn(180.dp, 246.dp)
         val preview: @Composable () -> Unit = {
             Gap(14)
-            Title("${kind.label} widget", 23, modifier = Modifier.semantics { heading() })
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Title("${kind.label} widget", 23, modifier = Modifier.align(Alignment.CenterVertically)
+                    .padding(end = 12.dp).semantics { heading() })
+                Text(if (size == null) "Current size" else "${size.columns} × ${size.rows}",
+                    modifier = Modifier.align(Alignment.CenterVertically), color = hint,
+                    style = MaterialTheme.typography.labelLarge)
+            }
             Gap(14)
-            WidgetStage(kind, look, size.width, size.height, Modifier.height(previewHeight).testTag("widget-preview"))
-            Gap(6)
-            PreviewSizes(size) { size = it }
-        }
-        val controls: @Composable () -> Unit = {
-            Gap(16)
-            WidgetControls(look, !saving) { look = it }
-            if (error != null) Note(error, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                color = MaterialTheme.colorScheme.error)
+            WidgetStage(kind, look, size?.bounds ?: requireNotNull(current),
+                Modifier.height(previewHeight).testTag("widget-preview"))
             Gap(8)
-            EditorActions(editing, saving, onCancel) { onSave(look) }
-            Gap(10)
+            PreviewSizes(size, current != null) { preset = it }
+        }
+        val controls: @Composable (Modifier) -> Unit = { modifier ->
+            // Use spare height above the actions. On shorter screens the actions scroll with the form.
+            Column(modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    if (!split && !keepPreview) preview()
+                    Gap(16)
+                    WidgetControls(look, !saving) { look = it }
+                }
+                Column {
+                    Gap(12)
+                    if (error != null) {
+                        Note(error, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            color = MaterialTheme.colorScheme.error)
+                        Gap(8)
+                    }
+                    EditorActions(editing, saving, onCancel) { onSave(look) }
+                    Gap(12)
+                }
+            }
         }
         if (split) {
             Row(Modifier.widthIn(max = 960.dp).fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { preview() }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { controls() }
-            }
-        } else if (maxHeight >= 560.dp && maxWidth >= 256.dp) {
-            Column(Modifier.widthIn(max = 520.dp).fillMaxSize()) {
-                preview()
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { controls() }
+                controls(Modifier.weight(1f))
             }
         } else {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { preview(); controls() }
-        }
-    }
-}
-
-@Composable private fun PreviewSizes(selected: PreviewSize, choose: (PreviewSize) -> Unit) {
-    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (shape in PreviewSize.entries) {
-            val active = shape == selected
-            val color = if (active) accent else hint
-            val scale = if (shape == PreviewSize.Small) .18f else 26f / maxOf(shape.width, shape.height)
-            Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(12.dp))
-                .background(if (active) tint else sheet)
-                .testTag("widget-size-${shape.name.lowercase()}")
-                .semantics { contentDescription = "${shape.name} preview, ${shape.label}" }
-                .selectable(active, role = Role.RadioButton) { choose(shape) },
-                contentAlignment = Alignment.Center) {
-                Box(Modifier.size((shape.width * scale).dp, (shape.height * scale).dp)
-                    .border(if (active) 2.dp else 1.5.dp, color, RoundedCornerShape(3.dp)))
+            Column(Modifier.widthIn(max = 520.dp).fillMaxSize()) {
+                if (keepPreview) preview()
+                controls(Modifier.weight(1f))
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun PreviewSizes(selected: PreviewSize?, hasCurrent: Boolean, choose: (PreviewSize?) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val choices = if (hasCurrent) listOf<PreviewSize?>(null) + PreviewSize.entries else PreviewSize.entries
+        val count = choices.size
+        FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceBetween,
+            maxItemsInEachRow = if (maxWidth >= 48.dp * count) count else (count + 1) / 2) {
+            for (shape in choices) {
+                val active = shape == selected
+                val color = if (active) accent else hint
+                Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                    .background(if (active) tint else Color.Transparent)
+                    .testTag("widget-size-${shape?.name?.lowercase() ?: "current"}")
+                    .semantics {
+                        contentDescription = if (shape == null) "Current size" else
+                            "${shape.name} preview, ${shape.columns} by ${shape.rows}"
+                    }
+                    .selectable(active, role = Role.RadioButton) { choose(shape) },
+                    contentAlignment = Alignment.Center) {
+                    if (shape == null) Icon(Icons.Default.Home, null, tint = color)
+                    else {
+                        val bounds = shape.bounds
+                        val scale = if (shape == PreviewSize.Small) .18f else 26.dp / maxOf(bounds.width, bounds.height)
+                        Box(Modifier.size(bounds.width * scale, bounds.height * scale)
+                            .border(if (active) 2.dp else 1.5.dp, color, RoundedCornerShape(3.dp)))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun WidgetControls(look: WidgetLook, enabled: Boolean, update: (WidgetLook) -> Unit) {
-    WidgetChoices("Theme", widgetThemes, look.theme, enabled) { update(look.copy(theme = it)) }
+    Text("Theme", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+    FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((key, label) in widgetThemes) {
+            val active = key == look.theme
+            FilterChip(active, { update(look.copy(theme = key)) }, { Text(label) }, enabled = enabled,
+                modifier = Modifier.testTag("widget-theme-$key").semantics {
+                    role = Role.RadioButton
+                    selected = active
+                },
+                border = if (active) null else BorderStroke(1.dp, divider),
+                leadingIcon = { ThemeSwatch(key, active) })
+        }
+    }
+    Gap(14)
+    Text("Style", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
     Gap(8)
-    WidgetChoices("Style", widgetStyles, look.style, enabled) { update(look.copy(plain = it == "simple")) }
-    Gap(10)
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    StyleChoices(look.style, enabled) { update(look.copy(plain = it == "simple")) }
+    Gap(20)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Background opacity", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         Text("${look.opacity}%", color = accent, style = MaterialTheme.typography.titleMedium)
     }
     Slider(value = look.opacity.toFloat(), onValueChange = { update(look.copy(opacity = it.roundToInt())) },
         enabled = enabled, valueRange = WidgetLook.MIN_OPACITY.toFloat()..100f, steps = 99 - WidgetLook.MIN_OPACITY,
+        colors = SliderDefaults.colors(
+            activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent,
+            disabledActiveTickColor = Color.Transparent, disabledInactiveTickColor = Color.Transparent
+        ),
         modifier = Modifier.testTag("widget-opacity").semantics {
             contentDescription = "Background opacity"
             stateDescription = "${look.opacity}%"
@@ -237,22 +303,42 @@ private val lookSaver = Saver<WidgetLook, String>(save = { it.encoded() }, resto
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun WidgetChoices(
-    title: String, items: Map<String, String>, selected: String, enabled: Boolean, choose: (String) -> Unit
-) {
-    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-    FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((key, label) in items) {
+@Composable private fun StyleChoices(selected: String, enabled: Boolean, choose: (String) -> Unit) {
+    FlowRow(Modifier.fillMaxWidth().selectableGroup().alpha(if (enabled) 1f else .38f)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)).padding(4.dp)) {
+        for ((key, label) in widgetStyles) {
             val active = key == selected
-            FilterChip(active, { choose(key) }, { Text(label) }, enabled = enabled,
-                modifier = Modifier.testTag("widget-${title.lowercase()}-$key").semantics {
-                    role = Role.RadioButton
-                    this.selected = active
-                },
-                leadingIcon = {
-                    if (key in widgetThemes) ThemeSwatch(key, active)
-                    else RadioButton(active, null, Modifier.size(18.dp), enabled = enabled)
-                })
+            val color = if (active) accent else hint
+            val shape = RoundedCornerShape(12.dp)
+            Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(shape)
+                .then(if (active) Modifier.background(sheet).border(1.5.dp, accent, shape) else Modifier)
+                .testTag("widget-style-$key")
+                .selectable(active, enabled = enabled, role = Role.RadioButton) { choose(key) }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically) {
+                StyleIcon(key == "simple", color)
+                Text(label, color = color, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable private fun StyleIcon(simple: Boolean, color: Color) {
+    Canvas(Modifier.size(20.dp, 16.dp)) {
+        val stroke = 3.dp.toPx()
+        if (simple) {
+            drawLine(color, Offset(stroke / 2, size.height * .3f), Offset(size.width - stroke / 2, size.height * .3f),
+                stroke, StrokeCap.Round)
+            drawLine(color, Offset(stroke / 2, size.height * .75f), Offset(size.width * .6f, size.height * .75f),
+                stroke, StrokeCap.Round)
+        } else {
+            val bottom = size.height - stroke / 2
+            listOf(.4f, 1f, .6f, .8f).forEachIndexed { i, fraction ->
+                val x = (i + .5f) * size.width / 4
+                drawLine(color, Offset(x, bottom), Offset(x, bottom - (size.height - stroke) * fraction),
+                    stroke, StrokeCap.Round)
+            }
         }
     }
 }
