@@ -24,8 +24,11 @@ if [[ "${TRACE_EDITS:-false}" == true ]]; then
     # A targeted diagnostic job, separate from the full replay. Keep the
     # failed path visible even if am instrument never forwards a result.
     [[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') == "$EXPECTED_API" ]]
-    [[ $EXPECTED_API =~ ^(30|31|32)$ ]]
+    [[ $EXPECTED_API =~ ^(30|31|32|37)$ ]]
     [[ $(adb shell getprop ro.kernel.qemu | tr -d '\r') == 1 || $(adb shell getprop ro.boot.qemu | tr -d '\r') == 1 ]]
+    if [[ $EXPECTED_API == 37 ]]; then
+        [[ $(adb shell getconf PAGE_SIZE | tr -d '\r') == 16384 ]]
+    fi
     adb install packages/debug/app-debug.apk
     adb install packages/androidTest/debug/app-debug-androidTest.apk
     failed=0
@@ -36,10 +39,15 @@ if [[ "${TRACE_EDITS:-false}" == true ]]; then
             app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$logfile" ||
             ! grep -Fxq 'OK (1 test)' "$logfile"; then
             failed=1
+            # A stopped process cannot report its own failure. Keep only this
+            # app’s lifecycle events from the disposable test environment.
+            adb logcat -b events -d -s am_crash am_anr am_kill am_proc_died am_activity_launch_time \
+                | grep -F app.hyprtrack | tail -40 | tee "evidence/$target-process.txt" || true
+            adb shell pidof app.hyprtrack || true
         fi
         # Only diagnostic events from this disposable, synthetic session.
         adb logcat -d -s HTJourney:I HTWidgetHost:I TestRunner:I AppWidgetHostView:W GlanceAppWidget:W \
-            | tail -100 | tee "evidence/$target-trace.txt"
+            | tail -200 | tee "evidence/$target-trace.txt"
     done
     exit "$failed"
 fi
