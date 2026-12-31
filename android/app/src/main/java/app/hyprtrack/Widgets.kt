@@ -181,6 +181,12 @@ internal fun Context.widgetViews(
 ): RemoteViews {
     val art = WidgetArt(this, reading, look, settings, icons)
     val bitmap = art.bitmap(w,h,resources.displayMetrics.density,alternatives)
+    if (id == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        return RemoteViews(packageName, R.layout.widget_pin).apply {
+            setImageViewBitmap(R.id.widget_face, bitmap)
+            setContentDescription(R.id.widget_face, reading.description)
+        }
+    }
     val route = pageIntent(this,reading.open).putExtra("fromWidget",reading.kind.name)
     val pending = PendingIntent.getActivity(this,id,route,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     return RemoteViews(packageName, R.layout.widget_face).apply {

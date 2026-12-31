@@ -9,6 +9,8 @@
     android:configure="app.hyprtrack.WidgetSetupActivity"
     android:widgetFeatures="reconfigurable|configuration_optional"
     android:initialLayout="@layout/summary"
+    android:previewImage="@drawable/widget_preview_apps"
+    android:previewLayout="@layout/widget_preview_apps"
     android:description="@string/top_apps_widget_description"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen" />

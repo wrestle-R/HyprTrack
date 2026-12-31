@@ -361,6 +361,9 @@ internal class WidgetArt(
         val bw = (step * (if (week) .7f else .64f)).coerceIn(1.6f, 36f)
         val selected = if (week) series.lastIndex else series.indexOf(top)
         val full = if (pickups) teal else accent
+        // Each visible dot means one pickup. If a bin cannot fit, use bars throughout.
+        val dot = min(bw, 6f)
+        val dots = pickups && span >= 26f && dot >= 3f && top <= ((span + 1.6f) / (dot + 1.6f)).toInt()
         series.forEachIndexed { index, amount ->
             val x = a.left + (index + .5f) * step
             val observed = amount != null
@@ -376,11 +379,9 @@ internal class WidgetArt(
             fill(color)
             when {
                 !observed -> drawCircle(x,bottom-1.5f,1.25f,paint)
-                pickups && span >= 26f && bw >= 3f -> {
-                    val d = min(bw, 6f)
-                    val count = ((span + 2f) / (d + 1.6f)).toInt().coerceAtLeast(1)
-                    val steps = max(1, (fraction * count).roundToInt())
-                    repeat(steps) { k -> drawCircle(x, bottom - d/2f - k * (d+1.6f), d/2f,paint) }
+                amount == 0L -> drawCircle(x,bottom-1.5f,1.25f,paint)
+                dots -> repeat(requireNotNull(amount).toInt()) { k ->
+                    drawCircle(x, bottom - dot/2f - k * (dot+1.6f), dot/2f,paint)
                 }
                 else -> {
                     val r = min(bw * .48f, if (week) 6f else 4f)
