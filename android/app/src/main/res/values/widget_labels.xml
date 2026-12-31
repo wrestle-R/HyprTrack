@@ -9,7 +9,7 @@
     <string name="goal_widget_description">Time used and time left in your daily screen time goal.</string>
     <string name="top_apps_widget_description">The apps you have used most on this phone today.</string>
     <string name="week_widget_description">Compare your last seven days of screen time.</string>
-    <string name="focus_widget_description">See when your session or break ends and open the timer.</string>
+    <string name="focus_widget_description">Start a focus session or see when your session or break ends.</string>
     <string name="pickups_widget_description">See how often you picked up and unlocked this phone today.</string>
     <string name="network_widget_description">Mobile data and Wi-Fi traffic on this phone today.</string>
 </resources>

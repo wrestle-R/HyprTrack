@@ -37,5 +37,5 @@ replace(code / "MainActivity.kt", "while (true) {", """
                 }
             }
             while (true) {""")
-replace(code / "MainActivity.kt", "Dashboard(model, destination.value)",
-        "Dashboard(model.copy(allowed = true, labels = SyntheticHistory.labels), destination.value)")
+replace(code / "MainActivity.kt", "Dashboard(model, destination.value, widgetPeriod.value)",
+        "Dashboard(model.copy(allowed = true, labels = SyntheticHistory.labels), destination.value, widgetPeriod.value)")

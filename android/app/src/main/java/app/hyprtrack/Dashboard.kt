@@ -39,11 +39,12 @@ import kotlinx.coroutines.withContext
 val tabs = listOf(TODAY, INSIGHTS, FLOW, APPS, MORE)
 private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
 
-@Composable fun Dashboard(s: State, page: String, go: (String) -> Unit) = HyprTheme {
+@Composable fun Dashboard(s: State, page: String, widgetPeriod: String? = null, go: (String) -> Unit) = HyprTheme {
     val app = LocalContext.current.tracker
     val prefs = app.prefs
     val preferences = prefVersion()
-    val stored = remember(preferences) { prefs.getString("range", TODAY) ?: TODAY }
+    var requestedPeriod by rememberSaveable { mutableStateOf(widgetPeriod) }
+    val stored = requestedPeriod ?: remember(preferences) { prefs.getString("range", TODAY) ?: TODAY }
     val range = remember(stored, s.today) { ReportRange.selected(stored, s.today) }
     val setup = !prefs.getBoolean("setupComplete", false)
     val onboarding = rememberSaveableStateHolder()
@@ -118,6 +119,7 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
                                     Title(if (current == TODAY) "HyprTrack" else tabName(current),
                                         if (compact) 19 else 22, modifier = Modifier.weight(1f))
                                     if (reports) RangeButton(stored, range, s.today, compact) {
+                                        requestedPeriod = null
                                         prefs.edit().putString("range", it).apply()
                                     }
                                     if (s.refreshing) CircularProgressIndicator(
@@ -240,6 +242,15 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
             FLOW -> dataflow(s, report, range, past, flowFilters, remote, wide, inspect)
         }
         if (wrapped && !remote && page in listOf(TODAY, INSIGHTS)) item { WrappedLink { go(WRAPPED) } }
+        if (!remote) item {
+            val kind = when (page) {
+                TODAY -> WidgetKind.Screen
+                APPS -> WidgetKind.Apps
+                FLOW -> WidgetKind.Network
+                else -> WidgetKind.Week
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { AddWidgetButton(kind) }
+        }
     }
 }
 

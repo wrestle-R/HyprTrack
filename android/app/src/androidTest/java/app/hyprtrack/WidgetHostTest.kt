@@ -1,0 +1,211 @@
+package app.hyprtrack
+
+import android.Manifest
+import android.app.Activity
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetHostView
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.os.Build
+import android.os.Bundle
+import android.util.SizeF
+import android.widget.ImageView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import java.time.LocalDate
+import kotlin.math.abs
+
+class WidgetHostTest {
+    @get:Rule val ui = createEmptyComposeRule()
+    private val inst = InstrumentationRegistry.getInstrumentation()
+    private val app get() = inst.targetContext.tracker
+    private val manager get() = AppWidgetManager.getInstance(app)
+    private val kind = WidgetKind.Apps
+    private val light = WidgetLook("light")
+    private val dark = WidgetLook("amoled", plain = true, opacity = 80)
+
+    @Before fun disposableOnly() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposable") == "true")
+        assumeTrue(BuildConfig.DEBUG && app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
+    }
+
+    private fun sample(minutes: Int): State {
+        val today = LocalDate.now()
+        val times = mapOf(
+            SyntheticHistory.NOTES to minutes * MINUTE,
+            "org.example.excluded" to 32 * MINUTE,
+            "desktop:example" to 44 * MINUTE
+        )
+        return State(ready = true, allowed = true, today = today, days = listOf(Day(today, times)),
+            labels = SyntheticHistory.labels, excluded = setOf("org.example.excluded"))
+    }
+
+    private fun options(width: Int, height: Int, locked: Boolean = false) = Bundle().apply {
+        putInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY, if (locked)
+            AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD else AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, width)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, width)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, height)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, height)
+        if (Build.VERSION.SDK_INT >= 31) {
+            putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES,
+                arrayListOf(SizeF(width.toFloat(), height.toFloat())))
+        }
+    }
+
+    private fun AppWidgetHost.withCopy(test: (AppWidgetHostView) -> Unit) {
+        val id = allocateAppWidgetId()
+        check(id != AppWidgetManager.INVALID_APPWIDGET_ID)
+        try {
+            val automation = inst.uiAutomation
+            automation.adoptShellPermissionIdentity(Manifest.permission.BIND_APPWIDGET)
+            try {
+                assertTrue("Could not bind the disposable Top apps widget",
+                    manager.bindAppWidgetIdIfAllowed(id, kind.component(app), options(272, 120)))
+            } finally {
+                automation.dropShellPermissionIdentity()
+            }
+            val info = requireNotNull(manager.getAppWidgetInfo(id))
+            assertEquals(kind.component(app), info.provider)
+            test(ui.runOnUiThread { createView(app, id, info) })
+        } finally {
+            deleteAppWidgetId(id)
+        }
+    }
+
+    // Launch the editor registered in the provider XML, with the same ID a launcher would send.
+    private fun configure(id: Int, save: Boolean) {
+        val editor = requireNotNull(manager.getAppWidgetInfo(id)?.configure)
+        assertEquals(app.packageName, editor.packageName)
+        val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).setComponent(editor)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+        ActivityScenario.launchActivityForResult<Activity>(intent).use { scenario ->
+            ui.waitUntil(10_000) {
+                ui.onAllNodesWithTag("widget-preview").fetchSemanticsNodes().isNotEmpty()
+            }
+            fun tap(tag: String) {
+                val node = ui.onNodeWithTag("widget-$tag")
+                if (!node.isDisplayed()) node.performScrollTo()
+                node.assertIsDisplayed().assertIsEnabled().performClick()
+            }
+            if (save) {
+                tap("size-tall")
+                ui.onNodeWithTag("widget-size-tall").assertIsSelected()
+                tap("theme-amoled")
+                tap("style-simple")
+                ui.onNodeWithTag("widget-opacity")
+                    .performSemanticsAction(SemanticsActions.SetProgress) { it(80f) }
+                tap("save")
+            } else {
+                ui.onNodeWithTag("widget-theme-amoled").assertIsSelected()
+                ui.onNodeWithTag("widget-style-simple").assertIsSelected()
+                ui.onNodeWithText("80%").assertExists()
+                tap("theme-light")
+                tap("style-detailed")
+                tap("cancel")
+            }
+            val result = scenario.result
+            assertEquals(if (save) Activity.RESULT_OK else Activity.RESULT_CANCELED, result.resultCode)
+            if (save) assertEquals(id, result.resultData?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1))
+        }
+    }
+
+    // The listener applies real RemoteViews asynchronously. Wait for the expected pixels as
+    // well as the reading so an initial layout or an earlier update cannot satisfy the check.
+    private fun AppWidgetHostView.face(width: Int, height: Int, look: WidgetLook, minutes: Int?): Bitmap {
+        var result: Bitmap? = null
+        ui.waitUntil(15_000) {
+            result = ui.runOnUiThread {
+                val image = findViewById<ImageView>(R.id.widget_face) ?: return@runOnUiThread null
+                val bitmap = (image.drawable as? BitmapDrawable)?.bitmap ?: return@runOnUiThread null
+                val text = image.contentDescription?.toString().orEmpty()
+                val ready = if (minutes == null) text.trim(' ', '.') == "HyprTrack"
+                    else text.contains("Field Notes ${minutes}m")
+                if (!ready || abs(bitmap.width.toFloat() / bitmap.height - width.toFloat() / height) > .03f)
+                    return@runOnUiThread null
+                val paper = bitmap.getPixel(bitmap.width / 2, bitmap.height / 25)
+                if (abs(Color.alpha(paper) - 255 * look.opacity / 100) > 1 ||
+                    (if (look == light) Color.red(paper) < 220 else Color.red(paper) > 30))
+                    return@runOnUiThread null
+                assertFalse(text.contains("desktop:") || text.contains("org.example.excluded"))
+                assertTrue(image.hasOnClickListeners())
+                bitmap
+            }
+            result != null
+        }
+        return requireNotNull(result)
+    }
+
+    @Test fun twoCopiesKeepTheirLooksAcrossEditsResizeRefreshAndLock() {
+        val previous = app.state.value
+        val host = AppWidgetHost(app, 0x485457)
+        try {
+            app.state.value = sample(17)
+            host.withCopy { first ->
+                host.withCopy { second ->
+                    ui.runOnUiThread { host.startListening() }
+                    try {
+                        exerciseCopies(first, second)
+                    } finally {
+                        ui.runOnUiThread { host.stopListening() }
+                    }
+                }
+            }
+        } finally {
+            app.state.value = previous
+        }
+    }
+
+    private fun exerciseCopies(first: AppWidgetHostView, second: AppWidgetHostView) {
+        val one = first.appWidgetId
+        val two = second.appWidgetId
+        assertNotEquals(one, two)
+        runBlocking {
+            app.saveWidgetLook(kind, one, light)
+            assertEquals(WidgetLook(), app.widgetLook(two))
+        }
+        configure(two, save = true)
+        val wide = first.face(272, 120, light, 17)
+        val simple = second.face(272, 120, dark, 17)
+        assertFalse(wide.sameAs(simple))
+        configure(two, save = false)
+        runBlocking {
+            assertEquals(light, app.widgetLook(one))
+            assertEquals(dark, app.widgetLook(two))
+        }
+        assertTrue(simple.sameAs(second.face(272, 120, dark, 17)))
+
+        manager.updateAppWidgetOptions(one, options(120, 120))
+        first.face(120, 120, light, 17)
+        manager.updateAppWidgetOptions(one, options(120, 240))
+        val tall = first.face(120, 240, light, 17)
+        manager.updateAppWidgetOptions(one, options(120, 240, locked = true))
+        val hidden = first.face(120, 240, light, null)
+        assertFalse(tall.sameAs(hidden))
+
+        app.state.value = sample(23)
+        runBlocking {
+            val glance = GlanceAppWidgetManager(app)
+            for (id in listOf(one, two)) UsageWidget(kind).update(app, glance.getGlanceIdBy(id))
+        }
+        assertFalse(simple.sameAs(second.face(272, 120, dark, 23)))
+        assertTrue(hidden.sameAs(first.face(120, 240, light, null)))
+        manager.updateAppWidgetOptions(one, options(120, 240))
+        assertFalse(tall.sameAs(first.face(120, 240, light, 23)))
+    }
+}

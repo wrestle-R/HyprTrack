@@ -162,7 +162,7 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
     }
 
     fun startFocus(minutes: Int) = change {
-        if (focusEnabled && timer() == null && minutes in 1..180) {
+        if (focusEnabled && timer() == null && breakRemaining() == 0L && minutes in 1..180) {
             val duration = minutes * MINUTE
             prefs.edit().putLong("start", System.currentTimeMillis()).putLong("duration", duration)
                 .putLong("elapsed", SystemClock.elapsedRealtime() + duration).putInt("boot",boot).commit()
@@ -272,6 +272,7 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
     private fun failed() {
         state.value = state.value.copy(ready=true, refreshing=false, allowed=hasUsageAccess(),
             problem="Couldn't update your report. Check Usage Access, available storage and try again.")
+        updateWidgets(this, state.value)
     }
 
     fun observeRange(from: LocalDate, through: LocalDate): Flow<List<Day>> = store.observe(from, through)

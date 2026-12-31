@@ -19,6 +19,14 @@ run_test WrappedPosterTest
 run_test ConnectTest
 run_test DesktopTimelineTest
 failed=0
+run_test WidgetArtTest || failed=1
+mkdir -p evidence/widgets
+adb exec-out run-as app.hyprtrack tar -cf - files/widget-evidence |
+    tar -xf - -C evidence/widgets --strip-components=2 || failed=1
+for kind in screen goal apps week pickups network focus; do
+    test -s "evidence/widgets/picker-$kind.png" || failed=1
+done
+run_test WidgetHostTest || failed=1
 for name in firstVisitAndFocus importedReportAndLimits settingsAndRetention sampleSnapshotsAndWidgetLayouts limitsOnlyRemindOnce focusCompletionInBackground wrappedStoryAndReplay syntheticScreenshots;do
     run_test "JourneysTest#$name" || failed=1
 done

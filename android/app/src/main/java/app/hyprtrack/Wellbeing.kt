@@ -192,10 +192,12 @@ import java.util.Locale
                 Note("Today · ${duration(s.current.total)} of ${duration(minutes * MINUTE)}")
                 Gap(6)
                 Meter(s.current.total.toFloat() / (minutes * MINUTE))
-                Gap()
             }
+            Gap(6)
+            AddWidgetButton(WidgetKind.Goal)
             val mb = app.prefs.getInt("dataGoalMB", 0)
             if (mb > 0) {
+                Gap()
                 val cycle = ReportRange.cycle(s.today, app.prefs.getInt("billingDay", 1))
                 val days = s.days.filter { it.date in cycle.from..cycle.through && it.mobile != null }
                 if (s.allowed && days.isNotEmpty()) {
@@ -336,6 +338,8 @@ private fun Tracker.setTime(key: String, minutes: Int) {
             }
             Gap()
             Note("Completed today · ${duration(s.current.focusMs)}")
+            Gap(6)
+            AddWidgetButton(WidgetKind.Focus)
             AlertOptions()
         }
         Gap(14)
