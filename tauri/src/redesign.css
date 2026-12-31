@@ -3,10 +3,11 @@
   --sidebar-accent: color-mix(in oklab, var(--primary) 10%, var(--background)); --sidebar-accent-foreground: var(--primary);
   --accent: var(--muted); --accent-foreground: var(--foreground); --secondary: var(--signal); --secondary-foreground: var(--primary-foreground);
   --primary-text: var(--primary);
+  --secondary-text: color-mix(in oklab, var(--muted-foreground) 78%, var(--foreground));
   --radius: 20px; background: var(--background);
 }
 :root:not(.dark)[data-palette="orange"] { --primary-text: #a44714; --ring: var(--primary-text); }
-body { background: var(--background); }
+body { background: var(--background); --muted-foreground: var(--secondary-text); }
 button { -webkit-tap-highlight-color: transparent; }
 button, input, select { transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 180ms ease, transform 180ms ease; }
 button:active:not(:disabled) { transform: scale(.97); }
@@ -80,7 +81,7 @@ button:disabled { cursor: not-allowed; }
 .panel-header .eyebrow { margin-bottom: .25rem; }
 .chart-frame { height: 15.5rem; }
 .chart-summary { padding: .5rem .75rem; background: var(--muted); border-radius: .55rem; }
-.chart-summary span { font-size: .62rem; }
+.chart-summary span { font-size: .72rem; }
 .chart-summary strong { display: block; font-size: .95rem; margin-top: .15rem; }
 .overview-insight-grid { grid-template-columns: minmax(0, 1fr); }
 .metrics-grid.overview-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
@@ -92,7 +93,7 @@ button:disabled { cursor: not-allowed; }
 .insights-focus-grid { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 1.1rem; align-items: stretch; }
 @media (max-width: 1000px) { .insights-focus-grid { grid-template-columns: minmax(0, 1fr); } }
 .focus-score { border: 1px solid color-mix(in oklab, var(--primary) 22%, var(--border)); background: color-mix(in oklab, var(--primary) 6%, var(--card)); border-radius: .7rem; padding: .5rem .7rem; }
-.focus-score strong { color: var(--primary); font-size: 1.5rem; letter-spacing: -.05em; }
+.focus-score strong { color: var(--primary-text); font-size: 1.5rem; letter-spacing: -.05em; }
 .focus-score span { font-size: .6rem; }
 .focus-stack { gap: 0; }
 .focus-stack .metric-card { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; padding: .7rem 0; }
@@ -109,7 +110,9 @@ button:disabled { cursor: not-allowed; }
 .timeline-day-strip { border-radius: .6rem; }
 .comparison-card > strong { font-size: 1.8rem; letter-spacing: -.04em; }
 .comparison-card > span { font-size: .74rem; }
-.comparison-delta { font-size: .62rem; }
+.comparison-delta { font-size: .72rem; }
+.comparison-delta.positive { color: color-mix(in oklab, var(--signal) 60%, var(--foreground)); }
+.comparison-delta.negative { color: color-mix(in oklab, var(--danger) 60%, var(--foreground)); }
 .rhythm-rail { background: color-mix(in oklab, var(--muted) 30%, var(--card)); border-color: var(--border); box-shadow: none; }
 .insight-chart-frame { height: 17rem; }
 .highlight-grid { gap: 1rem; }
@@ -122,7 +125,7 @@ button:disabled { cursor: not-allowed; }
 .data-table .usage-bar { width: 7rem; margin-top: .45rem; }
 .input, .select { background: color-mix(in oklab, var(--muted) 35%, var(--card)); border-radius: .6rem; font-size: .8rem; min-height: 2.7rem; }
 .filters-row { gap: .75rem; }
-.pill { font-size: .65rem; padding: .3rem .6rem; border-radius: .4rem; background: var(--muted); }
+.pill { font-size: .72rem; padding: .3rem .6rem; border-radius: .4rem; background: var(--muted); }
 .settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .settings-grid > .panel:first-child { grid-column: 1 / -1; }
 .settings-grid > .panel:first-child .theme-options { grid-template-columns: repeat(6, minmax(0, 1fr)); }
@@ -134,7 +137,8 @@ button:disabled { cursor: not-allowed; }
 .editor-intro p:last-child { font-size: .82rem; line-height: 1.6; }
 .editor-panel { padding-top: .9rem; }
 .mapping-row, .shortcut-row { border-radius: .6rem; }
-.rule-kind, .section-kicker { font-size: .65rem; }
+.rule-kind, .section-kicker { font-size: .72rem; }
+.section-kicker { color: var(--primary-text); }
 .empty-state { min-height: 20rem; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 2rem; gap: .6rem; }
 .empty-state::before { content: "◷"; display: grid; place-items: center; width: 3.2rem; height: 3.2rem; font-size: 1.8rem; color: var(--primary); background: var(--sidebar-accent); border-radius: 1rem; margin-bottom: 1rem; }
 .empty-state h3 { font-size: 1.4rem; font-family: "Bricolage Grotesque", sans-serif; }

@@ -2316,7 +2316,7 @@ mod tests {
 
     #[test]
     fn focus_quality_uses_threshold_and_ignores_switches_after_long_breaks() {
-        let sessions = vec![
+        let sessions = [
             session(
                 "2026-06-14T09:00:00+05:30",
                 "2026-06-14T09:30:00+05:30",

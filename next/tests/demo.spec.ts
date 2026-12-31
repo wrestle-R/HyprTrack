@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 
 async function screenshot(page: Page, name: string) {
   if (process.env.HYPRTRACK_RENDER_DIR) {
@@ -93,4 +94,18 @@ test("sample mappings, timer and theme work in memory and reset on reload", asyn
   await expect(page.locator("tbody")).not.toContainText("Studio day");
   await button(/^Pomodoro timer/).click();
   await expect(button(/^Start focus/)).toBeVisible();
+});
+
+test("dashboard pages have accessible names, roles and contrast",async({page})=>{
+  test.setTimeout(120000);
+  await page.emulateMedia({ reducedMotion:"reduce" });
+  await page.goto("/demo");
+  for (const name of ["Overview","Insights","Applications","Dataflow","Activity","Mappings","Settings","Keybindings"]) {
+    await page.getByRole("button",{name, exact:true}).click();
+    await page.evaluate(()=>document.fonts.ready);
+    await expect(page.locator(".content-area [aria-busy=true]")).toHaveCount(0);
+    const report = await new AxeBuilder({ page }).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa"]).analyze();
+    for(const issue of report.violations) console.log(name,issue.id,issue.nodes.length,issue.nodes[0].target,issue.nodes[0].failureSummary);
+    expect.soft(report.violations.map(issue=>issue.id),name).toEqual([]);
+  }
 });

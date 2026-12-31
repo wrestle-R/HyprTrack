@@ -275,7 +275,7 @@ const ApplicationTable = memo(function ApplicationTable({ apps, limit, rangeLabe
             <td>{upload}</td>
             <td>
               <strong>{formatBytes(bytes)}</strong>
-              <div className="dataflow-share" aria-label={`${Math.round(share)}% of all recorded data`}>
+              <div className="dataflow-share" role="img" aria-label={`${Math.round(share)}% of all recorded data`}>
                 <span style={{ width: `${bytes ? Math.max(1, share) : 0}%` }} />
               </div>
             </td>
