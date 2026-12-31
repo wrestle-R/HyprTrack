@@ -4,6 +4,8 @@
 
 Android records activity transitions. [UsageStatsManager](https://developer.android.com/reference/android/app/usage/UsageStatsManager#queryEvents(long,long)) keeps a short event history. HyprTrack requests today and the previous two calendar days on first import and rollover. It reads today on later refreshes. A long gap can outlast Android’s retained events. A missing reading is different from a recorded zero.
 
+On Android 15 and newer, HyprTrack [asks Android to filter the events](https://developer.android.com/reference/android/app/usage/UsageEventsQuery.Builder#setEventTypes(int...)) before sending them to the app. Normal tracking needs app transitions, lock state, display changes, startup and shutdown. The optional desktop session comparison only needs display changes, startup and shutdown. Older versions filter the results inside HyprTrack.
+
 The last resumed app owns the interval. A pause, screen lock, display turning off or an orderly shutdown ends it. A second activity in the same package does not imply a context switch. Split screen and picture in picture can make the active window ambiguous. A background audio player does not get screen time for playing music. An idle screen can still count. An abrupt loss of power can leave a gap. Screen wake events are a proxy for pickups. The keyguard being hidden is a proxy for unlocking. Neither measures physically lifting the phone.
 
 Times use absolute milliseconds with exclusive ends. Midnight splits a session. Repeated clock hours share a label. Days retain their recording zone. Comparisons use recorded days, and disclose missing coverage. The device selector requests desktop results in the phone’s time zone. A compacted day from another zone cannot always be moved accurately.

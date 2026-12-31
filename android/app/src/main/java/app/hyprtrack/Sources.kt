@@ -5,10 +5,12 @@ import android.app.AppOpsManager
 import android.app.usage.NetworkStats
 import android.app.usage.NetworkStatsManager
 import android.app.usage.UsageEvents
+import android.app.usage.UsageEventsQuery
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.os.Build
 import android.os.Process
 import java.time.LocalDate
 import java.time.ZoneId
@@ -23,15 +25,52 @@ fun Context.appLabels(): Map<String, String> {
     return list.associate { it.activityInfo.packageName to it.loadLabel(pm).toString() }
 }
 
-fun Context.readUsage(date: LocalDate, zone: ZoneId, end: Long, floor: Long): Day? {
+private val screenEvents = intArrayOf(
+    UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.SCREEN_INTERACTIVE,
+    UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP
+)
+private val trackingTypes = screenEvents + intArrayOf(
+    UsageEvents.Event.ACTIVITY_RESUMED, UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED,
+    UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN
+)
+
+// Android 15 can discard irrelevant records before sending events to the app.
+// Older systems need the same selection on this side of the process boundary.
+internal fun Context.trackingEvents(start: Long, end: Long, screenOnly: Boolean = false): UsageEvents? {
+    val stats = getSystemService(UsageStatsManager::class.java)
+    if (Build.VERSION.SDK_INT < 35) return stats.queryEvents(start, end)
+    val types = if (screenOnly) screenEvents else trackingTypes
+    return stats.queryEvents(UsageEventsQuery.Builder(start, end).setEventTypes(*types).build())
+}
+
+fun Context.readUsage(date: LocalDate, zone: ZoneId, end: Long, floor: Long): Day? =
+    readEvents(date, zone, end, floor, null)
+
+// Only requested while inspecting a live day. The stored hourly counts
+// remain authoritative if Android has already dropped some of its events.
+internal fun Context.readScreenWakes(day: Day, floor: Long): List<Long>? {
+    val end = day.coverageThrough ?: return null
+    if (day.pickups == null || day.pickupHours == null || day.sessions == null || !hasUsageAccess()) return null
+    val times = mutableListOf<Long>()
+    val reading = readEvents(day.date, ZoneId.of(day.zoneId), end, floor) { times.add(it) } ?: return null
+    return times.takeIf {
+        reading.pickups == day.pickups && reading.pickupHours == day.pickupHours && hasUsageAccess()
+    }
+}
+
+private fun Context.readEvents(
+    date: LocalDate, zone: ZoneId, end: Long, floor: Long, onWake: ((Long) -> Unit)?
+): Day? {
     // Look back far enough to capture the owner and lock state at midnight.
     // No package name or activity from before an erase boundary is consulted.
     val start = maxOf(date.start(zone) - 24 * 60 * MINUTE, floor)
     if (start >= end) return null
-    val data = getSystemService(UsageStatsManager::class.java).queryEvents(start, end) ?: return null
+    val screenOnly = onWake != null
+    val data = trackingEvents(start, end, screenOnly) ?: return null
     return usage(date, zone, end, sequence {
         val item = UsageEvents.Event()
         while (data.getNextEvent(item)) {
+            if (item.timeStamp < start || screenOnly && item.eventType !in screenEvents) continue
             val change = when (item.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> Change.OPEN
                 UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> Change.CLOSE
@@ -43,9 +82,10 @@ fun Context.readUsage(date: LocalDate, zone: ZoneId, end: Long, floor: Long): Da
                 UsageEvents.Event.DEVICE_STARTUP -> Change.STARTUP
                 else -> continue
             }
-            if (item.timeStamp >= start) yield(Event(item.timeStamp, change, item.packageName.orEmpty(), item.className.orEmpty()))
+            yield(if (screenOnly) Event(item.timeStamp, change)
+                else Event(item.timeStamp, change, item.packageName.orEmpty(), item.className.orEmpty()))
         }
-    }, floor)
+    }, floor, onWake)
 }
 
 // Summary buckets cover one UID and state. Group the contributions once per

@@ -799,6 +799,7 @@ class JourneysTest {
         Debug.getMemoryInfo(mem)
         android.util.Log.i("HTMetrics", "api=${Build.VERSION.SDK_INT} dp=${config.screenWidthDp}x${config.screenHeightDp} " +
             "cpu_ms=$work wall_ms=$elapsed refresh_count=6 pss_kib=${mem.totalPss} db_bytes=${app.getDatabasePath("history.db").length()}")
+        checkUsageQueries(app)
         assertTrue(scheduler.getPendingJob(104)!!.isPersisted)
         runBlocking {
             app.setFocusEnabled(true).join()

@@ -138,7 +138,8 @@ internal fun Day.withSessions(intervals: List<AppSession>): Day {
 
 // Latest resumed activity owns the interval. A paused picture-in-picture window
 // no longer owns time. Another still-resumed split window can regain ownership.
-fun usage(date: LocalDate, zone: ZoneId, until: Long, events: Sequence<Event>, floor: Long = 0): Day {
+fun usage(date: LocalDate, zone: ZoneId, until: Long, events: Sequence<Event>, floor: Long = 0,
+          onWake: ((Long) -> Unit)? = null): Day {
     val start = maxOf(date.start(zone), floor)
     val end = minOf(until, date.plusDays(1).start(zone))
     val active = linkedSetOf<Pair<String, String>>()
@@ -191,7 +192,10 @@ fun usage(date: LocalDate, zone: ZoneId, until: Long, events: Sequence<Event>, f
                 else active.remove(e.id to e.activity)
             Change.WAKE -> {
                 screenEvents = true
-                if (interactive != true) count(e.time, wakes)
+                if (interactive != true && e.time >= start) {
+                    count(e.time, wakes)
+                    onWake?.invoke(e.time)
+                }
                 interactive = true
             }
             Change.HIDDEN -> {

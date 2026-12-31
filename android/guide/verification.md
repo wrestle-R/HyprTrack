@@ -36,6 +36,8 @@ The [live dashboard test](https://github.com/wrestle-R/HyprTrack/actions/runs/53
 
 The widget suite renders all seven designs from local fixtures and checks the launcher host, screen-reader labels and two copies with independent settings. A separate Android 15 Pixel Launcher session exercised all 16 combinations of 1–4 rows and columns on Screen time, canceling an edit, changing a goal, and starting and finishing a Focus session. The reminder arrived about 50 seconds late during one run. Alarms are inexact.
 
+The [Settings pairing test](https://github.com/wrestle-R/HyprTrack/actions/runs/53036678728) skipped pairing during onboarding and returned through Connected devices. It decoded the Linux invitation image and supplied the result at the camera boundary. The test canceled the first confirmation, scanned again, paired, checked both reports and revoked access. The Android and Linux apps used a real local connection. This test can’t measure lens focus or scanning in poor light.
+
 ### Android to Linux
 
 The [connection workflow](../../.github/workflows/android-probe.yml) decodes a generated desktop QR image, checks the Android peer’s identity, reads reports both ways, then revokes access. A 22-minute phone history and 23-minute desktop history shared 11 minutes. Both reads returned **34 minutes combined**. The first two replies totaled 532 bytes of JSON. Rechecking unchanged data took 88 bytes. These figures exclude requests, protocol headers and encryption overhead.

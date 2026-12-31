@@ -13,6 +13,21 @@ class AnalyticsV2Test {
     private fun e(min: Int, change: Change, id: String = "app", activity: String = "") =
         Event(t(min), change, id, activity)
 
+    @Test fun wakeDetailsFollowTheSameBoundariesAsTheSavedCounts() {
+        val events = listOf(e(-3, Change.WAKE), e(0, Change.WAKE), e(1, Change.SLEEP),
+            e(3, Change.WAKE), e(4, Change.WAKE), e(5, Change.SHUTDOWN), e(6, Change.WAKE),
+            e(7, Change.STARTUP), e(62, Change.WAKE), e(63, Change.SLEEP), e(65, Change.WAKE))
+        val times = mutableListOf<Long>()
+        val day = usage(date, zone, t(65), events.asSequence()) { times.add(it) }
+        assertEquals(listOf(t(3), t(62)), times)
+        assertEquals(times.size, day.pickups)
+        assertEquals(day, usage(date, zone, t(65), events.asSequence()))
+        times.clear()
+        val afterErase = usage(date, zone, t(65), events.asSequence(), t(7)) { times.add(it) }
+        assertEquals(listOf(t(62)), times)
+        assertEquals(times.size, afterErase.pickups)
+    }
+
     @Test fun screenAndLockAreSeparateAndMissingEvidenceIsNotZero() {
         val day = usage(date, zone, t(90), sequenceOf(
             e(-5, Change.SLEEP), e(-4, Change.GUARD),

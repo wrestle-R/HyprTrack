@@ -262,7 +262,26 @@ class DashboardProbe {
             reveal(hasText("Both") and hasText("${shared}m"))
             reveal(hasTestTag("combined-app-desktop-0")).assertTextContains(editor).assertTextContains("23m")
             secure(true)
-            measurements.publish("dashboard=verified phone_min=$phone desktop_min=23 overlap_min=$shared combined_min=$combined secure=1 skipped=1 cancelled=1 paired_from_settings=1")
+
+            ui.onNodeWithTag("tab-Insights").performClick()
+            await("combined insights") { present(hasText("Time by device")) }
+            ui.onNodeWithText("Compare sessions").assertDoesNotExist()
+            runBlocking { app.setFocusEnabled(true).join() }
+            await("opt-in comparison") { present(hasText("Compare sessions")) }
+            reveal(hasText("Compare sessions") and hasClickAction()).performClick()
+            val portion = if (weekend) 35 else 78
+            val note = "$portion% of that time was on both screens. Wake times unavailable."
+            await("verified desktop app session") { present(hasText(note)) }
+            reveal(hasText(note))
+            ui.onNodeWithText("1 session").assertExists()
+            ui.onNodeWithText("23m").assertExists()
+            tab("Hide comparison").performScrollTo().performClick()
+            ui.onNodeWithText(note).assertDoesNotExist()
+            runBlocking { app.setFocusEnabled(false).join() }
+            ui.onNodeWithTag("tab-Today").performClick()
+            await("combined day after insights") { present(hasTestTag("combined-total")) }
+            secure(true)
+            measurements.publish("dashboard=verified phone_min=$phone desktop_min=23 overlap_min=$shared combined_min=$combined secure=1 skipped=1 cancelled=1 paired_from_settings=1 focus_phone_min=$shared")
 
             val disconnected = "Desktop disconnected. Showing this phone."
             await("Linux revocation and phone fallback", 30_000) {

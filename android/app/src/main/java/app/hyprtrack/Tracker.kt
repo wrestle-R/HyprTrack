@@ -287,6 +287,21 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
         serial.withLock { store.days(from, through) }
     }
 
+    // Keep exact wake times out of Room, exports, widget state and peer reports.
+    // Serialize against erase so a pending request respects the new floor.
+    internal suspend fun focusWakes(day: Day): List<Long>? = withContext(Dispatchers.IO) {
+        serial.withLock {
+            if (!focusEnabled || store.deleted(day.date)) return@withLock null
+            try {
+                readScreenWakes(day, store.floor())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: RuntimeException) {
+                null
+            }
+        }
+    }
+
     suspend fun years(): List<Int> = withContext(Dispatchers.IO) {
         serial.withLock { store.years() }
     }
