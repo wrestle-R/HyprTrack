@@ -96,7 +96,7 @@ class JourneysTest {
             val b=art.poster(story,light)
             Assert.assertEquals(1080,b.width)
             Assert.assertEquals(1600,b.height)
-            Assert.assertEquals(orange,b.getPixel(78,160))
+            Assert.assertEquals(orange,b.getPixel(34,201))
             Assert.assertNotEquals(b.getPixel(0,0),b.getPixel(75,480))
             val uri=runBlocking { saveImage(app,b,2026) }
             try {
