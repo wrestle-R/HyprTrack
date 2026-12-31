@@ -66,6 +66,11 @@ class Ledger(context: Context, name: String = "history.db") : SQLiteOpenHelper(c
         writableDatabase.execSQL("INSERT OR IGNORE INTO focus VALUES(?,?,?)", arrayOf<Any>(start, date.toString(), ms))
     }
 
+    fun years(): List<Int> = readableDatabase.rawQuery(
+        """SELECT substr(day,1,4) AS year FROM usage
+           UNION SELECT substr(day,1,4) FROM focus ORDER BY year DESC""", null
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getInt(0)) } }
+
     override fun days(from: LocalDate, through: LocalDate): List<Day> {
         val args = arrayOf(from.toString(), through.toString())
         val db = readableDatabase

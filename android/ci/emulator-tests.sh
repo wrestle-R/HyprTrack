@@ -9,7 +9,7 @@ run_test() {
     grep -Eq '^OK \([1-9][0-9]* tests?\)' "evidence/$target.log"
 }
 run_test HistoryTest
-for name in firstVisitAndFocus importedReportAndLimits sampleSnapshotsAndWidgetLayouts limitsOnlyRemindOnce focusCompletionInBackground measureRefreshesAndPrepareReboot;do
+for name in firstVisitAndFocus importedReportAndLimits sampleSnapshotsAndWidgetLayouts limitsOnlyRemindOnce focusCompletionInBackground wrappedStoryAndReplay measureRefreshesAndPrepareReboot;do
     run_test "JourneysTest#$name"
 done
 adb logcat -d -s HTMetrics:I |tee evidence/usage.txt
@@ -28,9 +28,23 @@ for i in {1..90}; do
     sleep 2
 done
 adb shell getprop sys.boot_completed |grep -q 1
-sleep 12
 adb shell cmd appops get app.hyprtrack GET_USAGE_STATS | tee evidence/after-boot.txt
 grep -i 'allow' evidence/after-boot.txt
-adb shell dumpsys alarm |grep 'app.hyprtrack' |tee evidence/reboot-alarms.txt
-adb shell dumpsys jobscheduler app.hyprtrack >evidence/reboot-jobs.txt
+# sys.boot_completed reports the OS startup, not delivery to each app.
+# Wait for both system registrations before anything opens HyprTrack.
+for i in {1..60}; do
+    adb shell dumpsys alarm | grep -F 'app.hyprtrack' >evidence/reboot-alarms.txt || true
+    adb shell dumpsys jobscheduler app.hyprtrack >evidence/reboot-jobs.txt
+    if grep -Fq 'app.hyprtrack.COMPLETE' evidence/reboot-alarms.txt && grep -q 'app.hyprtrack/.RefreshJob' evidence/reboot-jobs.txt; then
+        echo "Found restored alarm and job on observation $i"
+        break
+    fi
+    sleep 2
+done
+cat evidence/reboot-alarms.txt
+grep -F 'app.hyprtrack' evidence/reboot-jobs.txt | head -10 || true
+adb shell dumpsys package app.hyprtrack | grep -E 'User 0:|BOOT_COMPLETED|FinishReceiver' || true
+adb logcat -d -b system |grep -E 'app.hyprtrack|BOOT_COMPLETED' |tail -25 || true
+grep -Fq 'app.hyprtrack.COMPLETE' evidence/reboot-alarms.txt
+grep -q 'app.hyprtrack/.RefreshJob' evidence/reboot-jobs.txt
 run_test 'JourneysTest#afterReboot'

@@ -157,6 +157,10 @@ class Tracker : Application() {
             problem="Couldn't update your report. Check Usage Access, available storage and try again.")
     }
 
+    suspend fun years(): List<Int> = withContext(Dispatchers.IO) {
+        serial.withLock { store.years() }
+    }
+
     suspend fun year(year: Int): Report = serial.withLock {
         withContext(Dispatchers.IO) { Report(store.days(LocalDate.of(year,1,1), LocalDate.of(year,12,31))) }
     }

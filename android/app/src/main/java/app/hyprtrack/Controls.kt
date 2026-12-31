@@ -25,6 +25,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.LocalActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -119,8 +122,9 @@ import java.util.Locale
     var cancel by rememberSaveable { mutableStateOf(false) }
     val timer = s.timer
     val mins = input.toIntOrNull()
+    val activity = LocalActivity.current as MainActivity
     val left by produceState(initialValue=timer?.let {app.remaining(it)} ?: 0L,timer) {
-        if(timer!=null) {
+        if(timer!=null) activity.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 value=app.remaining(timer)
                 if (value==0L) { app.refresh();break }

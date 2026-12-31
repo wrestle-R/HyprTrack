@@ -44,6 +44,8 @@ class JourneysTest {
         text("Use focus without access").performScrollTo().performClick()
         show("Start focus")
         text("Start focus").performScrollTo().performClick()
+        ui.waitUntil(10000) { app.state.value.timer != null }
+        ui.waitForIdle()
         show("End session")
         ui.activityRule.scenario.recreate()
         show("End session")
@@ -78,8 +80,7 @@ class JourneysTest {
         text("Settings").performClick()
         show("HyprTrack Wrapped")
         text("HyprTrack Wrapped").performScrollTo().performClick()
-        show("Done")
-        text("Done").performClick()
+        ui.onNodeWithContentDescription("Close Wrapped").assertIsDisplayed().performClick()
         show("Activity access")
         command("appops set app.hyprtrack GET_USAGE_STATS deny")
         runBlocking { app.refresh(force=true) }
@@ -89,11 +90,23 @@ class JourneysTest {
 
     @Test fun sampleSnapshotsAndWidgetLayouts() {
         val report = Report(listOf(Day(LocalDate.now(), mapOf("maps" to 3*MINUTE))))
-        for(wide in listOf(true,false)) {
-            val b=snapshot(app,report,2026,mapOf("maps" to "City atlas"),wide)
-            Assert.assertEquals(wide,b.width>b.height)
-            Assert.assertNotEquals(b.getPixel(0,0),b.getPixel(75,if(wide) 644 else 823))
-            b.recycle()
+        val art = StoryArt(app)
+        val story = YearStory(report,2026,mapOf("maps" to "City atlas"))
+        for(light in listOf(true,false)) {
+            val b=art.poster(story,light)
+            Assert.assertEquals(1080,b.width)
+            Assert.assertEquals(1600,b.height)
+            Assert.assertEquals(orange,b.getPixel(78,160))
+            Assert.assertNotEquals(b.getPixel(0,0),b.getPixel(75,480))
+            val uri=runBlocking { saveImage(app,b,2026) }
+            try {
+                val saved=app.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
+                Assert.assertTrue(b.sameAs(saved))
+                saved.recycle()
+            } finally {
+                app.contentResolver.delete(uri,null,null)
+                b.recycle()
+            }
         }
         ui.runOnIdle {
             val manager=AppWidgetManager.getInstance(app)
@@ -104,6 +117,41 @@ class JourneysTest {
                 Assert.assertNotNull(widget.findViewById<TextView>(R.id.caption))
             }
         }
+    }
+
+    @Test fun wrappedStoryAndReplay() {
+        val date=LocalDate.now()
+        Ledger(app).use {
+            it.replace(Day(date,mapOf("maps" to 60*MINUTE,"notes" to 30*MINUTE),
+                hours=List(24) { h -> if(h==8) 60*MINUTE else if(h==9) 30*MINUTE else 0L }),
+                NetworkDay(1,mapOf("notes" to Transfer(9000,500))))
+            it.addFocus(12L,date,MINUTE)
+        }
+        runBlocking { app.refresh() }
+        show("Settings")
+        text("Settings").performClick()
+        show("HyprTrack Wrapped")
+        text("HyprTrack Wrapped").performScrollTo().performClick()
+        show("Next")
+        if(ui.onAllNodesWithText("Pause").fetchSemanticsNodes().isNotEmpty()) text("Pause").performClick()
+        val chapters=YearStory(runBlocking { app.year(date.year) },date.year,app.state.value.labels).chapters
+        repeat(chapters.size-2) {
+            text("Next").assertIsDisplayed().performClick()
+            ui.waitForIdle()
+        }
+        text("Snapshot").performClick()
+        show("Use light")
+        text("Use light").performClick()
+        show("Use dark")
+        text("Replay").performClick()
+        show("Next")
+        ui.onNodeWithContentDescription("Preview snapshot").performClick()
+        show("Save PNG")
+        ui.onNodeWithContentDescription("Previous story").performClick()
+        show("Snapshot")
+        ui.onNodeWithContentDescription("Close Wrapped").performClick()
+        show("Activity access")
+        runBlocking { app.erase().join() }
     }
 
     @Test fun limitsOnlyRemindOnce() {
