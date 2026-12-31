@@ -47,9 +47,9 @@ export function SiteHeader() {
   }
 
   return <header className="site-header shell">
-    <Link href="/" className="brand" aria-label="HyprTrack home" onClick={() => setOpen(false)}><Mark /><span>HyprTrack</span></Link>
+    <Link href="/" className="brand" aria-label="HyprTrack home" onClick={() => setOpen(false)}><Mark /><span>HyprTrack<span className="brand-dot">.</span></span></Link>
     <nav id="main-navigation" className={`main-nav ${open ? "is-open" : ""}`} aria-label="Main navigation">
-      <Link href="/#features" onClick={() => setOpen(false)}>Preview</Link>
+      <Link href="/#features" onClick={() => setOpen(false)}>Features</Link>
       <Link href="/docs" aria-current={pathname.startsWith("/docs") ? "page" : undefined} onClick={() => setOpen(false)}>Docs</Link>
       <Link href="/releases" aria-current={pathname === "/releases" ? "page" : undefined} onClick={() => setOpen(false)}>Releases</Link>
       <a href={REPO} onClick={() => setOpen(false)}>GitHub <span className="sr-only">repository</span></a>

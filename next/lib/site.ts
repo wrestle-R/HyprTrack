@@ -2,10 +2,10 @@ export const VERSION = "2.4.0";
 export const REPO = "https://github.com/wrestle-R/HyprTrack";
 export const RELEASE = `${REPO}/releases/tag/v${VERSION}`;
 export const LINUX_FILES = [
-  { label: "AppImage", description: "Portable desktop app", path: "/appimage", file: `HyprTrack.Desktop_${VERSION}_amd64.AppImage` },
-  { label: "DEB", description: "Debian and Ubuntu", path: "/deb", file: `HyprTrack.Desktop_${VERSION}_amd64.deb` },
-  { label: "RPM", description: "Fedora and compatible systems", path: "/rpm", file: `HyprTrack.Desktop-${VERSION}-1.x86_64.rpm` },
-  { label: "Checksums", description: "Verify a download", path: "/checksums", file: "SHA256SUMS" },
+  { label: "AppImage", path: "/appimage", file: `HyprTrack.Desktop_${VERSION}_amd64.AppImage` },
+  { label: "DEB", path: "/deb", file: `HyprTrack.Desktop_${VERSION}_amd64.deb` },
+  { label: "RPM", path: "/rpm", file: `HyprTrack.Desktop-${VERSION}-1.x86_64.rpm` },
+  { label: "Checksums", path: "/checksums", file: "SHA256SUMS" },
 ] as const;
 export const SITE_URL = "https://gethyprtrack.vercel.app";
 export const INSTALL = `curl -fsSL ${SITE_URL}/install.sh | bash -s -- --autostart`;

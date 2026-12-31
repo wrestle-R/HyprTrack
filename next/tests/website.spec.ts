@@ -88,18 +88,18 @@ test("screenshot tabs show matching appearances and work from the keyboard",asyn
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.goto("/");
   await expect(page.getByRole("tabpanel").getByRole("img")).toHaveAttribute("src",/light_screenshot/);
-  await page.getByRole("tab",{name:/Settings/}).click();
+  await page.getByRole("tab",{name:/Make it yours/}).click();
   await expect(page.getByRole("tabpanel").getByRole("img")).toHaveAttribute("alt",/light settings/);
   await expect(page.getByRole("tabpanel").getByRole("img")).toHaveAttribute("src",/settings_light_screenshot/);
   await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("tab",{name:/Focus timer/})).toHaveAttribute("aria-selected","true");
+  await expect(page.getByRole("tab",{name:/Time to focus/})).toHaveAttribute("aria-selected","true");
   await expect(page.getByRole("tabpanel").getByRole("img")).toHaveAttribute("alt",/light Pomodoro/);
   await expect(page.getByRole("tabpanel").getByRole("img")).toHaveAttribute("src",/pomodoro_light_screenshot/);
   await page.getByRole("button",{name:"Switch to dark mode"}).click();
   await expect(page.getByRole("tabpanel").getByRole("img")).toHaveAttribute("alt",/dark Pomodoro/);
   await expect(page.getByRole("tabpanel").getByRole("img")).toHaveAttribute("src",/pomodoro_screenshot/);
   await expect(page.locator(".product-caption .theme-preview-dark")).toBeVisible();
-  await page.getByRole("tab",{name:/Overview/}).click();
+  await page.getByRole("tab",{name:/The big picture/}).click();
   await expect(page.getByRole("tabpanel").getByRole("img")).toHaveAttribute("src",/dark_screenshot/);
   await page.reload();
   await expect(page.getByRole("tabpanel").getByRole("img")).toHaveAttribute("src",/dark_screenshot/);
@@ -201,7 +201,7 @@ test("previews are loaded before switching tabs and reuse their images",async({p
   await expect.poll(() => images.evaluateAll(nodes => nodes.every(node => (node as HTMLImageElement).complete && (node as HTMLImageElement).naturalWidth > 0))).toBe(true);
   const imageRequests:string[] = [];
   page.on("request",request => { if (request.resourceType() === "image") imageRequests.push(request.url()); });
-  for (const title of ["Settings","Focus timer","Overview"]) {
+  for (const title of ["Make it yours","Time to focus","The big picture"]) {
     await page.getByRole("tab",{name:new RegExp(title)}).click();
     await expect(page.getByRole("tabpanel").getByRole("img")).toBeVisible();
   }
@@ -260,30 +260,14 @@ test("releases show the command, requirements and individual Linux files", async
   }
 });
 
-test("desktop availability and interactive previews are clear on the homepage", async ({page}) => {
+test("the original landing layout leads with the day dial and explains platform availability",async({page}) => {
   await page.goto("/");
-  await expect(page.getByRole("heading",{level:1})).toHaveText(/Screen time for\s*every desktop/);
-  await expect(page.locator(".platform-status")).toContainText("Linux x86_64 Available");
-  await expect(page.locator(".platform-status")).toContainText("Mac In testing");
-  await expect(page.locator(".platform-status")).toContainText("Windows Planned");
-
-  await page.getByRole("tab",{name:"Settings"}).click();
-  const enlarge = page.getByRole("button",{name:"Enlarge app preview"});
-  await enlarge.click();
-  const dialog = page.getByRole("dialog",{name:"Settings preview"});
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("img")).toHaveAttribute("src",/settings_light_screenshot/);
-  await expect.poll(() => dialog.getByRole("img").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(1000);
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  await expect(enlarge).toBeFocused();
-
-  await page.getByRole("button",{name:"Find the next Minecraft session"}).click();
-  await expect(page.locator(".dial-time")).toHaveText("22:00");
-  await page.getByRole("button",{name:"Find the next VS Code session"}).click();
-  await expect(page.locator(".dial-time")).toHaveText("23:15");
-  await page.getByRole("button",{name:"Find the next VS Code session"}).click();
-  await expect(page.locator(".dial-time")).toHaveText("00:00");
+  const hero = page.locator(".hero");
+  await expect(hero.getByRole("heading",{level:1})).toHaveAccessibleName("Time leaves a trace.");
+  await expect(hero.getByRole("slider",{name:/Drag through a day/})).toBeVisible();
+  await expect(hero.locator("em")).toHaveText("trace.");
+  await expect(page.locator("#download")).toContainText("Linux x86_64 is available now. Mac is in testing and Windows is planned.");
+  await expect(page.locator(".product-chrome")).toContainText("v2.4.0");
 });
 
 test("previous release notes can be read and closed with the keyboard",async({page}) => {
