@@ -475,6 +475,15 @@ class JourneysTest {
             runBlocking { app.setFocusEnabled(false).join() }
         }
         ui.waitUntil(10_000) { notifications.activeNotifications.none { it.id == 42 } }
+        // The dashboard survives repeated returns from the launcher. Force
+        // a report refresh while stopped to also exercise the new observer.
+        repeat(3) {
+            show("Tracking is off")
+            ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            try { runBlocking { app.refresh(force = true) } }
+            finally { ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED) }
+        }
+        show("Tracking is off")
     }
 
     private fun openWrapped() {

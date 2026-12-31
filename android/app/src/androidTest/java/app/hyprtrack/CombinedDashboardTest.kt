@@ -143,6 +143,11 @@ class CombinedDashboardTest {
         assertEquals(totals, Overlap(series.sumOf { it.phone }, series.sumOf { it.desktop },
             series.sumOf { requireNotNull(it.simultaneous) }, series.sumOf { requireNotNull(it.combined) }))
         ui.onNodeWithTag("combined-total").assertIsDisplayed().assertTextEquals("10h 48m")
+        val root = ui.onNodeWithTag("report-screen").getUnclippedBoundsInRoot()
+        for (name in listOf("This phone", "Studio laptop", "Combined")) {
+            val tab = ui.onNode(hasText(name) and hasClickAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
+            check(tab.left >= root.left && tab.right <= root.right) { "Clipped device switch" }
+        }
         checkDeviceTimes()
         ui.onNodeWithTag("combined-incomplete").assertDoesNotExist()
         captureBoth("overview")
@@ -164,7 +169,7 @@ class CombinedDashboardTest {
     }
 
     @Test fun rankingsRouteEachAppToItsOwnDevice() {
-        reportList().performScrollToIndex(1)
+        reportList().performScrollToNode(hasText("All apps"))
         reveal(hasText("All apps"))
         captureBoth("details")
         reveal(hasTestTag("combined-app-phone-0")).assertTextContains("Ripple Chat")

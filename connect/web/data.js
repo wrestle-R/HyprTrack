@@ -64,7 +64,7 @@ export async function fetchReport(call, id, count, through, signal, pages, combi
           requireValid(day.ms <= end - start)
           requireValid(typeof day.detail === 'boolean' && typeof day.network === 'boolean' &&
             (day.available == null || typeof day.available === 'boolean'))
-          const available = day.available !== false && (day.detail || day.ms > 0)
+          const available = day.available ?? (day.detail || day.ms > 0)
           if (day.network) requireValid([day.rx, day.tx].every(n => Number.isSafeInteger(n) && n >= 0))
           days.push({...day, available})
         } else days.push(day)
@@ -144,6 +144,22 @@ function measure(points, spans, key) {
   }
 }
 
+// The next wall hour can be interrupted by a clock change, e.g. at
+// 02:45 on the Chatham Islands. Split at the exact offset change first.
+function nextHour(start, end) {
+  const local = new Date(start)
+  const offset = local.getTimezoneOffset()
+  let high = Math.min(end, start + (60 - local.getMinutes()) * 60000 - local.getSeconds() * 1000 - local.getMilliseconds())
+  if (new Date(high - 1).getTimezoneOffset() === offset) return high
+  let low = start
+  while (high - low > 1) {
+    const mid = low + Math.floor((high - low) / 2)
+    if (new Date(mid).getTimezoneOffset() === offset) low = mid
+    else high = mid
+  }
+  return high
+}
+
 function compare(phone, desktop, mobile, local) {
   const points = []
   const hourly = phone.length === 1
@@ -151,7 +167,7 @@ function compare(phone, desktop, mobile, local) {
     const {start, end} = dayBounds(day.date)
     for (let t = start; t < end;) {
       // Step in real elapsed time. A local day can skip or repeat an hour.
-      const next = hourly ? Math.min(end, t + (60 - new Date(t).getMinutes()) * 60000) : end
+      const next = hourly ? nextHour(t, end) : end
       points.push({start: t, end: next, phone: 0, desktop: 0, either: 0})
       t = next
     }

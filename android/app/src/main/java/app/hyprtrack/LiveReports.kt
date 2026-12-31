@@ -22,7 +22,7 @@ import org.json.JSONObject
 val LocalOverlap = compositionLocalOf<Overlap?> { null }
 internal val LocalCombinedSeries = compositionLocalOf<List<Overlap>?> { null }
 
-private data class Live(
+internal data class LiveReport(
     val days: List<Day>, val labels: Map<String, String>, val overlap: Overlap?,
     val desktop: List<Day> = days, val series: List<Overlap>? = null
 )
@@ -52,8 +52,10 @@ private fun JSONObject.desktopDay(date: LocalDate, zone: ZoneId): Day {
     return day
 }
 
-private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, phone: List<Day>?, pages: MutableMap<String, JSONObject>): Live {
-    val zone = ZoneId.systemDefault()
+internal suspend fun loadPeer(
+    from: LocalDate, through: LocalDate, phone: List<Day>?, pages: MutableMap<String, JSONObject>,
+    zone: ZoneId = ZoneId.systemDefault(), query: suspend (JSONObject) -> JSONObject
+): LiveReport {
     val count = ChronoUnit.DAYS.between(from, through).toInt() + 1
     require(count in 1..366)
     var reliableClock = true
@@ -64,8 +66,11 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
         val previous = pages[key]
         request.put("tag", previous?.optString("tag").orEmpty())
         val sent = System.currentTimeMillis()
-        val answer = Connect.query(id, request)
+        currentCoroutineContext().ensureActive()
+        val answer = query(request)
+        currentCoroutineContext().ensureActive()
         val received = System.currentTimeMillis()
+        require(answer.getInt("v") == 1)
         if (received < sent || received - sent > 5000 ||
             answer.getLong("now") !in (sent - 2000)..(received + 2000)) reliableClock = false
         if (answer.optBoolean("unchanged")) return checkNotNull(previous)
@@ -90,39 +95,45 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
             }
         }
         require(page.getBoolean("more") == (rows.size < count))
-        if (rows.size < count) require(page.getInt("next") == rows.size)
+        if (rows.size < count || page.has("next")) require(page.getInt("next") == rows.size)
     }
-    if (phone == null) return Live(rows, labels, null)
+    if (phone == null) return LiveReport(rows, labels, null)
     val local = phone.associateBy { it.date }
     val merged = rows.map { mergeDesktopDay(it, local[it.date], includeSessions = false) }
     val pTotal = phone.sumOf { it.total }
     val dTotal = rows.sumOf { it.total }
-    val unknown = Live(merged, labels, Overlap(pTotal, dTotal, null, null), rows)
+    val unknown = LiveReport(merged, labels, Overlap(pTotal, dTotal, null, null), rows)
     if (!reliableClock || rows.any { !it.detailed } || local.size != count ||
         phone.any { it.sessions == null || ZoneId.of(it.zoneId).rules != zone.rules }) return unknown
     val desktop = mutableListOf<Span>()
     val start = from.start(zone)
     val end = through.plusDays(1).start(zone)
+    var requests = 0
     do {
+        if (++requests > 128) return unknown
         val page = fetch("intervals", desktop.size)
         if (!reliableClock || !page.getBoolean("detail")) return unknown
         val part = page.getJSONArray("intervals")
-        require(part.length() <= 1024)
+        if (part.length() > 1024 || desktop.size + part.length() > 100_000) return unknown
+        val more = page.getBoolean("more")
+        if (more && part.length() == 0) return unknown
+        if (page.optInt("next", -1) != desktop.size + part.length()) return unknown
         repeat(part.length()) {
             val pair = part.getJSONArray(it)
-            val span = Span(pair.getLong(0), pair.getLong(1))
-            require(span.start >= start && span.end <= end)
-            desktop += span
+            if (pair.length() != 2) return unknown
+            val a = pair.getLong(0)
+            val b = pair.getLong(1)
+            if (a < start || b <= a || b > end) return unknown
+            desktop += Span(a, b)
         }
-        if (!page.getBoolean("more")) break
-        if (part.length() == 0 || desktop.size > 100_000 || page.getInt("next") != desktop.size) return unknown
+        if (!more) break
     } while (true)
     val phoneSpans = phone.flatMap { day -> day.sessions.orEmpty().map { Span(it.start,it.end) } }
     // Check each local day against both sources, not only the range total. The
     // bins are the only extra data carried into Compose. No session replica.
     val series = combinedSeries(phone, rows, phoneSpans, desktop, zone, from, through) ?: return unknown
     val together = series.sumOf { requireNotNull(it.simultaneous) }
-    return Live(merged, labels, Overlap(pTotal, dTotal, together, pTotal + dTotal - together), rows, series)
+    return LiveReport(merged, labels, Overlap(pTotal, dTotal, together, pTotal + dTotal - together), rows, series)
 }
 
 @Composable fun DeviceReport(s: State, from: LocalDate, through: LocalDate,
@@ -171,14 +182,17 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
         key(from, through, selected?.id, selected?.lastConnected, both, if (selected == null) 0 else status.generation, attempt) {
             var phone by remember { mutableStateOf<List<Day>?>(null) }
             var failed by remember { mutableStateOf(false) }
-            if (active && (selected == null || both)) LaunchedEffect(Unit) {
+            var live by remember { mutableStateOf<LiveReport?>(null) }
+            var manualRefresh by remember { mutableIntStateOf(0) }
+            // Keep the same slots across stop/resume. The effect alone owns
+            // the range subscription and releases it while the app is hidden.
+            LaunchedEffect(active) {
+                if (!active || selected != null && !both) return@LaunchedEffect
                 try { app.observeRange(from, through).collect { phone = it } }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { failed = true }
             }
             val rows = phone
-            var live by remember { mutableStateOf<Live?>(null) }
-            var manualRefresh by remember { mutableIntStateOf(0) }
             if (selected != null && (!both || rows != null)) {
                 val pages = remember { java.util.concurrent.ConcurrentHashMap<String, JSONObject>() }
                 DisposableEffect(pages) { onDispose { pages.clear() } }
@@ -189,7 +203,9 @@ private suspend fun loadPeer(id: String, from: LocalDate, through: LocalDate, ph
                         year == null && (manual || through == s.today)
                     }.onStart { emit(false) }.collectLatest { manual ->
                         try {
-                            live = withContext(Dispatchers.IO) { loadPeer(selected.id, from, through, rows, pages) }
+                            live = withContext(Dispatchers.IO) {
+                                loadPeer(from, through, rows, pages) { request -> Connect.query(selected.id, request) }
+                            }
                             if (manual) manualRefresh++
                             failed = false
                         } catch (e: CancellationException) {

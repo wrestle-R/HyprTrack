@@ -7,9 +7,15 @@ Skip pairing during setup if you just want to track this phone. Nothing signs in
 1. Build the [desktop companion](../../connect/OPERATIONS.md) from the same HyprTrack checkout. The stable desktop installer does not include it yet. Run `hyprtrack-connect open` or open Connect from Settings on desktop builds with the integration.
 2. Choose **Local network only** and **Pair a phone**. Both devices need the same trusted private IPv4 network. A guest network or firewall can block this. Do not forward a port.
 3. On Android, open **Settings → Connected devices → Scan desktop QR code**. Allow camera access, verify the computer’s name and tap **Pair**. Check the phone name before approving it on your desktop. Every attempt needs a fresh code after two minutes or a rejection.
-4. Leave the Android app in view. Select your desktop or **All devices** above a report. The desktop can also request a phone report. If multiple desktops are online, select one before combining it with your phone.
+4. Keep HyprTrack open on your phone. Choose the laptop above a report to see its activity, or tap **Combined** to see both devices. If several computers are online, choose one first, then tap **Phone +** and its name.
 
 The desktop companion can run at login. The main dashboard can close. An approved phone can still request reports while the computer is locked or its lid is closed if it stays awake. Sleep stops access. Connect does not keep the computer awake. Android only serves phone analytics while HyprTrack is visible. **Disconnect** pauses a pairing. **Revoke** requires a new QR code. **Off** shuts down connections and retains encrypted pairing settings.
+
+## Read a combined day
+
+On **Today**, the big number counts each minute once. If you used a laptop for 8 hours, a phone for 3 hours and both for 1 of those hours, the total is 10 hours. The smaller device totals still show all 8 and 3 hours. Tap a bar to see how much of that hour was phone only, both or desktop only. **Reset** brings back the full breakdown. Change the date range for a longer view.
+
+Top apps stays grouped by device. The same app can be active on both screens. Dataflow adds bytes, even during simultaneous use, and flags dates without readings. If either device lacks the intervals needed to check overlap, the dashboard shows each device separately.
 
 ## Inspect an hour or a session
 
@@ -29,7 +35,7 @@ An expiring invitation carries a certificate fingerprint, an ephemeral challenge
 
 Android encrypts the device settings with a Keystore-backed AES-GCM key in app-private, backup-excluded storage. The desktop uses its system keyring. Analytics do not enter that settings file. Queries read local data and send only the requested period. Daily breakdowns include up to 12 apps and 10 network entries, with remaining totals grouped as Other. Remote rankings across many days can therefore be incomplete. The phone’s own history uses its full app breakdown.
 
-**Combined screen time** merges absolute activity intervals and counts the union once. Detailed app breakdowns still show each device’s contribution. If history was summarized, the reported intervals disagree with the totals, or the clocks differ materially, the UI labels the sum and withholds overlap. This is recorded activity, not proof that a person paid attention. Two devices with a shared clock error cannot establish absolute accuracy.
+**Combined screen time** merges absolute activity intervals and counts the union once. Detailed app breakdowns still show each device’s contribution. If history was summarized, the reported intervals disagree with the totals, or the clocks differ materially, the dashboard withholds the combined duration and overlap. Screen time measures recorded activity. It can include periods when a screen was left on. Two devices with a shared clock error cannot establish absolute accuracy.
 
 The phone drops remote reports when the screen leaves composition or the connection ends. A disconnected desktop view falls back to local history. The companion clears its phone report on disconnect. Network failure detection takes time. A deliberate Wrapped export is the exception to live-only viewing. Widgets, automatic exports and local storage never use remote reports.
 

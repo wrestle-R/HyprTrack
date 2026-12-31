@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 @Composable internal fun PairOfMetrics(first: String, value: String, second: String, other: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -26,8 +27,12 @@ import androidx.compose.ui.unit.dp
 internal fun fraction(part: Long, total: Long) = part.toFloat() / total.coerceAtLeast(1L)
 internal fun percent(part: Long, total: Long): String {
     if (total <= 0L) return "Unavailable"
-    if (part in 1 until total && part * 100.0 / total < 1) return "<1%"
-    return "${(part * 100.0 / total).toInt()}%"
+    val share = part * 100.0 / total
+    return when {
+        part in 1 until total && share < 1 -> "<1%"
+        part < total && share > 99 -> ">99%"
+        else -> "${share.roundToInt()}%"
+    }
 }
 
 @Composable private fun UsageComparison(

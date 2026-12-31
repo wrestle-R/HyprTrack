@@ -31,6 +31,7 @@ for kind in screen goal apps week pickups network focus; do
 done
 grep -q '^kind=mixed ' evidence/widgets/measurements.txt || failed=1
 run_test WidgetHostTest || failed=1
+run_test DeviceTabsTest || failed=1
 run_test CombinedDashboardTest || failed=1
 mkdir -p evidence/combined
 adb exec-out run-as app.hyprtrack tar -cf - files/combined |

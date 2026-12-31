@@ -1,0 +1,163 @@
+package app.hyprtrack
+
+import android.content.pm.ApplicationInfo
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+
+class DeviceTabsTest {
+    @get:Rule val ui = createComposeRule()
+    private var names by mutableStateOf(listOf("Studio", "Library"))
+    private var selection by mutableStateOf(-1 to false)
+    private val choices = mutableListOf<Pair<Int, Boolean>>()
+
+    @Before fun disposableOnly() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposable") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
+    }
+
+    private fun show(width: Dp = 680.dp, fontScale: Float = 1f) {
+        ui.setContent {
+            HyprTheme {
+                val density = Density(LocalDensity.current.density, fontScale)
+                CompositionLocalProvider(LocalDensity provides density) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+                        Box(Modifier.width(width).testTag("tabs")) {
+                            val (index, combined) = selection
+                            DeviceTabs(phone = index < 0, both = combined, names = names, selected = index) { id, both ->
+                                selection = id to both
+                                choices += selection
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // A partially clipped node can pass assertIsDisplayed and a semantics click can bypass hit testing.
+    private fun control(label: String, inMenu: Boolean = false): SemanticsNodeInteraction {
+        val parent = if (inMenu) isPopup() else hasTestTag("tabs")
+        val item = ui.onNode(hasAnyAncestor(parent) and hasClickAction() and hasText(label))
+            .assertIsDisplayed().assertIsEnabled()
+            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        val container = ui.onNode(parent).fetchSemanticsNode().boundsInRoot
+        val node = item.fetchSemanticsNode()
+        val bounds = node.boundsInRoot
+        assertEquals("Clipped width of $label", node.size.width.toFloat(), bounds.width, 1f)
+        assertEquals("Clipped height of $label", node.size.height.toFloat(), bounds.height, 1f)
+        assertTrue("$label at $bounds outside $container", bounds.left >= container.left &&
+            bounds.top >= container.top && bounds.right <= container.right && bounds.bottom <= container.bottom)
+        return item
+    }
+
+    private fun SemanticsNodeInteraction.tap() = performTouchInput { click() }
+
+    private fun choose(from: String, name: String) {
+        control(from).tap()
+        control(name, inMenu = true).tap()
+        control(name).assertIsSelected()
+    }
+
+    @Test fun switchingDesktopsChangesWhichDeviceIsCombinedWithThePhone() {
+        show()
+        control("This phone").assertIsSelected()
+        control("Choose desktop").assertIsNotSelected()
+        ui.onAllNodes(hasClickAction()).assertCountEquals(2)
+        choose("Choose desktop", "Studio")
+        control("This phone").assertIsNotSelected()
+        control("Phone + Studio").assertIsNotSelected().tap()
+        control("Phone + Studio").assertIsSelected()
+        control("Studio").assertIsNotSelected()
+        choose("Studio", "Library")
+        ui.onNodeWithText("Phone + Studio").assertDoesNotExist()
+        control("Phone + Library").assertIsNotSelected().tap()
+        control("Phone + Library").assertIsSelected()
+        control("This phone").tap()
+        control("This phone").assertIsSelected()
+        control("Choose desktop").assertIsNotSelected()
+        ui.onNodeWithText("Phone + Library").assertDoesNotExist()
+        ui.runOnIdle {
+            assertEquals(listOf(0 to false, 0 to true, 1 to false, 1 to true, -1 to false), choices)
+        }
+    }
+
+    @Test fun identicalNamesRouteEachDesktopAndCombinedChoiceByIndex() {
+        names = listOf("Studio", "Studio")
+        show()
+        choose("Choose desktop", "2 · Studio")
+        control("Phone + 2 · Studio").tap()
+        choose("2 · Studio", "1 · Studio")
+        control("Phone + 1 · Studio").tap()
+        ui.runOnIdle { assertEquals(listOf(1 to false, 1 to true, 0 to false, 0 to true), choices) }
+    }
+
+    @Test fun losingTheSelectedDesktopClearsItsControlsAndLeavesTheRemainingPeerReachable() {
+        selection = 1 to true
+        show(width = 240.dp, fontScale = 2f)
+        control("Phone + Library").assertIsSelected()
+        control("Library").tap()
+        control("Library", inMenu = true).assertIsSelected()
+        control("Studio", inMenu = true).assertIsNotSelected()
+        ui.runOnIdle {
+            // DeviceRange supplies phone mode when the selected peer is no longer online.
+            names = listOf("Studio")
+            selection = -1 to false
+        }
+        ui.onNode(isPopup()).assertDoesNotExist()
+        ui.onNodeWithText("Library", substring = true).assertDoesNotExist()
+        control("This phone").assertIsSelected()
+        control("Studio").assertIsNotSelected().tap()
+        control("Studio").assertIsSelected()
+        control("Combined").assertIsNotSelected().tap()
+        control("Combined").assertIsSelected()
+        ui.runOnIdle {
+            names = emptyList()
+            selection = -1 to false
+        }
+        ui.onAllNodes(hasClickAction()).assertCountEquals(0)
+        ui.runOnIdle { assertEquals(listOf(0 to false, 0 to true), choices) }
+    }
+
+    @Test fun longNamesStayTappableInANarrowContainerAtDoubleFontScale() {
+        val first = "North studio " + "workstation".repeat(7)
+        val second = "South studio " + "workstation".repeat(7)
+        names = listOf(first, second)
+        show(width = 240.dp, fontScale = 2f)
+        for (label in listOf("This phone", "Choose desktop")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            ui.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val result = layouts.single()
+            assertFalse("Truncated $label at ${result.size}, content ${result.multiParagraph.width} x " +
+                "${result.multiParagraph.height}, lines ${result.lineCount}", result.hasVisualOverflow)
+        }
+        choose("Choose desktop", second)
+        control("Phone + $second").tap()
+        control("Phone + $second").assertIsSelected()
+        choose(second, first)
+        control("Phone + $first").tap()
+        control("This phone").tap()
+        control("This phone").assertIsSelected()
+        ui.runOnIdle {
+            assertEquals(listOf(1 to false, 1 to true, 0 to false, 0 to true, -1 to false), choices)
+        }
+    }
+}

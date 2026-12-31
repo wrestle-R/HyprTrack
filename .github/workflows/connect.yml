@@ -66,6 +66,8 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: tauri/package-lock.json
+      - name: Check combined screen time and clock changes
+        run: node --test ../connect/tests/combined-data.mjs
       - run: npm ci && npm test && npm run build
       - run: |
           sudo apt-get update
