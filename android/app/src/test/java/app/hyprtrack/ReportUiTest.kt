@@ -8,6 +8,15 @@ import org.junit.Test
 class ReportUiTest {
     private val today = LocalDate.of(2024, 3, 1)
 
+    @Test fun sharesRoundToTheNearestPercentWithoutLosingShortIntervals() {
+        assertEquals("65%", percent(126, 194))
+        assertEquals("0%", percent(0, 1000))
+        assertEquals("<1%", percent(1, 1000))
+        assertEquals(">99%", percent(999, 1000))
+        assertEquals("100%", percent(1000, 1000))
+        assertEquals("Unavailable", percent(0, 0))
+    }
+
     @Test fun selectedAndPreviousDatesCoverEqualCalendarDaysAcrossLeapDay() {
         val week = ReportRange.selected("Last 7 days", today)
         assertEquals(LocalDate.of(2024, 2, 24), week.from)

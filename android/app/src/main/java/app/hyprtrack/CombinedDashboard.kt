@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected as tabSelected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,7 +38,12 @@ import androidx.compose.ui.unit.*
     val scale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < 300.dp * scale
+        val separateRows = maxWidth < 155.dp * scale
         val stack = maxWidth < 222.dp * scale || names.size > 1
+        val labels = remember(names) {
+            val count = names.groupingBy { it }.eachCount()
+            names.mapIndexed { index, name -> if (count[name] == 1) name else "${index + 1} · $name" }
+        }
         val labelSize = if (compact) 12.sp else 14.sp
 
         @Composable fun tab(label: String, active: Boolean, id: Int, combined: Boolean, width: Modifier) {
@@ -53,31 +59,48 @@ import androidx.compose.ui.unit.*
         }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(3.dp).selectableGroup()) {
-            var menu by remember { mutableStateOf(false) }
-            val index = if (selected in names.indices) selected else 0
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                tab("This phone", phone, -1, false, Modifier.weight(1f))
-                if (names.size == 1) {
-                    tab(names.first(), !phone && !both, 0, false, Modifier.weight(1f))
-                } else Box(Modifier.weight(1f)) {
-                    TextButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth(),
+            var menu by remember(names) { mutableStateOf(false) }
+            val index = selected.takeIf { it in labels.indices }
+            @Composable fun computer(width: Modifier) {
+                if (labels.size == 1) {
+                    tab(labels.first(), !phone && !both, 0, false, width)
+                    return
+                }
+                val active = !phone && !both && index != null
+                Box(width) {
+                    TextButton(onClick = { menu = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { tabSelected = active },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
                         colors = ButtonDefaults.textButtonColors(
-                            containerColor = if (!phone && !both) sheet else Color.Transparent
+                            containerColor = if (active) sheet else Color.Transparent,
+                            contentColor = if (active) accent else hint
                         ), shape = RoundedCornerShape(10.dp)) {
-                        Text(if (selected < 0) "Choose desktop" else names[index], maxLines = 2,
-                            overflow = TextOverflow.Ellipsis)
+                        Text(if (index == null) "Choose desktop" else labels[index], maxLines = 2,
+                            fontSize = labelSize, lineHeight = if (compact) 15.sp else 18.sp,
+                            textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        names.forEachIndexed { id, name ->
-                            DropdownMenuItem(text = { Text(name) }, onClick = { menu = false; choose(id, false) })
+                        labels.forEachIndexed { id, name ->
+                            DropdownMenuItem(
+                                text = { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                modifier = Modifier.semantics { tabSelected = id == index },
+                                onClick = { menu = false; choose(id, false) }
+                            )
                         }
                     }
                 }
+            }
+            if (separateRows) {
+                tab("This phone", phone, -1, false, Modifier.fillMaxWidth())
+                computer(Modifier.fillMaxWidth())
+            } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                tab("This phone", phone, -1, false, Modifier.weight(1f))
+                computer(Modifier.weight(1f))
                 if (!stack) tab("Combined", both, 0, true, Modifier.weight(1f))
             }
-            if (stack && (names.size == 1 || selected >= 0)) {
-                tab(if (names.size == 1) "Combined" else "Phone + " + names[index],
-                    both, index, true, Modifier.fillMaxWidth())
+            if (stack && (labels.size == 1 || index != null)) {
+                tab(if (labels.size == 1) "Combined" else "Phone + " + labels[requireNotNull(index)],
+                    both, index ?: 0, true, Modifier.fillMaxWidth())
             }
         }
     }
@@ -302,7 +325,7 @@ private data class DeviceColors(val phone: Color, val both: Color, val desktop: 
             }
         }
         Gap(14)
-        Note(if (selected) "Time in this interval" else if (range.count == 1) "Full day" else "Full period")
+        Note(if (selected) "Time in this interval" else if (range.count == 1) "Day total" else "Period total")
         Gap(4)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val inline = maxWidth < 284.dp * scale

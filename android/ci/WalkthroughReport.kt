@@ -30,10 +30,10 @@ private fun sampleDesktop(date: LocalDate, zone: ZoneId): Day {
 @Composable internal fun WalkthroughReport(s: State, from: LocalDate, through: LocalDate,
     content: @Composable (State,List<Day>,Boolean) -> Unit) {
     val range = remember(from, through) { ReportRange(from, through) }
-    val rows = observedDays(range) ?: return
-    val desktop = remember(rows) { rows.map { sampleDesktop(it.date, ZoneId.systemDefault()) } }
     var index by remember { mutableIntStateOf(-1) }
     var both by remember { mutableStateOf(false) }
+    val rows = observedDays(range) ?: return
+    val desktop = remember(rows) { rows.map { sampleDesktop(it.date, ZoneId.systemDefault()) } }
     Column(Modifier.fillMaxSize()) {
         DeviceTabs(index < 0, both, listOf("Demo laptop"), index) { selected, together ->
             index = selected
