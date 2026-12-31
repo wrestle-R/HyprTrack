@@ -42,18 +42,39 @@ internal fun LazyListScope.dataflow(
     remote: Boolean, wide: Boolean, inspect: (String) -> Unit
 ) {
     val recorded = report.days.filter { it.hasTraffic }
-    val sources = listOfNotNull("All", "Wi-Fi".takeIf { report.wifi != null }, "Mobile".takeIf { report.mobile != null })
+    // Desktop totals have no transport breakdown. Even in a merged day these
+    // fields and the last-reading timestamp belong to Android alone.
+    val sources = if (remote) listOf("All") else listOfNotNull("All",
+        "Wi-Fi".takeIf { report.wifi != null }, "Mobile".takeIf { report.mobile != null })
     val source = filter.source.takeIf { it in sources } ?: "All"
     item {
-        Split(wide, {
+        val devices = LocalDesktopSource.current
+        val combined = devices?.phone != null
+        val phoneDays = devices?.phone?.count { it.hasTraffic } ?: 0
+        val desktopDays = devices?.days?.count { it.hasTraffic } ?: 0
+        val fewerDays = minOf(phoneDays, desktopDays)
+        val partial = combined && recorded.isNotEmpty() && fewerDays < range.count
+        val showTrend = !combined || range.count > 1
+        Split(wide && showTrend, {
             Panel {
-                Note("Total transferred")
+                Note(if (partial) "Partial total" else "Total transferred")
                 Gap(4)
                 Title(if (recorded.isEmpty()) "Unavailable" else formatBytes(report.bytes.total), 37)
                 Note(range.label)
                 if (recorded.isNotEmpty()) {
                     Rule()
                     PairOfMetrics("Downloaded", formatBytes(report.bytes.rx), "Uploaded", formatBytes(report.bytes.tx))
+                    if (combined) {
+                        val desktop = report.traffic.sumOf { (id, bytes) ->
+                            if (id.startsWith("desktop:")) bytes.total else 0L
+                        }
+                        Gap(14)
+                        PairOfMetrics("Phone", if (phoneDays == 0) "No reading" else formatBytes(report.bytes.total - desktop),
+                            "Desktop", if (desktopDays == 0) "No reading" else formatBytes(desktop))
+                        Gap(8)
+                        Note("Days with readings · Phone $phoneDays of ${range.count} · Desktop $desktopDays of ${range.count}")
+                        return@Panel
+                    }
                     if (report.wifi != null || report.mobile != null || !remote) {
                         Gap(14)
                         PairOfMetrics("Wi-Fi", report.wifi?.let { formatBytes(it.total) } ?: "Unknown",
@@ -72,12 +93,13 @@ internal fun LazyListScope.dataflow(
                     last.networkThrough?.let { Note("Last reading · ${last.stamp(it, true)}") }
                 } else {
                     Gap(8)
-                    Note(if (remote) "The selected device did not supply data usage for these dates."
+                    Note(if (combined) "Neither device reported data usage for these dates."
+                        else if (remote) "The selected device did not supply data usage for these dates."
                         else "Android has no traffic counters for these dates. Check Usage Access or select a different range.")
                 }
             }
         }, {
-            if (recorded.isNotEmpty()) NetworkTrend(report, range)
+            if (showTrend && recorded.isNotEmpty()) NetworkTrend(report, range, combined && fewerDays < recorded.size)
             else if (!remote) NetworkGoal()
         })
     }
@@ -110,20 +132,24 @@ internal fun LazyListScope.dataflow(
             }
             SettingsSearch("Search transfers", filter.query) { filter.query = it }
             if (sources.size > 1) Options(sources, source) { filter.source = it }
-            if (recorded.any { !it.detailed }) Note("Some dates have only a total for archived apps.")
+            val archived = if (LocalDesktopSource.current?.phone != null) report.traffic.any { it.first == ARCHIVE }
+                else recorded.any { !it.detailed }
+            if (archived) Note("Some dates have only a total for archived apps.")
             if (apps.isEmpty()) Note(if (search.isBlank()) "No per-app readings here." else "No matching transfers.")
         }
     }
     items(apps) { (id, bytes) ->
         key(id) {
+            val device = if (LocalDesktopSource.current?.phone == null) ""
+                else if (id.startsWith("desktop:")) "Desktop · " else "Phone · "
             AppRow(s.label(id), if (remote) "#remote" else id, formatBytes(bytes.total), fraction(bytes.total, total),
-                "Down ${formatBytes(bytes.rx)} · Up ${formatBytes(bytes.tx)}") { inspect(id) }
+                "${device}Down ${formatBytes(bytes.rx)} · Up ${formatBytes(bytes.tx)}") { inspect(id) }
         }
     }
     item { Note("Shared app identities and unidentified traffic are grouped separately.") }
 }
 
-@Composable private fun NetworkTrend(report: Report, range: ReportRange) {
+@Composable private fun NetworkTrend(report: Report, range: ReportRange, hasSingleDeviceDays: Boolean) {
     var direction by remember { mutableStateOf("Total") }
     fun amount(transfer: Transfer) = when (direction) {
         "Down" -> transfer.rx
@@ -132,6 +158,7 @@ internal fun LazyListScope.dataflow(
     }
     Panel {
         Title("Transfer history", 20)
+        if (hasSingleDeviceDays) Note("Some days include readings from only one device.")
         Options(listOf("Total", "Down", "Up"), direction) { direction = it }
         if (range.count == 1) {
             val day = report.days.first()

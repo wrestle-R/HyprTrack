@@ -17,8 +17,20 @@ internal data class TimelineDetail(
     val day: Day? = null,
     val labels: Map<String, String> = emptyMap(),
     val note: String? = null,
-    val loading: Boolean = false
+    val loading: Boolean = false,
+    val desktop: Day? = null
 )
+
+// App percentages, session counts and averages use just the app's device.
+// An inspected timeline can contain an app below the summary's top 12.
+internal fun DesktopSource.appDays(id: String, range: ReportRange, timeline: TimelineDetail?): List<Day> {
+    val remote = id.startsWith("desktop:")
+    val source = if (remote) days else phone.orEmpty()
+    val detail = timeline?.desktop.takeIf { remote && id != "desktop:#other" }
+    return source.filter { it.date in range.from..range.through }.map {
+        if (detail != null && detail.date == it.date) detail else it
+    }
+}
 
 internal fun desktopId(raw: String): String {
     require(raw.length in 1..512 && raw.isNotBlank())
@@ -120,7 +132,7 @@ internal suspend fun readTimeline(
                         local?.sessions != null && remote.sessions == null -> "Only phone sessions are available."
                         else -> null
                     }
-                    result.copy(day = mergeDesktopDay(remote, local, true), note = note)
+                    result.copy(day = mergeDesktopDay(remote, local, true), note = note, desktop = remote)
                 }
             } catch (e: CancellationException) {
                 throw e

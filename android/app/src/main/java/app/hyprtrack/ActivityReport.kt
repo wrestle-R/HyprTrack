@@ -94,10 +94,10 @@ internal class ActivityFilters(private val prefs: SharedPreferences) {
 
 internal fun LazyListScope.applications(
     s: State, report: Report, range: ReportRange, classes: Map<String, Classification>,
-    filters: ActivityFilters, remote: Boolean, inspect: (String) -> Unit, history: TimelineDetail?
+    filters: ActivityFilters, remote: Boolean, inspect: (String) -> Unit, history: TimelineDetail?, combined: Overlap?
 ) {
     val f = filters
-    val sorts = if (remote && report.sessionCounts.isEmpty()) appSorts - "Sessions" else appSorts
+    val sorts = if (remote && (combined != null || report.sessionCounts.isEmpty())) appSorts - "Sessions" else appSorts
     val order = f.order.takeIf { it in sorts } ?: sorts.first()
     item {
         Column {
@@ -147,11 +147,19 @@ internal fun LazyListScope.applications(
             val label = classes[id]
             val count = report.sessionCounts[id]
             val bytes = traffic[id]?.total
+            val desktop = id.startsWith("desktop:")
+            val source = if (desktop) "Desktop" else "Phone"
+            val deviceTime = when {
+                combined == null -> report.total
+                desktop -> combined.desktop
+                else -> combined.phone
+            }
             val detail = listOfNotNull(
+                if (combined != null) source else null,
                 if (f.view == "Excluded") "Tracking off" else null,
                 label?.category?.takeUnless { it == "Uncategorized" },
                 label?.kind?.takeUnless { it == "Neutral" },
-                if (ms != null && report.total > 0) "${percent(ms, report.total)} of screen time" else null,
+                if (ms != null && deviceTime > 0) "${percent(ms, deviceTime)} of screen time" else null,
                 if (s.label(id) != id && !remote && f.view == "Installed") id else null
             ).joinToString(" · ").ifBlank { null }
             val value = when (order) {
@@ -162,7 +170,7 @@ internal fun LazyListScope.applications(
             val share = when (order) {
                 "Data usage" -> fraction(bytes ?: 0L, report.bytes.total)
                 "Sessions" -> fraction(count?.toLong() ?: 0L, report.sessionCounts.values.sumOf { it.toLong() })
-                else -> fraction(ms ?: 0L, report.total)
+                else -> fraction(ms ?: 0L, deviceTime)
             }
             AppRow(s.label(id), if (remote) "#remote" else id, value ?: "No reading", share, detail) { inspect(id) }
         }

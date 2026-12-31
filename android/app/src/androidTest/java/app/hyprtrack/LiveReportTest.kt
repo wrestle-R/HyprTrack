@@ -51,9 +51,12 @@ class LiveReportTest {
                 }
             }
         }
-        assertEquals(Overlap(15 * MINUTE, 20 * MINUTE, 10 * MINUTE, 25 * MINUTE), fetch().overlap)
+        val exact = fetch()
+        assertEquals(Overlap(15 * MINUTE, 20 * MINUTE, 10 * MINUTE, 25 * MINUTE), exact.overlap)
+        assertEquals(listOf(local), exact.phone)
         for (report in listOf(fetch(jump = 10000), fetch(last = 1), fetch(repeatPage = true))) {
             assertEquals(Overlap(15 * MINUTE, 20 * MINUTE, null, null), report.overlap)
+            assertEquals(listOf(local), report.phone)
             assertNull(report.series)
         }
     }
@@ -179,6 +182,22 @@ class LiveReportTest {
             ui.onNodeWithText(duration(local.total + 3 * MINUTE)).assertExists()
             list.performScrollToNode(hasTestTag("combined-chart"))
             ui.onNodeWithTag("combined-chart").assertIsDisplayed()
+            val reads = timelineReads.get()
+            list.performScrollToNode(hasTestTag("combined-app-phone-0"))
+            ui.onNodeWithTag("combined-app-phone-0").performClick()
+            val firstApp = Report(listOf(local)).apps.first().second
+            val share = hasText("${percent(firstApp, local.total)} of screen time", substring = true)
+            list.performScrollToNode(share)
+            ui.onNode(share).assertIsDisplayed()
+            assertEquals("A phone app must not fetch a desktop timeline", reads, timelineReads.get())
+            ui.onNodeWithContentDescription("Back to report").performClick()
+            ui.onNodeWithTag("tab-$INSIGHTS").performClick()
+            list.performScrollToNode(hasContentDescription("Together by hour"))
+            ui.onNodeWithContentDescription("Together by hour").assertIsDisplayed()
+            ui.onNode(hasText("Phone only") and hasClickAction()).performClick()
+            ui.onNodeWithContentDescription("Phone only by hour").assertExists()
+            ui.onNodeWithTag("tab-$TODAY").performClick()
+            list.performScrollToNode(hasTestTag("combined-chart"))
             rpc(operation("revoke","*"))
             ui.waitUntil(15000) { !shown(newLabel) && !shown(marker) && shown("Desktop disconnected. Showing this phone.") }
             ui.onNodeWithTag("combined-total").assertDoesNotExist()

@@ -10,6 +10,36 @@ internal val kindsOfUse = listOf("Productive", "Entertainment", "Distracting", "
 
 internal data class Observation(val heading: String, val text: String, val id: String? = null)
 
+// Each value already represents the union of intervals on that device.
+// Adding the merged app rankings would count simultaneous activity twice.
+internal fun combinedFacts(range: ReportRange, total: Overlap, series: List<Overlap>?): List<Observation> = buildList {
+    val shared = total.simultaneous ?: return@buildList
+    val combined = total.combined ?: return@buildList
+    if (series == null || series.size != (if (range.count == 1) 24 else range.count)) return@buildList
+    if (combined == 0L) return@buildList
+    if (series.any { it.combined == null || it.simultaneous == null } ||
+        series.sumOf { it.combined!! } != combined || series.sumOf { it.simultaneous!! } != shared) return@buildList
+    if (total.phone >= 5 * MINUTE && shared >= MINUTE) {
+        add(Observation("While using your phone", "The desktop was active for ${duration(shared)} " +
+            "(${percent(shared, total.phone)} of phone time). You spent ${duration(total.phone - shared)} on the phone alone."))
+    }
+    if (range.count == 1) {
+        val late = series.take(5).sumOf { it.combined!! }
+        if (late >= MINUTE) add(Observation("After midnight", "You logged ${duration(late)} between midnight and 5 AM across both screens."))
+    } else if (shared > 0L) {
+        val count = series.count { (it.simultaneous ?: 0L) > 0L }
+        add(Observation("Days with overlap", "You used both screens at once on $count of ${range.count} days. " +
+            "That averaged ${duration(shared / count)} on those days."))
+    }
+    if (shared == 0L && total.phone > 0L && total.desktop > 0L)
+        add(Observation("Separate sessions", "Your phone and desktop time never overlapped during this period."))
+    val difference = abs(total.phone - total.desktop)
+    if (difference >= 10 * MINUTE) {
+        val longer = if (total.phone > total.desktop) "phone" else "desktop"
+        add(Observation("Most used screen", "You spent ${duration(difference)} more on your $longer than on the other screen."))
+    }
+}
+
 internal fun changeSentence(value: Long, prior: Long, format: (Long) -> String): String {
     if (value == prior) return "Unchanged at ${format(value)}"
     val direction = if (value > prior) "more" else "less"

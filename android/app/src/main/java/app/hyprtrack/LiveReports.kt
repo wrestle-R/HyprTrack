@@ -24,7 +24,7 @@ internal val LocalCombinedSeries = compositionLocalOf<List<Overlap>?> { null }
 
 internal data class LiveReport(
     val days: List<Day>, val labels: Map<String, String>, val overlap: Overlap?,
-    val desktop: List<Day> = days, val series: List<Overlap>? = null
+    val desktop: List<Day> = days, val series: List<Overlap>? = null, val phone: List<Day>? = null
 )
 
 private fun JSONObject.desktopDay(date: LocalDate, zone: ZoneId): Day {
@@ -102,7 +102,7 @@ internal suspend fun loadPeer(
     val merged = rows.map { mergeDesktopDay(it, local[it.date], includeSessions = false) }
     val pTotal = phone.sumOf { it.total }
     val dTotal = rows.sumOf { it.total }
-    val unknown = LiveReport(merged, labels, Overlap(pTotal, dTotal, null, null), rows)
+    val unknown = LiveReport(merged, labels, Overlap(pTotal, dTotal, null, null), rows, phone = phone)
     if (!reliableClock || rows.any { !it.detailed } || local.size != count ||
         phone.any { it.sessions == null || ZoneId.of(it.zoneId).rules != zone.rules }) return unknown
     val desktop = mutableListOf<Span>()
@@ -133,7 +133,7 @@ internal suspend fun loadPeer(
     // bins are the only extra data carried into Compose. No session replica.
     val series = combinedSeries(phone, rows, phoneSpans, desktop, zone, from, through) ?: return unknown
     val together = series.sumOf { requireNotNull(it.simultaneous) }
-    return LiveReport(merged, labels, Overlap(pTotal, dTotal, together, pTotal + dTotal - together), rows, series)
+    return LiveReport(merged, labels, Overlap(pTotal, dTotal, together, pTotal + dTotal - together), rows, series, phone)
 }
 
 @Composable fun DeviceReport(s: State, from: LocalDate, through: LocalDate,
@@ -229,8 +229,10 @@ internal suspend fun loadPeer(
                     val source = s.copy(days = result.days, labels = if (both) s.labels + result.labels else result.labels,
                         limits = emptyMap(), timer = null, excluded = emptySet(), problem = null,
                         focusEnabled = both && s.focusEnabled)
-                    val details = remember(selected.id, result.desktop, rows, manualRefresh) {
-                        DesktopSource(selected.id, result.desktop, rows, manualRefresh)
+                    // New Room rows can arrive while the peer is still replying.
+                    // Swap both devices, labels and overlap as one completed read.
+                    val details = remember(selected.id, result, manualRefresh) {
+                        DesktopSource(selected.id, result.desktop, result.phone, manualRefresh)
                     }
                     CompositionLocalProvider(LocalOverlap provides result.overlap, LocalDesktopSource provides details,
                         LocalCombinedSeries provides result.series) {

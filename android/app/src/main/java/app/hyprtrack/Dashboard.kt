@@ -185,11 +185,13 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
     var detail by remember { mutableStateOf<String?>(null) }
     val id = detail
     val inspect: (String) -> Unit = { detail = it }
+    val devices = LocalDesktopSource.current
+    val combined = LocalOverlap.current
     val onTimeline = page == APPS && activity.view == "Timeline"
     val detailDate = when {
         !remote -> null
         onTimeline -> activity.date ?: range.through
-        id != null && range.count == 1 && id != "desktop:#other" -> range.from
+        id != null && range.count == 1 && id.startsWith("desktop:") && id != "desktop:#other" -> range.from
         else -> null
     }
     val history = detailDate?.let { selectedTimeline(it) }
@@ -205,18 +207,18 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
     BackHandler(id != null) { detail = null }
     if (id != null) {
         key(id, range) {
-            if (onTimeline && selectedDay != null) {
-                // A selected interval opens its own day, including apps outside the summary ranking.
-                val dayOnly = remember(selectedDay) { Report(listOf(selectedDay)) }
-                AppDetail(effective, dayOnly, ReportRange(selectedDay.date, selectedDay.date), id, categories[id], remote, wide) { detail = null }
-            } else {
-                AppDetail(effective, report, range, id, categories[id], remote, wide) { detail = null }
+            val period = if (onTimeline && selectedDay != null) ReportRange(selectedDay.date, selectedDay.date) else range
+            val source = remember(devices, period, report, history) {
+                when {
+                    devices != null -> Report(devices.appDays(id, period, history))
+                    onTimeline && selectedDay != null -> Report(listOf(selectedDay))
+                    else -> report
+                }
             }
+            AppDetail(effective, source, period, id, categories[id], remote, wide) { detail = null }
         }
         return
     }
-    val devices = LocalDesktopSource.current
-    val combined = LocalOverlap.current
     if (remote && page == TODAY && devices?.phone != null && combined != null) {
         CombinedDashboard(s, range, devices, combined, LocalCombinedSeries.current, wide, inspect, go)
         return
@@ -244,7 +246,7 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
                 item { DashboardStats(s, report, range, categories, remote, wide, go) }
             }
             INSIGHTS -> item { key(range) { Insights(s, report, range, previous, priorNote, categories, remote, wide, inspect) } }
-            APPS -> applications(effective, report, range, categories, activity, remote, inspect, history)
+            APPS -> applications(effective, report, range, categories, activity, remote, inspect, history, combined)
             FLOW -> dataflow(s, report, range, past, flowFilters, remote, wide, inspect)
         }
         if (wrapped && !remote && page in listOf(TODAY, INSIGHTS)) item { WrappedLink { go(WRAPPED) } }

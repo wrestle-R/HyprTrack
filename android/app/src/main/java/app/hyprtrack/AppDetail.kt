@@ -46,6 +46,7 @@ import java.time.LocalDate
             Badge(if (remote) "#remote" else id, name)
             Column(Modifier.weight(1f)) {
                 Title(name, 21)
+                if (LocalDesktopSource.current?.phone != null) Note(if (id.startsWith("desktop:")) "Desktop" else "This phone")
                 if (!remote && name != id && !id.startsWith('#')) Note(id)
             }
         }

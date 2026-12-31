@@ -50,5 +50,5 @@ shutil.copy("ci/WalkthroughReport.kt", code)
 replace(code / "LiveReports.kt", "DeviceRange(s,from,through,null,content)",
         "WalkthroughReport(s,from,through,content)")
 replace(code / "DesktopTimeline.kt", "    return key(source.peer, date) {", """
-    if (source.peer == "walkthrough") return TimelineDetail(mergeDesktopDay(desktop, local, true))
+    if (source.peer == "walkthrough") return TimelineDetail(mergeDesktopDay(desktop, local, true), desktop = desktop)
     return key(source.peer, date) {""")
