@@ -4,6 +4,8 @@ import android.app.NotificationManager
 import android.app.job.JobScheduler
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
+import android.content.pm.PackageManager
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -400,9 +402,25 @@ class JourneysTest {
         fun names() = providers().map { it.provider.className.substringAfterLast('.') }.toSet()
         val standard = setOf("TodayWidget", "GoalWidget", "TopAppsWidget", "WeekWidget",
             "PickupsWidget", "NetworkWidget")
-        ui.waitUntil(15_000) { names() == standard }
+        val focus = ComponentName(app, FocusWidget::class.java)
+        fun checkWidgets(enabled: Boolean) {
+            val expected = if (enabled) standard + "FocusWidget" else standard
+            val state = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else if (Build.VERSION.SDK_INT < 31) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+            assertEquals(enabled, app.state.value.focusEnabled)
+            assertEquals(state, app.packageManager.getComponentEnabledSetting(focus))
+            // Android batches PACKAGE_CHANGED after DONT_KILL_APP. Check the real
+            // provider list too, without querying the package manager every frame.
+            val deadline = SystemClock.elapsedRealtime() + 40_000L
+            while (names() != expected && SystemClock.elapsedRealtime() < deadline) {
+                SystemClock.sleep(250)
+            }
+            assertEquals(expected, names())
+        }
+        checkWidgets(false)
         runBlocking { app.setFocusEnabled(true).join() }
-        ui.waitUntil(15_000) { names() == standard + "FocusWidget" }
+        checkWidgets(true)
         ui.runOnIdle {
             providers().forEach {
                 assertEquals(AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, it.widgetCategory)
@@ -411,7 +429,7 @@ class JourneysTest {
             }
         }
         runBlocking { app.setFocusEnabled(false).join() }
-        ui.waitUntil(15_000) { names() == standard }
+        checkWidgets(false)
     }
 
     @Test fun limitsOnlyRemindOnce() {

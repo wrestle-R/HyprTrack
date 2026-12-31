@@ -1,0 +1,5 @@
+<resources>
+    <!-- Android 10 and 11 also require an enabled manifest entry when
+         registering a provider after a package component change. -->
+    <bool name="focus_provider_enabled">true</bool>
+</resources>
