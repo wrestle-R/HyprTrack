@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, macos-15, macos-15-intel, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     defaults:
@@ -46,6 +46,15 @@ jobs:
           bash build.sh
       - if: runner.os == 'Linux'
         run: python3 tests/cli-smoke.py dist/linux-amd64/hyprtrack-connect
+      - if: runner.os != 'Linux'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check the packaged login command without pairing
+        if: runner.os != 'Linux'
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: python tests/packaged-login.py
       - uses: actions/upload-artifact@v4
         with:
           name: Connect-${{ matrix.os }}

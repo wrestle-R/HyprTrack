@@ -70,6 +70,8 @@ python3 tests/cli-smoke.py dist/linux-amd64/hyprtrack-connect
 
 Install zbarimg for the QR test. The test pairs two real engine instances through a loopback-only transport, exercises authorization in both directions and uses a disposable credential store. The Linux smoke test substitutes a private home directory and browser opener.
 
+On hosted Windows and Mac runners, [the login check](tests/packaged-login.py) runs the built companion from a path containing spaces. It reads the per-user Windows startup command or the Mac launch agent, replays it before pairing, checks that no listener or credentials remain, then removes the test entry. It checks both Mac architectures. A full desktop sign-out and restart still needs a separate test.
+
 The optional browser test requires Node, playwright-core, Chromium and zbarimg. Use an installed Playwright package or set `NODE_PATH` to its node_modules directory. Set `CONNECT_CHROMIUM` if Chromium is outside Playwright's default location.
 
 ```sh
