@@ -17,6 +17,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.util.SizeF
 import android.widget.ImageView
+import android.widget.RemoteViews
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -236,6 +237,22 @@ class WidgetHostTest {
             assertEquals(light, app.widgetLook(one))
             assertEquals(dark, app.widgetLook(two))
         }
+        assertTrue(simple.sameAs(second.face(272, 120, dark, 17)))
+
+        // When the provider changes Android can discard a previously delivered
+        // layout. Its next update must restore both copies even with no new usage.
+        val copies = intArrayOf(one, two)
+        manager.updateAppWidget(copies, RemoteViews(app.packageName, R.layout.summary))
+        ui.waitUntil(10_000) {
+            ui.runOnUiThread {
+                listOf(first, second).all { it.findViewById<android.view.View>(R.id.widget_title) != null }
+            }
+        }
+        Log.i("HTWidgetHost", "Requesting both copies again with unchanged readings")
+        app.sendBroadcast(Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+            .setComponent(kind.component(app))
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, copies))
+        assertTrue(wide.sameAs(first.face(272, 120, light, 17)))
         assertTrue(simple.sameAs(second.face(272, 120, dark, 17)))
 
         manager.updateAppWidgetOptions(one, options(120, 120))
