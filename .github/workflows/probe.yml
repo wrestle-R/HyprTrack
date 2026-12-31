@@ -1,0 +1,62 @@
+name: Android to Linux
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  internet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    env:
+      HYPRTRACK_SIGNAL_URL: ${{ vars.HYPRTRACK_SIGNAL_URL }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: HyprTrack-Android
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: wrestle-R/HyprTrack
+          ref: 78af936c2388bc5edf4ae275780f615d6c79823d
+          path: HyprTrack
+          persist-credentials: false
+          sparse-checkout: |
+            connect
+            collector
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: HyprTrack/connect/go.mod
+          cache-dependency-path: HyprTrack/connect/go.sum
+      - run: go build -o "$RUNNER_TEMP/desktop" ../../HyprTrack-Android/ci/probe/desktop.go
+        working-directory: HyprTrack/connect
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+          cache-dependency-path: "**/*.gradle.kts"
+      - uses: android-actions/setup-android@v4
+      - name: Prepare isolated test builds
+        working-directory: HyprTrack-Android
+        run: |
+          test "$HYPRTRACK_SIGNAL_URL" = https://hyprtrack-connect.vidyoyo.workers.dev
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ci/native.sh
+          cp ci/probe/DirectProbe.kt app/src/androidTest/java/app/hyprtrack/
+          ./gradlew assembleDebug assembleDebugAndroidTest
+      - name: Enable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 36
+          profile: pixel_6
+          target: google_apis
+          arch: x86_64
+          disk-size: 3072M
+          emulator-boot-timeout: 360
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: cd HyprTrack-Android && bash ci/probe/run.sh
