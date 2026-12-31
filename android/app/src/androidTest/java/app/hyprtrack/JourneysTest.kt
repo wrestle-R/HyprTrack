@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import android.os.Debug
 import android.os.ParcelFileDescriptor
@@ -25,6 +26,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -426,7 +428,7 @@ class JourneysTest {
                     assertEquals("image/png", share.type)
                     assertEquals("${app.packageName}.snapshot", stream.authority)
                     assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, share.flags)
-                    assertEquals(stream, share.extras?.get(Intent.EXTRA_STREAM))
+                    assertEquals(stream, IntentCompat.getParcelableExtra(share, Intent.EXTRA_STREAM, Uri::class.java))
                     val shared = app.contentResolver.openInputStream(stream)!!.use {
                         requireNotNull(BitmapFactory.decodeStream(it))
                     }

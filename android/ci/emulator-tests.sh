@@ -80,21 +80,36 @@ adb shell dumpsys jobscheduler app.hyprtrack >evidence/jobs.txt
 adb shell cmd appops get app.hyprtrack GET_USAGE_STATS | tee evidence/before-boot.txt
 grep -i 'allow' evidence/before-boot.txt
 adb shell cmd appops write-settings
-# Restart the disposable virtual machine without uninstalling or clearing storage.
-adb reboot
-timeout 150 adb wait-for-device
-for i in {1..90}; do
-    if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+# A transport can remain open across reboot, or vanish before acknowledging
+# it. Issue one restart, then require a completed boot with a higher count.
+boot_count() {
+    timeout -k 2 10 adb shell settings get global boot_count | tr -d '\r'
+}
+before=$(boot_count)
+[[ "$before" =~ ^[0-9]+$ ]]
+echo "Restarting the test emulator from boot $before"
+timeout -k 3 30 adb reboot || echo "Reboot was not acknowledged. Checking the boot counter."
+deadline=$((SECONDS + 240))
+while :; do
+    if timeout -k 2 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -Fxq 1 &&
+        after=$(boot_count 2>/dev/null) && [[ "$after" =~ ^[0-9]+$ ]] && (( after > before )); then
+        echo "before=$before after=$after" | tee evidence/boot-count.txt
+        break
+    fi
+    if (( SECONDS >= deadline )); then
+        echo "No completed boot after $before within four minutes" >&2
+        timeout -k 2 10 adb devices -l || true
+        exit 1
+    fi
     sleep 2
 done
-adb shell getprop sys.boot_completed |grep -q 1
-adb shell cmd appops get app.hyprtrack GET_USAGE_STATS | tee evidence/after-boot.txt
+timeout -k 3 20 adb shell cmd appops get app.hyprtrack GET_USAGE_STATS | tee evidence/after-boot.txt
 grep -i 'allow' evidence/after-boot.txt
 # sys.boot_completed reports the OS startup, not delivery to each app.
 # Wait for both system registrations before anything opens HyprTrack.
 for i in {1..60}; do
-    adb shell dumpsys alarm | grep -F 'app.hyprtrack' >evidence/reboot-alarms.txt || true
-    adb shell dumpsys jobscheduler app.hyprtrack >evidence/reboot-jobs.txt
+    timeout -k 3 20 adb shell dumpsys alarm | grep -F 'app.hyprtrack' >evidence/reboot-alarms.txt || true
+    timeout -k 3 20 adb shell dumpsys jobscheduler app.hyprtrack >evidence/reboot-jobs.txt
     if grep -Fq 'app.hyprtrack.COMPLETE' evidence/reboot-alarms.txt && grep -q 'app.hyprtrack/.RefreshJob' evidence/reboot-jobs.txt; then
         echo "Found restored alarm and job on observation $i"
         break

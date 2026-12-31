@@ -408,11 +408,11 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
     val full = series != null && overlap.combined != null && overlap.simultaneous != null
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (wide && full && series != null) {
+        if (wide && full) {
             item { WideOverview(range, overlap, phone, desktop, series) }
         } else {
             item { PairSummary(range, overlap, phone, desktop) }
-            if (series != null && full) item { TimeBreakdown(range, series, overlap) }
+            if (full) item { TimeBreakdown(range, series, overlap) }
         }
         item {
             Panel {
