@@ -26,12 +26,14 @@ type command struct {
 }
 
 type device struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Online  bool   `json:"online"`
-	Route   string `json:"route"`
-	Latency int64  `json:"latency"`
-	Paused  bool   `json:"paused"`
+	Platform      string `json:"platform,omitempty"`
+	LastConnected int64  `json:"lastConnected,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Online        bool   `json:"online"`
+	Route         string `json:"route"`
+	Latency       int64  `json:"latency"`
+	Paused        bool   `json:"paused"`
 }
 
 type pendingDevice struct {
@@ -58,7 +60,7 @@ func (n *Node) status() status {
 	n.mu.Lock()
 	s := status{ID: n.id, Mode: n.state.Mode, Devices: []device{}, Pending: []pendingDevice{}}
 	for id, p := range n.state.Peers {
-		d := device{ID: id, Name: p.Name, Paused: p.Paused}
+		d := device{ID: id, Platform: p.Platform, LastConnected: p.LastConnected, Name: p.Name, Paused: p.Paused}
 		if l := n.links[id]; l != nil && l.ctx.Err() == nil {
 			d.Online, d.Route, d.Latency = true, l.route, l.latency.Load()
 		}

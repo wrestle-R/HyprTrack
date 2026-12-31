@@ -23,9 +23,11 @@ type settings struct {
 }
 
 type peer struct {
-	Name, Secret string
-	Paused       bool
-	Addresses    map[string]string
+	Platform      string
+	LastConnected int64
+	Name, Secret  string
+	Paused        bool
+	Addresses     map[string]string
 }
 
 // A run is replaced on mode changes. Stale handshakes, callbacks and

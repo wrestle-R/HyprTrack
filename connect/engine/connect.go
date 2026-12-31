@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"net"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -72,7 +73,17 @@ func (n *Node) remember(l *link, a Addresses) {
 	}
 }
 
+func platform(os string) string {
+	switch os {
+	case "android", "linux", "darwin", "windows":
+		return os
+	default:
+		return ""
+	}
+}
+
 type hello struct {
+	Platform      string `json:",omitempty"`
 	Version       int
 	Name          string
 	Nonce, Target string `json:",omitempty"`
@@ -141,7 +152,7 @@ func (n *Node) incoming(r *run, raw net.Conn, route string) error {
 	}
 
 	c.SetDeadline(time.Now().Add(10 * time.Second))
-	reply := hello{Version: version, Name: n.name, Addresses: r.addresses()}
+	reply := hello{Version: version, Platform: runtime.GOOS, Name: n.name, Addresses: r.addresses()}
 	started := time.Now()
 	if writeFrame(c, frame{kind: approved, body: []byte(encode(reply))}) != nil {
 		return errOffline
@@ -170,12 +181,15 @@ func (n *Node) incoming(r *run, raw net.Conn, route string) error {
 		return errAuth
 	}
 	if p != nil {
-		n.state.Peers[id] = peer{Name: h.Name, Secret: secret, Addresses: map[string]string{}}
+		current = peer{Name: h.Name, Secret: secret, Addresses: map[string]string{}}
 		n.pending = nil
 	}
+	current.Platform = platform(h.Platform)
+	current.LastConnected = time.Now().UnixMilli()
+	n.state.Peers[id] = current
 	n.mu.Unlock()
+	n.persist()
 	if p != nil {
-		n.persist()
 		n.refreshSecrets()
 		n.changed()
 	}
@@ -276,7 +290,7 @@ func (n *Node) connect(ctx context.Context, r *run, id string, a Addresses, secr
 		}
 	}()
 	c.SetDeadline(time.Now().Add(10 * time.Second))
-	h := hello{Version: version, Name: n.name}
+	h := hello{Version: version, Platform: runtime.GOOS, Name: n.name}
 	if j != nil {
 		h.Nonce, h.Target = secret, target
 		deadline, _ := ctx.Deadline()
@@ -314,13 +328,13 @@ func (n *Node) connect(ctx context.Context, r *run, id string, a Addresses, secr
 	}
 	if j != nil {
 		p = peer{Name: reply.Name, Secret: secret, Addresses: map[string]string{}}
-		n.state.Peers[id] = p
 	}
-	changed := reply.Addresses.apply(p)
+	p.Platform = platform(reply.Platform)
+	p.LastConnected = time.Now().UnixMilli()
+	reply.Addresses.apply(p)
+	n.state.Peers[id] = p
 	n.mu.Unlock()
-	if j != nil || changed {
-		n.persist()
-	}
+	n.persist()
 	if !stop() {
 		l.close()
 		return errOffline

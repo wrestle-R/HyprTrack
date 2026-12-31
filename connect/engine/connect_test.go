@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/netip"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -181,7 +182,7 @@ func TestMutualPairingLiveQueriesAndRestart(t *testing.T) {
 	await(t, func() bool { return !online(t, d, p.id) })
 	p = localNode(t, phone, false)
 	await(t, func() bool { return online(t, p, d.id) && online(t, d, p.id) })
-	if got := state(t, p).Devices[0]; got.Name != "Studio" || got.Route != "local" || got.Latency < 1 {
+	if got := state(t, p).Devices[0]; got.Name != "Studio" || got.Route != "local" || got.Latency < 1 || got.LastConnected <= 0 || got.Platform != platform(runtime.GOOS) {
 		t.Fatal("reconnect lost settings or diagnostics")
 	}
 	if p.Command(encode(queryD)) != desktop.reply {
