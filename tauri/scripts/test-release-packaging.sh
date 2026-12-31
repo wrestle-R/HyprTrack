@@ -33,7 +33,11 @@ chmod +x "$APPDIR/AppRun"
 
 cat > "$APPDIR/usr/bin/hyprtrack-desktop" <<'APP_BIN'
 #!/usr/bin/env bash
-echo hyprtrack
+if [[ ${1:-} == --print-library-path ]]; then
+  printf '%s\n' "$LD_LIBRARY_PATH"
+else
+  echo hyprtrack
+fi
 APP_BIN
 chmod +x "$APPDIR/usr/bin/hyprtrack-desktop"
 
@@ -49,8 +53,11 @@ printf 'png' > "$APPDIR/usr/share/icons/hicolor/128x128/apps/hyprtrack-desktop.p
 
 "$ROOT_DIR/scripts/build-linux-release.sh" --patch-appdir "$APPDIR"
 
-if ! grep -Fq 'LD_LIBRARY_PATH="/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"' "$APPDIR/AppRun"; then
-  echo "AppRun does not force system libraries first"
+system_libs="/usr/lib/x86_64-linux-gnu:/usr/lib64:/usr/lib"
+extra_libs="$TMP_DIR/extra libs:/opt/lib"
+if [[ "$(env -u LD_LIBRARY_PATH "$APPDIR/AppRun" --print-library-path)" != "$system_libs" ||
+      "$(LD_LIBRARY_PATH="$extra_libs" "$APPDIR/AppRun" --print-library-path)" != "$system_libs:$extra_libs" ]]; then
+  echo "AppRun must prefer system WebKitGTK on Debian, Fedora and Arch before inherited library paths"
   exit 1
 fi
 

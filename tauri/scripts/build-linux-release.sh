@@ -39,7 +39,8 @@ set -e
 
 this_dir="$(readlink -f "$(dirname "$0")")"
 export APPDIR="${APPDIR:-$this_dir}"
-export LD_LIBRARY_PATH="/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# Bundled WebKit resolves its helpers relative to the launch directory.
+export LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:/usr/lib64:/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 exec "$this_dir/usr/bin/hyprtrack-desktop" "$@"
 APP_RUN
