@@ -8,8 +8,8 @@ on:
         required: true
       api:
         type: choice
-        options: ['29', '33', '36', '37']
-        description: Android API level
+        options: ['29', '30', '31', '32', '33', '34', '35', '36', '37', additional]
+        description: One Android API or the five versions outside the push matrix
         required: true
 permissions:
   actions: read
@@ -17,9 +17,13 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(inputs.api == 'additional' && '[30,31,32,34,35]' || format('[{0}]', inputs.api)) }}
     env:
-      EXPECTED_API: ${{ inputs.api }}
+      EXPECTED_API: ${{ matrix.api }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -52,28 +56,28 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - if: inputs.api == '37'
+      - if: matrix.api == 37
         uses: android-actions/setup-android@v4
         with:
           cmdline-tools-version: 15859902
-      - if: inputs.api == '37'
+      - if: matrix.api == 37
         run: bash android/ci/prepare-17.sh
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
-          avd-name: ${{ inputs.api == '37' && 'hyprtrack37' || 'test' }}
+          avd-name: ${{ matrix.api == 37 && 'hyprtrack37' || 'test' }}
           force-avd-creation: false
-          api-level: ${{ inputs.api == '37' && '37.2' || inputs.api }}
-          target: ${{ inputs.api == '29' && 'default' || inputs.api == '37' && 'google_apis_ps16k' || 'google_apis' }}
-          profile: ${{ inputs.api == '29' && 'pixel_2' || inputs.api == '33' && 'pixel_c' || 'pixel_6' }}
+          api-level: ${{ matrix.api == 37 && '37.2' || matrix.api }}
+          target: ${{ matrix.api == 29 && 'default' || matrix.api == 37 && 'google_apis_ps16k' || 'google_apis' }}
+          profile: ${{ matrix.api == 29 && 'pixel_2' || (matrix.api == 32 || matrix.api == 33) && 'pixel_c' || 'pixel_6' }}
           arch: x86_64
           disk-size: 3072M
           emulator-boot-timeout: 360
           disable-animations: true
-          emulator-options: -no-window -gpu ${{ inputs.api == '37' && 'swiftshader' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -camera-back none -skin ${{ inputs.api == '29' && '720x1280' || inputs.api == '33' && '1920x1200' || inputs.api == '37' && '1840x2208' || '1080x2400' }} -dpi-device ${{ inputs.api == '29' && '320' || inputs.api == '33' && '240' || '420' }}
+          emulator-options: -no-window -gpu ${{ matrix.api == 37 && 'swiftshader' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -camera-back none -skin ${{ matrix.api == 29 && '720x1280' || matrix.api == 32 && '1200x1920' || matrix.api == 33 && '1920x1200' || matrix.api == 37 && '1840x2208' || '1080x2400' }} -dpi-device ${{ matrix.api == 29 && '320' || (matrix.api == 32 || matrix.api == 33) && '240' || '420' }}
           script: cd android && bash ci/probe/recheck.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: emulator-${{ inputs.api }}
+          name: emulator-${{ matrix.api }}
           path: android/evidence/
           retention-days: 2

@@ -18,5 +18,6 @@ on_exit() {
     exit "$result"
 }
 trap on_exit EXIT
-sha256sum packages/debug/*.apk packages/androidTest/debug/*.apk | tee evidence/build.txt
+find packages -type f -name '*.apk' -print0 | sort -z | xargs -0r sha256sum | tee evidence/build.txt
+test -s evidence/build.txt
 timeout -k 10 780 bash -x ci/emulator-tests.sh
