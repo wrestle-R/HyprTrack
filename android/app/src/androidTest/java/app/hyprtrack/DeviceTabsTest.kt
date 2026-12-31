@@ -145,7 +145,9 @@ class DeviceTabsTest {
             val layouts = mutableListOf<TextLayoutResult>()
             ui.onNodeWithText(label, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-            assertFalse("Truncated $label", layouts.single().hasVisualOverflow)
+            val result = layouts.single()
+            assertFalse("Truncated $label at ${result.size}, content ${result.multiParagraph.width} x " +
+                "${result.multiParagraph.height}, lines ${result.lineCount}", result.hasVisualOverflow)
         }
         choose("Choose desktop", second)
         control("Phone + $second").tap()

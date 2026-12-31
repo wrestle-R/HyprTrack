@@ -182,14 +182,17 @@ internal suspend fun loadPeer(
         key(from, through, selected?.id, selected?.lastConnected, both, if (selected == null) 0 else status.generation, attempt) {
             var phone by remember { mutableStateOf<List<Day>?>(null) }
             var failed by remember { mutableStateOf(false) }
-            if (active && (selected == null || both)) LaunchedEffect(Unit) {
+            var live by remember { mutableStateOf<LiveReport?>(null) }
+            var manualRefresh by remember { mutableIntStateOf(0) }
+            // Keep the same slots across stop/resume. The effect alone owns
+            // the range subscription and releases it while the app is hidden.
+            LaunchedEffect(active) {
+                if (!active || selected != null && !both) return@LaunchedEffect
                 try { app.observeRange(from, through).collect { phone = it } }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { failed = true }
             }
             val rows = phone
-            var live by remember { mutableStateOf<LiveReport?>(null) }
-            var manualRefresh by remember { mutableIntStateOf(0) }
             if (selected != null && (!both || rows != null)) {
                 val pages = remember { java.util.concurrent.ConcurrentHashMap<String, JSONObject>() }
                 DisposableEffect(pages) { onDispose { pages.clear() } }

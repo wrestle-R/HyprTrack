@@ -52,7 +52,7 @@ import androidx.compose.ui.unit.*
                 .selectable(active, role = Role.Tab, onClick = { choose(id, combined) })
                 .padding(horizontal = if (compact) 2.dp else 4.dp, vertical = 5.dp),
                 contentAlignment = Alignment.Center) {
-                Text(label, fontSize = labelSize, fontWeight = FontWeight.SemiBold,
+                Text(label, Modifier.fillMaxWidth(), fontSize = labelSize, fontWeight = FontWeight.SemiBold,
                     lineHeight = if (compact) 15.sp else 18.sp, textAlign = TextAlign.Center,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (active) accent else hint)
             }
@@ -75,7 +75,7 @@ import androidx.compose.ui.unit.*
                             containerColor = if (active) sheet else Color.Transparent,
                             contentColor = if (active) accent else hint
                         ), shape = RoundedCornerShape(10.dp)) {
-                        Text(if (index == null) "Choose desktop" else labels[index], maxLines = 2,
+                        Text(if (index == null) "Choose desktop" else labels[index], Modifier.fillMaxWidth(), maxLines = 2,
                             fontSize = labelSize, lineHeight = if (compact) 15.sp else 18.sp,
                             textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                     }
@@ -176,7 +176,7 @@ private data class DeviceColors(val phone: Color, val both: Color, val desktop: 
             Title(duration(total), if (total >= 1000 * 60 * MINUTE) 36 else 42, modifier = Modifier.testTag("combined-total"))
             Gap(4)
             Note(when {
-                shared > 0L -> "${duration(shared)} on both screens, counted once."
+                shared > 0L -> "${duration(shared)} shared, counted\u00a0once."
                 total > 0L -> "No time on both screens at once."
                 else -> "Neither device recorded screen time."
             })
