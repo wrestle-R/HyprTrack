@@ -8,6 +8,8 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "collector"))
 from windows_traffic import ProcessTraffic
 
+if len(sys.argv) > 2:
+    sys.stdout = sys.stderr = open("trace.log", "w", buffering=1)
 path = Path(sys.argv[1]).resolve()
 if len(sys.argv) > 2 and sys.argv[2] == "denied":
     try:

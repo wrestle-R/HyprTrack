@@ -15,11 +15,15 @@ try {
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $account
     $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $secret)
     $python = (Get-Command python.exe).Source
+    $log = Join-Path $temporary 'trace.log'
+    New-Item -ItemType File -Path $log | Out-Null
+    & icacls.exe $log /grant ("${name}:M")
     foreach ($expected in @('denied', 'allowed')) {
         if ($expected -eq 'allowed') {
             Add-LocalGroupMember -SID 'S-1-5-32-559' -Member $account
         }
         $p = Start-Process -FilePath $python -ArgumentList @('-B', 'smoke-traffic.py', 'hyprtrack_traffic.dll', $expected, $env:GITHUB_SHA) -WorkingDirectory $temporary -Credential $credential -LoadUserProfile -PassThru -Wait
+        Get-Content $log
         if ($p.ExitCode -ne 0) { throw "Traffic permissions test ($expected) failed with exit code $($p.ExitCode)" }
         Write-Host "Standard account with process traffic $expected passed"
     }
