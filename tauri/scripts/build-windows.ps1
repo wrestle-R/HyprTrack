@@ -19,8 +19,10 @@ Push-Location $repo
 try {
     python -c "import struct, sys; assert sys.version_info[:2] == (3, 12) and struct.calcsize('P') == 8"
     if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 x64 is required' }
+    & "$PSScriptRoot/build-traffic.ps1" -Directory $recorderBuild
     python -m PyInstaller --noconfirm --clean --onedir --windowed --name hyprtrack-recorder `
         --distpath "$recorderBuild/dist" --workpath "$recorderBuild/work" --specpath "$recorderBuild" `
+        --add-binary "$recorderBuild/hyprtrack_traffic.dll;." `
         --paths "$repo/collector" --add-data "$repo/collector/network-schema.sql;." `
         "$repo/collector/hyprtrack-monitor.py"
     if ($LASTEXITCODE -ne 0) { throw 'Recorder packaging failed' }

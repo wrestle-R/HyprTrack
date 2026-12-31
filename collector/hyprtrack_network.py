@@ -117,7 +117,7 @@ class CaptureWriter:
             self.connection = None
 
 
-def write_samples(db_path, pending, start, end, *, timeout, writer=None):
+def write_samples(db_path, pending, start, end, *, timeout, writer=None, detail=""):
     # Network bytes stay at their observation timestamp. Coverage represents
     # zero traffic independently, even when there are no byte samples.
     handle = (contextlib.nullcontext(writer.get(timeout)) if writer is not None
@@ -132,7 +132,7 @@ def write_samples(db_path, pending, start, end, *, timeout, writer=None):
                     (end, app_id, label, scope, rx, tx),
                 )
         record_coverage(connection, start, end)
-        connection.execute("INSERT OR REPLACE INTO network_status VALUES (1, 'recording', '', ?)", (end,))
+        connection.execute("INSERT OR REPLACE INTO network_status VALUES (1, 'recording', ?, ?)", (detail, end))
 
 
 def _delete_rows(connection, statement, ids):
@@ -755,7 +755,7 @@ def run_network_worker(db_path, stop_event):
             maintain_history()
             if sys.platform == "win32":
                 import windows_recorder
-                set_status(db_path, "starting", "Reading Windows adapter counters.")
+                set_status(db_path, "starting", "Connecting to Windows traffic counters.")
                 windows_recorder.capture(db_path, stop_event, maintain_history)
                 continue
             if sys.platform == "darwin":

@@ -1,10 +1,12 @@
-"""Foreground activity, interface counters and opt-in sign-in on Windows."""
+"""Foreground activity, app traffic and opt-in sign-in on Windows."""
 import contextlib
 import ctypes
 from ctypes import wintypes as wt
 import os
 from pathlib import Path
 import subprocess
+
+from windows_traffic import ProcessTraffic
 import sys
 import time
 
@@ -121,16 +123,37 @@ def traffic(previous, current):
 
 
 def capture(db_path, stop, maintenance):
-    from hyprtrack_network import write_samples
-    previous, started = None, 0
-    while not stop.is_set():
-        maintenance()
-        current = psutil.net_io_counters(pernic=True, nowrap=False)
-        ended = int(time.time())
-        if previous is not None and 0 < ended - started <= 15:
-            write_samples(db_path, traffic(previous, current), started, ended, timeout=1)
-        started, previous = ended, current
-        stop.wait(5)
+    from hyprtrack_network import CaptureWriter, write_samples
+    with contextlib.ExitStack() as resources:
+        writer = CaptureWriter(db_path)
+        resources.callback(writer.close)
+        try:
+            source = ProcessTraffic()
+        except OSError as error:
+            reason = ("access" if getattr(error, "winerror", None) == 5 else "unavailable")
+            source = None
+        else:
+            resources.callback(source.close)
+        previous, started = None, None
+        partial = False
+        while not stop.is_set():
+            maintenance()
+            if source:
+                pending, dropped = source.read()
+                partial |= dropped
+                detail = "windows:partial" if partial else "windows:apps"
+            else:
+                current = psutil.net_io_counters(pernic=True, nowrap=False)
+                pending = traffic(previous, current) if previous is not None else {}
+                previous = current
+                detail = "windows:adapters:" + reason
+            ended = int(time.time())
+            # Drain but don't count the first partial interval or a sleep gap.
+            if started is not None and 0 < ended - started <= 15:
+                write_samples(db_path, pending, started, ended, timeout=1,
+                              writer=writer, detail=detail)
+            started = ended
+            stop.wait(5)
 
 
 @contextlib.contextmanager

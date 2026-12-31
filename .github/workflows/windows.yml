@@ -1,14 +1,29 @@
 name: Windows integration
 on:
   push:
-    branches: [main, "windows-*-tests"]
+    branches: [main, "windows-*-tests", "traffic-*-tests"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  traffic:
+    name: Native app traffic
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: ./tauri/scripts/build-traffic.ps1 -Directory "$env:RUNNER_TEMP/traffic"
+      - run: python tauri/scripts/smoke-traffic.py "$env:RUNNER_TEMP/traffic/hyprtrack_traffic.dll"
+
   desktop:
+    if: ${{ !startsWith(github.ref_name, 'traffic-') }}
     name: Desktop (Windows x64)
     runs-on: windows-2025
     timeout-minutes: 40
