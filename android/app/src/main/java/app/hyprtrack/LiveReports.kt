@@ -59,9 +59,9 @@ internal suspend fun loadPeer(
     val count = ChronoUnit.DAYS.between(from, through).toInt() + 1
     require(count in 1..366)
     var reliableClock = true
-    suspend fun fetch(kind: String, cursor: Int): JSONObject {
+    suspend fun fetch(kind: String, cursor: Int, first: LocalDate = from, last: LocalDate = through): JSONObject {
         val request = JSONObject().put("kind", kind).put("v", 1).put("zone", zone.id)
-            .put("from", from.toString()).put("through", through.toString()).put("cursor", cursor)
+            .put("from", first.toString()).put("through", last.toString()).put("cursor", cursor)
         val key = request.toString()
         val previous = pages[key]
         request.put("tag", previous?.optString("tag").orEmpty())
@@ -105,33 +105,46 @@ internal suspend fun loadPeer(
     val unknown = LiveReport(merged, labels, Overlap(pTotal, dTotal, null, null), rows, phone = phone)
     if (!reliableClock || rows.any { !it.detailed } || local.size != count ||
         phone.any { it.sessions == null || ZoneId.of(it.zoneId).rules != zone.rules }) return unknown
-    val desktop = mutableListOf<Span>()
-    val start = from.start(zone)
-    val end = through.plusDays(1).start(zone)
+    // A v1 interval cursor is relative to the requested dates. Replaying a
+    // full year for every 1,024 intervals repeatedly scans the same SQLite
+    // rows. In the scale fixture 20 days fit a page. Balance longer ranges
+    // across windows, then discard each window once its daily bins agree.
+    val windows = if (count <= 31) 1 else (count + 19) / 20
+    val series = ArrayList<Overlap>(if (count == 1) 24 else count)
     var requests = 0
-    do {
-        if (++requests > 128) return unknown
-        val page = fetch("intervals", desktop.size)
-        if (!reliableClock || !page.getBoolean("detail")) return unknown
-        val part = page.getJSONArray("intervals")
-        if (part.length() > 1024 || desktop.size + part.length() > 100_000) return unknown
-        val more = page.getBoolean("more")
-        if (more && part.length() == 0) return unknown
-        if (page.optInt("next", -1) != desktop.size + part.length()) return unknown
-        repeat(part.length()) {
-            val pair = part.getJSONArray(it)
-            if (pair.length() != 2) return unknown
-            val a = pair.getLong(0)
-            val b = pair.getLong(1)
-            if (a < start || b <= a || b > end) return unknown
-            desktop += Span(a, b)
-        }
-        if (!more) break
-    } while (true)
-    val phoneSpans = phone.flatMap { day -> day.sessions.orEmpty().map { Span(it.start,it.end) } }
-    // Check each local day against both sources, not only the range total. The
-    // bins are the only extra data carried into Compose. No session replica.
-    val series = combinedSeries(phone, rows, phoneSpans, desktop, zone, from, through) ?: return unknown
+    var remaining = 100_000
+    repeat(windows) { window ->
+        val batch = rows.subList(window * count / windows, (window + 1) * count / windows)
+        val first = batch.first().date
+        val last = batch.last().date
+        val start = first.start(zone)
+        val end = last.plusDays(1).start(zone)
+        val desktop = mutableListOf<Span>()
+        do {
+            if (++requests > 128) return unknown
+            val page = fetch("intervals", desktop.size, first, last)
+            if (!reliableClock || !page.getBoolean("detail")) return unknown
+            val part = page.getJSONArray("intervals")
+            if (part.length() > minOf(1024, remaining)) return unknown
+            remaining -= part.length()
+            val more = page.getBoolean("more")
+            if (more && part.length() == 0) return unknown
+            if (page.optInt("next", -1) != desktop.size + part.length()) return unknown
+            repeat(part.length()) {
+                val pair = part.getJSONArray(it)
+                if (pair.length() != 2) return unknown
+                val a = pair.getLong(0)
+                val b = pair.getLong(1)
+                if (a < start || b <= a || b > end) return unknown
+                desktop += Span(a, b)
+            }
+            if (!more) break
+        } while (true)
+        val days = batch.map { local[it.date] ?: return unknown }
+        val phoneSpans = days.flatMap { day -> day.sessions.orEmpty().map { Span(it.start, it.end) } }
+        val verified = combinedSeries(days, batch, phoneSpans, desktop, zone, first, last) ?: return unknown
+        series.addAll(verified)
+    }
     val together = series.sumOf { requireNotNull(it.simultaneous) }
     return LiveReport(merged, labels, Overlap(pTotal, dTotal, together, pTotal + dTotal - together), rows, series, phone)
 }

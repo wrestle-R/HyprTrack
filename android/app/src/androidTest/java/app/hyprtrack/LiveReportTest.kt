@@ -25,6 +25,65 @@ class LiveReportTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.tracker
 
+    @Test fun longRangeChecksEachWindowAcrossMidnightAndTheClockChange() {
+        val zone = ZoneId.of("America/New_York")
+        val from = LocalDate.of(2026, 10, 16)
+        val phone = List(34) { i ->
+            val date = from.plusDays(i.toLong())
+            val next = date.plusDays(1).start(zone)
+            Day(date, zoneId = zone.id).withSessions(listOf(
+                AppSession("notes", date.start(zone), date.start(zone) + MINUTE),
+                AppSession("notes", next - MINUTE, next)
+            ))
+        }
+        val calls = mutableListOf<Pair<LocalDate, Int>>()
+        fun fetch(corrupt: Boolean) = runBlocking {
+            loadPeer(from, phone.last().date, phone, mutableMapOf(), zone) { q ->
+                val result = JSONObject().put("v", 1).put("now", System.currentTimeMillis())
+                val cursor = q.getInt("cursor")
+                if (q.getString("kind") == "year") {
+                    val window = phone.drop(cursor).take(31)
+                    val days = JSONArray()
+                    for (day in window) days.put(JSONObject().put("date", day.date.toString())
+                        .put("apps", JSONObject().put("writer", day.total)).put("ms", day.total)
+                        .put("hours", JSONArray(day.hours)).put("longest", MINUTE)
+                        .put("detail", true).put("traffic", JSONObject()))
+                    val next = cursor + window.size
+                    result.put("zone", zone.id).put("days", days).put("next", next).put("more", next < phone.size)
+                } else {
+                    assertEquals("intervals", q.getString("kind"))
+                    val first = LocalDate.parse(q.getString("from"))
+                    val last = LocalDate.parse(q.getString("through"))
+                    calls += first to cursor
+                    assertEquals(first.plusDays(16), last)
+                    val pairs = JSONArray()
+                    if (cursor == 0) {
+                        val edge = first.start(zone)
+                        val low = if (corrupt && first != from) edge - 1 else edge
+                        pairs.put(JSONArray().put(low).put(edge + MINUTE))
+                    } else {
+                        assertEquals(1, cursor)
+                        for (i in 1L..17L) {
+                            val edge = first.plusDays(i).start(zone)
+                            pairs.put(JSONArray().put(edge - MINUTE).put(if (i == 17L) edge else edge + MINUTE))
+                        }
+                    }
+                    result.put("detail", true).put("intervals", pairs)
+                        .put("next", cursor + pairs.length()).put("more", cursor == 0)
+                }
+            }
+        }
+        val report = fetch(false)
+        val second = from.plusDays(17)
+        assertEquals(listOf(from to 0, from to 1, second to 0, second to 1), calls)
+        assertEquals(List(34) { Overlap(2*MINUTE, 2*MINUTE, 2*MINUTE, 2*MINUTE) }, report.series)
+        assertEquals(68 * MINUTE, report.overlap?.combined)
+        val bad = fetch(true)
+        assertNull(bad.series)
+        assertNull(bad.overlap?.combined)
+        assertEquals(68 * MINUTE, bad.overlap?.desktop)
+    }
+
     @Test fun incompletePagesAndClockDriftKeepOnlyDeviceTotals() {
         val zone = ZoneId.of("UTC")
         val date = LocalDate.of(2026, 1, 3)
