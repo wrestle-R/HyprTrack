@@ -3,6 +3,10 @@ on:
   push:
     paths:
       - 'app/**'
+      - 'connect/**/*.go'
+      - '!connect/**/*_test.go'
+      - 'connect/**/go.*'
+      - 'ci/native.sh'
       - 'gradle/**'
       - '*.gradle.kts'
       - 'gradle.properties'
@@ -12,6 +16,10 @@ on:
   pull_request:
     paths:
       - 'app/**'
+      - 'connect/**/*.go'
+      - '!connect/**/*_test.go'
+      - 'connect/**/go.*'
+      - 'ci/native.sh'
       - 'gradle/**'
       - '*.gradle.kts'
       - 'gradle.properties'

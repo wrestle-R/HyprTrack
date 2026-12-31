@@ -5,7 +5,12 @@ adb install packages/androidTest/debug/app-debug-androidTest.apk
 mkdir -p evidence
 run_test() {
     local target="$1"
-    adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner |tee "evidence/$target.log" || return 1
+    echo "Running $target"
+    if ! timeout -k 10 180 adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner |tee "evidence/$target.log"; then
+        adb logcat -d -s HTJourney:I TestRunner:I AndroidRuntime:E | tail -100 > "evidence/$target-error.log"
+        echo "Instrumentation failed to finish for $target" >&2
+        exit 1
+    fi
     grep -Eq '^OK \([1-9][0-9]* tests?\)' "evidence/$target.log"
 }
 run_test HistoryTest

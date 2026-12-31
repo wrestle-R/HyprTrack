@@ -12,6 +12,7 @@ android {
         applicationId = "app.hyprtrack"
         minSdk = 29
         targetSdk = 36
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         versionCode = 2
         versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

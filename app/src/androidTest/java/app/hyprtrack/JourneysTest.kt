@@ -18,6 +18,7 @@ import android.widget.TextView
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
@@ -87,9 +88,32 @@ class JourneysTest {
     private fun show(label: String) = find(hasText(label)).assertExists()
 
     private fun tap(matcher: SemanticsMatcher) {
+        android.util.Log.i("HTJourney", "Find " + matcher.description)
         val node = find(matcher)
-        // A tab can be in a fixed bottom bar or a scrolling navigation rail.
-        if (exists(matcher and hasAnyAncestor(hasScrollAction()))) node.performScrollTo()
+        // A chip in a horizontally scrolling row can be far above the outer
+        // vertical viewport. Move each axis independently with a bounded
+        // number of attempts. Always verify visibility before tapping.
+        for (attempt in 0 until 6) {
+            val target = node.fetchSemanticsNode()
+            val moved = ui.runOnIdle {
+                val center = target.positionInRoot + androidx.compose.ui.geometry.Offset(
+                    target.size.width / 2f, target.size.height / 2f)
+                val parents = generateSequence(target.parent) { it.parent }
+                parents.any { parent ->
+                    val scroll = parent.config.getOrNull(SemanticsActions.ScrollBy)?.action
+                        ?: return@any false
+                    val x = center.x - parent.positionInRoot.x
+                    val y = center.y - parent.positionInRoot.y
+                    val dx = if (SemanticsProperties.HorizontalScrollAxisRange in parent.config &&
+                        (x < 0 || x >= parent.size.width)) x - parent.size.width / 2f else 0f
+                    val dy = if (SemanticsProperties.VerticalScrollAxisRange in parent.config &&
+                        (y < 0 || y >= parent.size.height)) y - parent.size.height / 2f else 0f
+                    (dx != 0f || dy != 0f) && scroll(dx, dy)
+                }
+            }
+            if (!moved) break
+            ui.waitForIdle()
+        }
         node.assertIsDisplayed().assertIsEnabled().performClick()
     }
 
@@ -209,7 +233,7 @@ class JourneysTest {
     private fun openNotes() {
         show("Find an app")
         val notes = hasText("Field Notes") and hasClickAction()
-        if (!exists(notes)) activityList().performScrollToNode(notes)
+        if (!exists(notes)) activityList().performScrollToIndex(1)
         tap(notes)
         show("Total usage")
         show("14") // Two Field Notes sessions per day in the selected week.
@@ -218,7 +242,7 @@ class JourneysTest {
     private fun timeline(capture: (String) -> Unit = {}) {
         tap("Timeline")
         val chart = hasContentDescription("Filter sessions by hour")
-        if (!exists(chart)) activityList().performScrollToNode(chart)
+        if (!exists(chart)) activityList().performScrollToIndex(1)
         find(chart).performSemanticsAction(SemanticsActions.SetProgress) { it(9f) }
         show("Show all hours")
         capture("10b-timeline")
