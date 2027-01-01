@@ -99,6 +99,21 @@ test("appearance fades when view transitions are unavailable",async({page}) => {
   await expect(page.locator("html")).toHaveAttribute("data-theme","light");
 });
 
+test("software WebKit switches themes without invoking native snapshots", async ({ page }) => {
+  await page.addInitScript(() => {
+    const match = window.matchMedia.bind(window);
+    window.matchMedia = query => match(query === "(-webkit-transform-3d: 0)" ? "all" : query);
+    Object.defineProperty(document, "startViewTransition", {
+      value: () => { throw new Error("No compositor"); },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+});
+
 test("screenshot tabs show matching appearances and work from the keyboard",async({page}) => {
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.goto("/");

@@ -36,7 +36,8 @@ export function SiteHeader() {
       try { localStorage.setItem("hyprtrack.site.appearance", next ? "dark" : "light"); } catch { /* Private storage can be unavailable. */ }
     };
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { apply(); return; }
-    if (!document.startViewTransition) {
+    // Software WebKitGTK advertises the API but can abort during the snapshot.
+    if (!document.startViewTransition || window.matchMedia("(-webkit-transform-3d: 0)").matches) {
       root.classList.add("theme-fade"); apply();
       window.setTimeout(() => root.classList.remove("theme-fade"),300);
       return;

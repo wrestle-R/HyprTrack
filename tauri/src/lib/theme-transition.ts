@@ -12,6 +12,16 @@ export function changeAppearance(update: () => void) {
     return
   }
 
+  // WebKitGTK can expose startViewTransition without a compositor. Calling it
+  // then aborts the web process before JavaScript can catch an error.
+  if (typeof document.startViewTransition !== "function" || window.matchMedia("(-webkit-transform-3d: 0)").matches) {
+    window.clearTimeout(fallbackTimeout)
+    root.classList.add("theme-fading")
+    update()
+    fallbackTimeout = window.setTimeout(() => root.classList.remove("theme-fading"), 450)
+    return
+  }
+
   const source = document.activeElement instanceof HTMLElement
     ? document.activeElement.getBoundingClientRect()
     : null
@@ -20,14 +30,6 @@ export function changeAppearance(update: () => void) {
   root.style.setProperty("--theme-x", `${x}px`)
   root.style.setProperty("--theme-y", `${y}px`)
   root.style.setProperty("--theme-radius", `${Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))}px`)
-
-  if (typeof document.startViewTransition !== "function") {
-    window.clearTimeout(fallbackTimeout)
-    root.classList.add("theme-fading")
-    update()
-    fallbackTimeout = window.setTimeout(() => root.classList.remove("theme-fading"), 450)
-    return
-  }
 
   const generation = ++transitionGeneration
   activeTransition?.skipTransition()

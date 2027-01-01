@@ -8,7 +8,8 @@ export function Appearance() {
       <p>Under Display mode, choose System, Light or Dark. System follows your desktop’s appearance. You can also switch between light and dark in the header.</p>
       <p>Adjust Text size and Sidebar width here too. Small windows show icons only.</p>
       <h3>Reduced motion in system settings</h3>
-      <p>When your operating system requests reduced motion, HyprTrack skips theme animations. Otherwise, changing the theme uses a circular transition or a fade on older WebKit versions.</p>
+      <p>Turn on reduced motion in your system settings to skip the theme animation.</p>
+      <p>On Linux, Desktop 2.6.0 can freeze during a theme change if WebKitGTK has graphics acceleration turned off. If that happens, enable reduced motion and restart HyprTrack. If the app stays in your tray, choose <strong>Quit</strong> there first.</p>
     </Section>
     <Section number="02" title="What counts as focused time" id="focus">
       <h3>Settings → Focus → Enable Focus</h3>
