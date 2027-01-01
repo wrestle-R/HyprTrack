@@ -259,6 +259,22 @@ class WidgetHostTest {
         }
     }
 
+    // Android 12L can clear both views on a package change and deliver
+    // APPWIDGET_UPDATE more than 15s later. Only wait for the host to replace
+    // its empty initial layout here. The rendering and tap deadlines still
+    // apply, and the test must not manufacture a refresh to make it pass.
+    private fun AppWidgetHostView.awaitPlacement() {
+        val start = android.os.SystemClock.elapsedRealtime()
+        ui.waitUntil(45_000) {
+            ui.runOnUiThread {
+                findViewById<View>(R.id.widget_face) != null ||
+                    findViewById<View>(R.id.widget_title) == null
+            }
+        }
+        val elapsed = android.os.SystemClock.elapsedRealtime() - start
+        Log.i("HTWidgetHost", "Placement id=$appWidgetId wait_ms=$elapsed")
+    }
+
     @Test fun focusBodyOpensFocusAndTwoQuickTapsStartOneSession() {
         val host = AppWidgetHost(app, 0x485459)
         val enabled = app.prefs.getBoolean("focusEnabled", false)
@@ -276,6 +292,7 @@ class WidgetHostTest {
                 withPanel(host, copy) {
                     fun play() = copy.findViewById<View>(R.id.widget_play)
                     fun face() = copy.findViewById<ImageView>(R.id.widget_face)
+                    copy.awaitPlacement()
                     ui.waitUntil(15_000) {
                         ui.runOnUiThread { play()?.isShown == true && face()?.isShown == true }
                     }
@@ -531,6 +548,7 @@ class WidgetHostTest {
         }
         val wide = first.face(272, 120, light, 17)
         configure(two, save = true)
+        if (ui.runOnUiThread { one in providerChanges }) first.awaitPlacement()
         assertTrue(wide.sameAs(first.face(272, 120, light, 17)))
         val simple = second.face(272, 120, dark, 17)
         assertFalse(wide.sameAs(simple))
@@ -621,6 +639,8 @@ class WidgetHostTest {
                 app.packageManager.setComponentEnabledSetting(provider, setting, PackageManager.DONT_KILL_APP)
             }
             ui.waitUntil(15_000) { ui.runOnUiThread { one in providerChanges && two in providerChanges } }
+            first.awaitPlacement()
+            second.awaitPlacement()
             assertTrue(hidden.sameAs(first.face(120, 240, light, null)))
             assertTrue(updated.sameAs(second.face(272, 120, dark, 23)))
             Log.i("HTMetrics", "widget_provider_reset=2 hidden=1")

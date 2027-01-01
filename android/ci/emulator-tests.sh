@@ -42,6 +42,13 @@ test_diagnostics() {
     local target="$1"
     timeout -k 2 10 adb logcat -b crash -b main -d -s AndroidRuntime:E libc:F DEBUG:F HTJourney:I HTWidgetHost:I \
         AppWidgetHostView:W GlanceAppWidget:W | tail -180 > "evidence/$target-error.log" || true
+    if [[ "$target" == WidgetHostTest ]]; then
+        # Glance can log a stack per removed placement. Capture the affected
+        # host's state separately so those stacks cannot hide the first fault.
+        timeout -k 2 10 adb logcat -b main -d -s HTWidgetHost:I GlanceAppWidget:W |
+            grep -E 'HTWidgetHost|No app widget info for|Launcher update interrupted' |
+            tail -160 >evidence/widget-host-state.log || true
+    fi
     # Keep exception types, process events and OS exit reasons only. A crash
     # before JUnit starts can leave the instrumentation output empty.
     {
@@ -58,11 +65,14 @@ test_diagnostics() {
 }
 
 run_test() {
-    local target="$1"
+    local target="$1" limit=180
+    # This suite binds five placements across three providers and opens
+    # the real editor three times. Each UI expectation has its own deadline.
+    if [[ "$target" == WidgetHostTest ]]; then limit=300; fi
     echo "Running $target"
     # am instrument can exit 0 when the test process dies. Preserve crash
     # diagnostics before another test clears them or the runner exits.
-    if ! timeout -k 10 180 adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" \
+    if ! timeout -k 10 "$limit" adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" \
         app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "evidence/$target.log" ||
         ! grep -Eq '^OK \([1-9][0-9]* tests?\)$' "evidence/$target.log"; then
         test_diagnostics "$target"
@@ -181,12 +191,19 @@ done
 timeout -k 3 20 adb shell cmd appops get app.hyprtrack GET_USAGE_STATS | tee evidence/after-boot.txt
 grep -i 'allow' evidence/after-boot.txt
 # sys.boot_completed reports the OS startup, not delivery to each app.
-# Wait for both system registrations before anything opens HyprTrack.
-for i in {1..60}; do
+# On API 29 two 60s SystemUI broadcast timeouts can precede our receiver.
+# Allow delivery before checking both registrations. Never open the app,
+# grant permissions or send another broadcast to help it pass.
+delivery_start=$SECONDS
+while :; do
     timeout -k 3 20 adb shell dumpsys alarm | grep -F 'app.hyprtrack' >evidence/reboot-alarms.txt || true
     timeout -k 3 20 adb shell dumpsys jobscheduler app.hyprtrack >evidence/reboot-jobs.txt
     if grep -Fq 'app.hyprtrack.COMPLETE' evidence/reboot-alarms.txt && grep -q 'app.hyprtrack/.RefreshJob' evidence/reboot-jobs.txt; then
-        echo "Found restored alarm and job on observation $i"
+        echo "Found restored alarm and job after $((SECONDS - delivery_start)) seconds"
+        break
+    fi
+    if (( SECONDS - delivery_start >= 240 )); then
+        echo "Alarm or job still missing four minutes after OS startup" >&2
         break
     fi
     sleep 2
