@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
@@ -20,6 +21,17 @@ func loginFor(exe string) (loginEntry, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if integrated && runtime.GOOS == "linux" {
+		// Temporary AppImage mounts are gone at the next login. Use the
+		// persistent image and run only the connection engine from it.
+		if image := os.Getenv("APPIMAGE"); image != "" {
+			root := os.Getenv("APPDIR")
+			if !filepath.IsAbs(root) || filepath.Join(root, "usr/bin/hyprtrack-connect") != exe {
+				return nil, errLogin
+			}
+			return startupEntry("linux", base, image, "--connect-login")
+		}
 	}
 	return fileEntry(runtime.GOOS, base, exe)
 }

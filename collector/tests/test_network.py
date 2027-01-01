@@ -26,6 +26,7 @@ class NetworkTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / "test.db"
+        self.enter_patch(mock.patch.object(network, "PROC_ROOT", self.path.parent / "proc"))
         network.initialize(self.path)
         with database_connection(self.path) as connection:
             connection.execute("CREATE TABLE activity_samples (id INTEGER PRIMARY KEY, sampled_at TEXT, ended_at TEXT, last_seen_at TEXT, app_class TEXT)")
@@ -40,7 +41,182 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual(network.app_identity("/opt/zen/plugin-container", 1000, 123), ("zen", "Zen", "app"))
         self.assertEqual(network.app_identity("/usr/bin/curl", 1000, 12), ("curl", "curl", "app"))
         self.assertEqual(network.app_identity("/usr/lib/systemd/systemd-resolved", 991, 21)[2], "system")
-        self.assertEqual(network.app_identity("unknown UDP", 0, 0), ("unattributed", "Unattributed", "unknown"))
+        self.assertEqual(network.app_identity("unknown UDP", 0, 0), ("unattributed:udp", "UDP traffic", "unknown"))
+
+    def test_transport_labels_are_specific_and_never_persist_endpoints(self):
+        acc = network.TraceAccumulator()
+        with mock.patch.object(network, "process_identity") as lookup:
+            for line in ("unknown TCP/0/0\t4\t7", "unknown UDP/0/0\t3\t9",
+                         "192.0.2.1:80-192.0.2.3:12/0/0\t1\t5", "unknown/0/0\t2\t3",
+                         "/bin/name-without-pid/0/1000\t1\t3"):
+                acc.observe_line(line)
+            acc.finish_frame()
+            lookup.assert_not_called()
+        # Existing installations can have generic samples under the same key.
+        network.write_samples(self.path, {("unattributed", "Unattributed", "unknown"): (11, 2)},
+                              90, 95, timeout=1)
+        network.initialize(self.path)
+        acc.flush(self.path, 95, 100)
+        network.compact_history(self.path, datetime(2026, 12, 26, tzinfo=network.IST))
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute(
+                "SELECT app_id, app_name, scope, rx_bytes, tx_bytes FROM network_daily_summaries ORDER BY app_id"
+            ).fetchall(), [
+                ("unattributed", "Unattributed", "unknown", 22, 6),
+                ("unattributed:tcp", "TCP traffic", "unknown", 7, 4),
+                ("unattributed:udp", "UDP traffic", "unknown", 9, 3),
+            ])
+
+    def test_missing_names_and_deleted_helpers(self):
+        for line in ("/123/1000\t4\t8", "123/1000\t4\t8"):
+            self.assertEqual(network.parse_trace_line(line), ("", 123, 1000, 8, 4))
+        for process in ("123", "/+123/1000", "/1_2/1000", "/0/-1", "/4194304/1", "/4/4294967295"):
+            self.assertIsNone(network.parse_trace_line(process + "\t4\t8"))
+        for name in ("", "/", "?", "[unknown]", "unknown", "unknown process", "123", "/proc/self/exe",
+                     "192.0.2.1", "fe80::1", "/bin/app --private=/home/secret",
+                     "process title", "https://example.com/secret", "bad\x00name"):
+            self.assertEqual(network.app_identity(name, 1000, 123), network.UNATTRIBUTED)
+        for executable, expected in (
+            ("/opt/zen/Socket Process (deleted)", ("zen", "Zen", "app")),
+            ("/opt/My Browser/firefox-bin (deleted)", ("firefox", "Firefox", "app")),
+            ("/bin/Helper (deleted)", ("helper", "Helper", "app")),
+            ("unknown-agent", ("unknown-agent", "unknown-agent", "app")),
+        ):
+            self.assertEqual(network.app_identity(executable, 1000, 123), expected)
+
+    def fake_process(self, pid=123):
+        root = Path(self.directory.name) / "proc"
+        directory = root / str(pid)
+        directory.mkdir(parents=True)
+        self.enter_patch(mock.patch.object(network, "boot_ticks", return_value=100))
+        return directory, directory.stat().st_uid
+
+    def enter_patch(self, patch):
+        self.addCleanup(patch.stop)
+        return patch.start()
+
+    @staticmethod
+    def process_stat(directory, started=10, name="fake) worker", state="S"):
+        fields = [state] + ["0"] * 18 + [str(started)] + ["0"] * 30
+        (directory / "stat").write_text(f"{directory.name} ({name}) " + " ".join(fields))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux procfs")
+    def test_only_new_bytes_of_live_pid_use_verified_executable(self):
+        directory, uid = self.fake_process()
+        self.process_stat(directory)
+        (directory / "exe").symlink_to("/opt/zen/plugin-container (deleted)")
+        scope = "app" if uid >= 1000 else "system"
+        acc = network.TraceAccumulator()
+
+        def report(rx):
+            acc.observe_line(f"/123/{uid}\t{rx // 2}\t{rx}")
+            acc.finish_frame()
+
+        with mock.patch.object(network, "process_identity", wraps=network.process_identity) as lookup:
+            report(0)
+            report(10)
+            report(10)
+            report(10)
+            self.assertEqual(lookup.call_count, 1)
+            self.assertEqual(dict(acc.pending), {("zen", "Zen", scope): [10, 5]})
+            # A reused PID, even with the same uid, cannot inherit this row.
+            self.process_stat(directory, started=105)
+            (directory / "exe").unlink()
+            (directory / "exe").symlink_to("/bin/other")
+            with mock.patch.object(network, "boot_ticks", return_value=120):
+                report(16)
+                report(20)
+                self.assertEqual(acc.pending[network.UNATTRIBUTED], [10, 5])
+                acc.finish_frame()
+                self.assertFalse(acc.pid_only)
+                report(8)
+                self.assertEqual(acc.pending[("other", "other", scope)], [8, 4])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux procfs")
+    def test_unverified_process_metadata_is_never_used(self):
+        directory, uid = self.fake_process()
+        (directory / "exe").symlink_to("/bin/secret")
+        self.process_stat(directory)
+        self.assertIsNone(network.process_identity(123, uid + 1, 100))
+        for state, started in (("Z", 2), ("X", 1), ("S", 100), ("S", 101), ("S", 0)):
+            self.process_stat(directory, started, state=state)
+            self.assertIsNone(network.process_identity(123, uid, 100))
+        (directory / "stat").write_text("truncated")
+        self.assertIsNone(network.process_identity(123, uid, 100))
+        (directory / "stat").unlink()
+        self.assertIsNone(network.process_identity(123, uid, 100))
+        self.assertIsNone(network.process_identity(456, uid, 100))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux procfs")
+    def test_denied_exe_can_use_a_safe_task_name_only(self):
+        directory, uid = self.fake_process()
+        with mock.patch.object(network.os, "readlink", side_effect=PermissionError):
+            self.process_stat(directory, name="firefox-bin")
+            self.assertEqual(network.process_identity(123, uid, 100)[:2], ("firefox", "Firefox"))
+            for comm in ("unknown", "a" * 15, "url/secret", "bad) name", "192.0.2.1"):
+                self.process_stat(directory, name=comm)
+                self.assertIsNone(network.process_identity(123, uid, 100))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux procfs")
+    def test_capture_persists_only_the_verified_basename_for_rewritten_titles(self):
+        directory, uid = self.fake_process()
+        self.process_stat(directory)
+        (directory / "exe").symlink_to("/private/Apps/Demo Browser (deleted)")
+        trace = (f"Refreshing:\nworker --file=/private/secret/123/{uid}\t2\t14\n"
+                 f"Refreshing:\n/proc/self/exe/123/{uid}\t4\t15\nRefreshing:\n").encode()
+        self.check_capture_reads(iter([(101, trace, False), (102, b"", True)]))
+        with database_connection(self.path) as db:
+            self.assertEqual(db.execute(
+                "SELECT app_id, app_name, scope, rx_bytes, tx_bytes FROM network_samples"
+            ).fetchall(), [("demo browser", "Demo Browser", "app" if uid >= 1000 else "system", 15, 4)])
+
+    def test_no_recount_or_unrelated_credit_when_pid_identity_changes(self):
+        acc = network.TraceAccumulator()
+
+        def report(*lines):
+            for line in lines:
+                acc.observe_line(line)
+            acc.finish_frame()
+
+        with mock.patch.object(network, "process_identity", side_effect=[
+                None, ("curl", "curl", "app"), None, None]):
+            report("/7/1000\t3\t5")
+            report("/7/1000\t4\t8")
+            report("/7/1000\t6\t10")
+            report("/bin/other/8/1000\t9\t10", "/bin/curl/7/1000\t8\t12")
+            report("?/7/1000\t10\t13")
+            report("/bin/another/9/1000\t9\t10")
+        self.assertEqual(dict(acc.pending), {
+            network.UNATTRIBUTED: [8, 7], ("curl", "curl", "app"): [5, 3],
+            ("other", "other", "app"): [10, 9], ("another", "another", "app"): [10, 9],
+        })
+
+    def test_independent_transport_transfers_into_pid_only_counters(self):
+        acc = network.TraceAccumulator()
+        acc.observe_line("unknown TCP/0/0\t30\t100")
+        acc.observe_line("unknown UDP/0/0\t20\t5")
+        acc.finish_frame()
+        acc.observe_line("unknown TCP/0/0\t40\t0")
+        acc.observe_line("unknown UDP/0/0\t0\t205")
+        with mock.patch.object(network, "process_identity", return_value=("curl", "curl", "app")):
+            acc.observe_line("/3/1000\t27\t125")
+        acc.finish_frame()
+        self.assertEqual(dict(acc.pending), {
+            ("unattributed:tcp", "TCP traffic", "unknown"): [100, 40],
+            ("unattributed:udp", "UDP traffic", "unknown"): [205, 20],
+            ("curl", "curl", "app"): [25, 7],
+        })
+
+    def test_bound_metadata_work_and_keep_all_bytes(self):
+        acc = network.TraceAccumulator()
+        with (mock.patch.object(network, "MAX_PID_LOOKUPS", 2),
+              mock.patch.object(network, "process_identity", return_value=None) as lookup):
+            for n in (1, 1, 2):
+                for pid in range(1, 11):
+                    acc.observe_line(f"unknown/{pid}/1000\t{n}\t{n}")
+                acc.finish_frame()
+            self.assertEqual(lookup.call_count, 4)
+            self.assertEqual(dict(acc.pending), {network.UNATTRIBUTED: [20, 20]})
 
     def test_cumulative_samples_count_deltas_once_and_preserve_zero_coverage(self):
         accumulator = network.TraceAccumulator()
@@ -87,7 +263,7 @@ class NetworkTests(unittest.TestCase):
             acc.finish_frame()
         self.assertEqual(acc.pending[("app", "app", "app")], [225, 21])
         self.assertEqual(acc.pending[("app", "app", "system")], [5, 1])
-        self.assertEqual(acc.pending[("unattributed", "Unattributed", "unknown")], [10, 3])
+        self.assertEqual(acc.pending[("unattributed:udp", "UDP traffic", "unknown")], [10, 3])
 
     def test_invalid_or_oversized_counters_do_not_override_a_valid_row(self):
         acc = network.TraceAccumulator()

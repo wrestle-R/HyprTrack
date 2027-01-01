@@ -29,7 +29,6 @@ describe("desktop preference migration", () => {
     expect(migrated).toMatchObject({
       version: 4,
       theme: "dark",
-      colorTheme: "orange",
       defaultRange: "30d",
       productiveTitles: ["VS Code"],
       tableDensity: "compact",
@@ -53,7 +52,7 @@ describe("desktop preference migration", () => {
     expect(migrated.focusThresholdMinutes).toBe(45)
   })
 
-  it("adds the palette to v3 without resetting custom mappings or shortcuts", () => {
+  it("upgrades v3 without resetting custom mappings or shortcuts", () => {
     const previous = {
       ...DEFAULT_PREFERENCES,
       version: 3,
@@ -62,15 +61,18 @@ describe("desktop preference migration", () => {
       keybindings: [{ action: "theme.toggle", shortcut: "Ctrl+Alt+D" }],
     }
     const migrated = parsePreferences(JSON.stringify(previous))
-    expect(migrated).toMatchObject({ ...previous, version: 4, colorTheme: "orange" })
+    expect(migrated).toMatchObject({ ...previous, version: 4 })
   })
 
-  it("keeps a saved palette and falls back safely for an unknown palette", () => {
-    expect(parsePreferences(JSON.stringify({ ...DEFAULT_PREFERENCES, colorTheme: "ocean" })).colorTheme).toBe("ocean")
-    const recovered = parsePreferences(JSON.stringify({ ...DEFAULT_PREFERENCES, theme: "dark", colorTheme: "unknown" }))
-    expect(recovered.colorTheme).toBe("orange")
-    expect(recovered.theme).toBe("dark")
-  })
+  it.each(["sage", "ocean", "sand", "rose", "plum", "orange", "unknown"])(
+    "discards the old %s palette without resetting display preferences",
+    colorTheme => {
+      const previous = { ...DEFAULT_PREFERENCES, theme: "dark", fontSize: "large", sidebarWidth: "wide" }
+      const migrated = parsePreferences(JSON.stringify({ ...previous, colorTheme }))
+      expect(migrated).toEqual(previous)
+      expect(serializePreferences(migrated)).not.toContain("colorTheme")
+    }
+  )
 
   it("retains productive VS Code selections after normalizing the app label", () => {
     const migrated = parsePreferences(JSON.stringify({ ...DEFAULT_PREFERENCES, version: 3, productiveTitles: ["com.microsoft.VSCode", "GitHub", "VS Code", "Research"] }))

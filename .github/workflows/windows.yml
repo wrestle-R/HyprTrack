@@ -25,6 +25,8 @@ jobs:
       - run: ./tauri/scripts/test-traffic-access.ps1 -Directory "$env:RUNNER_TEMP/traffic"
 
   desktop:
+    env:
+      HYPRTRACK_SIGNAL_URL: ${{ vars.HYPRTRACK_SIGNAL_URL }}
     if: ${{ !startsWith(github.ref_name, 'traffic-') }}
     name: Desktop (Windows x64)
     runs-on: windows-2025
@@ -42,6 +44,13 @@ jobs:
         with:
           python-version: "3.12"
           architecture: x64
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: connect/go.mod
+          cache-dependency-path: connect/go.sum
+      - name: Verify upgrade shutdown on Windows
+        working-directory: connect
+        run: go test -tags integrated -run '^TestInstallerStop$' .
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

@@ -109,6 +109,17 @@ it.each([
   expect(reports).toHaveLength(0)
 })
 
+it("shows a pending state when opening a report from Devices until the connection is known", async () => {
+  mockConnect()
+  render(<CombinedOverview range="7d" refreshVersion={0} initialPhone={phone.id}>
+    <p>Desktop overview</p>
+  </CombinedOverview>)
+  expect(screen.getByRole("status")).toHaveTextContent("Checking phone connection")
+  expect(screen.queryByText("Desktop overview")).toBeNull()
+  expect(await screen.findByText("Live from Test phone")).toBeVisible()
+  expect(screen.queryByText(/Phone unavailable/)).toBeNull()
+})
+
 it("waits for opt-in, counts shared minutes once and returns to the desktop", async () => {
   const { reports } = mockConnect()
   const view = render(overview())

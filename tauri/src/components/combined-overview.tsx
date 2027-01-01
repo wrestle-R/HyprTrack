@@ -26,10 +26,10 @@ async function read<T>(payload: Payload, signal: AbortSignal) {
   }
 }
 
-// A long-lived status read wakes on a pairing change. No service is started,
-// and an absent or disabled companion is quiet until a refresh or focus change.
+// A long-lived status read wakes on a pairing change. An unconfigured or
+// disabled connection is quiet until a refresh or focus change.
 function useOnlinePhones(refresh: number) {
-  const [devices, setDevices] = useState<Phone[]>([])
+  const [devices, setDevices] = useState<Phone[]>()
   const watch = useRef<AbortController | null>(null)
   const stop = useCallback(() => {
     watch.current?.abort()
@@ -51,7 +51,7 @@ function useOnlinePhones(refresh: number) {
           }
           if (revision !== next.revision) {
             const online = next.devices.filter(device => device.online && !device.paused && device.lastConnected > 0)
-            // The companion returns a stable ID order. Names are display
+            // The service returns a stable ID order. Names are display
             // labels only, and two phones can have the same factory name.
             const ambiguous = online.some((p, i) => p.name === "This desktop" || p.name === "Combined"
               || online.findIndex(other => other.name === p.name) !== i)
@@ -152,15 +152,18 @@ function LiveReport({ id, range, through, refresh, both }: LiveProps) {
   </section>
 }
 
-type OverviewProps = { children: ReactNode; range: RangeKey; refreshVersion: number }
+type OverviewProps = { children: ReactNode; range: RangeKey; refreshVersion: number; initialPhone?: string }
 
 export function CombinedOverview({ enabled = true, ...props }: OverviewProps & { enabled?: boolean }) {
   return enabled ? <NativeOverview {...props} /> : props.children
 }
 
-function NativeOverview({ children, range, refreshVersion }: OverviewProps) {
-  const phones = useOnlinePhones(refreshVersion)
-  const [scope, setScope] = useState<Scope>()
+function NativeOverview({ children, range, refreshVersion, initialPhone }: OverviewProps) {
+  const online = useOnlinePhones(refreshVersion)
+  const [scope, setScope] = useState<Scope | undefined>(() =>
+    initialPhone ? { id: initialPhone, both: false } : undefined)
+  if (scope && !online) return <div className="live-notice" role="status">Checking phone connection…</div>
+  const phones = online ?? []
   const phone = phones.find(p => p.id === scope?.id)
   const through = today()
   const active = phone && scope

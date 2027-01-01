@@ -64,7 +64,8 @@ export function sortApplications(
 }
 
 export function applicationSearchText(app: NetworkApplication) {
-  return `${app.appName} ${app.appId}`.toLocaleLowerCase()
+  const aliases = app.scope === "unknown" ? "unattributed traffic process not identified unknown process" : ""
+  return `${app.appName} ${app.appId} ${aliases}`.toLocaleLowerCase()
 }
 
 export function filterApplications(

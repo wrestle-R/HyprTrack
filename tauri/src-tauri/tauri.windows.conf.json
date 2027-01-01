@@ -5,6 +5,7 @@
     "shortDescription": "Local screen time and network usage for Windows",
     "longDescription": "Track foreground apps and explore activity analytics from your own SQLite database.",
     "resources": {
+      "target/connect/NOTICE.txt": "licenses/connect.txt",
       "target/windows-recorder/dist/hyprtrack-recorder/": "collector/"
     },
     "windows": {

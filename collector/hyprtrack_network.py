@@ -8,6 +8,7 @@ connection addresses, command lines or browser titles are stored here.
 import calendar
 import contextlib
 import os
+import re
 import selectors
 import signal
 import socket
@@ -29,6 +30,8 @@ FLUSH_SECONDS = 5
 FLUSH_TIMEOUT = 0.25
 COMPACTION_BATCH_SIZE = 5000
 MAX_FRAME_PROCESSES = 65536
+MAX_PID_LOOKUPS = 64
+PROC_ROOT = Path("/proc")
 MAX_SQLITE_INTEGER = 2**63 - 1
 
 
@@ -388,33 +391,92 @@ APP_ALIASES = {
 }
 
 
-def is_unknown(executable, pid):
-    return pid == 0 or executable[:7].lower() == "unknown"
+UNATTRIBUTED = ("unattributed", "Unattributed", "unknown")
+UNKNOWN_TRANSPORT = {
+    "unknown tcp": ("unattributed:tcp", "TCP traffic", "unknown"),
+    "unknown udp": ("unattributed:udp", "UDP traffic", "unknown"),
+}
+MISSING_NAMES = {"", ".", "..", "-", "?", "???", "unknown", "unknown process", "(unknown)", "[unknown]", "(null)"}
+MOZILLA_HELPERS = {"plugin-container", "socket process", "web content"}
 
 
-def app_identity(executable, uid, pid):
-    if is_unknown(executable, pid):
-        return "unattributed", "Unattributed", "unknown"
-    # Repeated processes often share an executable. Bound both entry count
-    # and key length, and never retain arbitrary long trace strings.
-    if len(executable) > 256:
-        return named_app(executable, uid < 1000)
-    return cached_app(executable, uid < 1000)
-
-
-def named_app(executable, system):
-    label = os.path.basename(executable.rstrip("/"))
-    name = label.lower().removesuffix(" (deleted)")
-    # Mozilla children can report their helper executable instead of the browser.
-    if name in ("plugin-container", "socket process", "web content"):
+def app_identity(executable, uid, pid, *, verified_exe=False):
+    # With no PID, NetHogs can emit a connection address instead of a
+    # program. Only the two explicit aggregate markers have a useful label.
+    executable = executable.strip()
+    if pid <= 0:
+        return UNKNOWN_TRANSPORT.get(executable.lower(), UNATTRIBUTED)
+    executable = executable.rstrip("/").removesuffix(" (deleted)")
+    label = os.path.basename(executable)
+    name = label.lower()
+    # NetHogs prints argv[0]. A rewritten process title may include arguments
+    # or endpoints. Never turn those into labels or retain them in the cache.
+    if (name in MISSING_NAMES or name in UNKNOWN_TRANSPORT or name.isdecimal()
+            or not executable.isprintable() or executable.startswith("/proc/") or executable.lower() == "n/a"
+            or any(token in executable for token in (":", "=", " /", " -", "@"))
+            or re.fullmatch(r"(?:[0-9]+\.){3}[0-9]+", label)
+            or (not verified_exe and " " in label and name not in MOZILLA_HELPERS)):
+        return UNKNOWN_TRANSPORT.get(executable.lower(), UNATTRIBUTED)
+    if name in MOZILLA_HELPERS:
         parent = Path(executable).parent.name.lower()
         if parent in APP_ALIASES:
-            name = parent
+            label = parent
+    return cached_app(label, uid < 1000) if len(label) <= 200 else named_app(label, uid < 1000)
+
+
+def named_app(label, system):
+    name = label.lower()
     app_id, label = APP_ALIASES.get(name, (name, label))
     return app_id[:200], label[:200], "system" if system else "app"
 
 
 cached_app = lru_cache(maxsize=128)(named_app)
+
+
+def boot_ticks():
+    try:
+        return int(time.clock_gettime(time.CLOCK_BOOTTIME) * os.sysconf("SC_CLK_TCK"))
+    except (AttributeError, OSError, ValueError):
+        return 0
+
+
+def process_identity(pid, uid, first_seen):
+    """Resolve only a trace PID that already existed when its row first appeared."""
+    if pid <= 0 or not first_seen or not sys.platform.startswith("linux"):
+        return None
+    try:
+        # Pin this process directory across reads. A reused PID cannot redirect
+        # a relative lookup through an open /proc directory to a new process.
+        directory = os.open(PROC_ROOT / str(pid), os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if os.fstat(directory).st_uid != uid:
+                return None
+            with os.fdopen(os.open("stat", os.O_RDONLY, dir_fd=directory), "rb") as status:
+                raw = status.read(4096)
+            # Field 2 (comm) can contain spaces and closing parentheses.
+            prefix, _, fields = raw.rpartition(b") ")
+            parts = fields.split()
+            if (not prefix.startswith(f"{pid} (".encode()) or len(parts) < 20
+                    or parts[0] in (b"Z", b"X", b"x")
+                    or not 0 < int(parts[19]) < first_seen):  # field 22, starttime
+                return None
+            try:
+                executable = os.readlink(b"exe", dir_fd=directory).decode()
+            except PermissionError:
+                # Cross-user exe links can be denied. Accept only a simple,
+                # untruncated task name, never a path or a process title.
+                comm = prefix.partition(b"(")[2]
+                if not re.fullmatch(rb"[a-zA-Z0-9_.+-]{1,14}", comm):
+                    return None
+                executable = comm.decode()
+            if os.fstat(directory).st_uid != uid:
+                return None
+            identity = app_identity(executable, uid, pid, verified_exe=True)
+            return identity if identity[2] != "unknown" else None
+        finally:
+            os.close(directory)
+    except (OSError, ValueError):
+        return None
 
 
 def parse_counters(counters):
@@ -441,9 +503,13 @@ def parse_trace_line(line):
 
 def parse_trace_fields(process, counters):
     try:
-        executable, pid_text, uid_text = process.rsplit("/", 2)
+        prefix, uid_text = process.rsplit("/", 1)
+        executable, _, pid_text = prefix.rpartition("/")
+        if not (len(pid_text) <= 7 and pid_text.isascii() and pid_text.isdecimal()
+                and len(uid_text) <= 10 and uid_text.isascii() and uid_text.isdecimal()):
+            return None
         pid, uid = int(pid_text), int(uid_text)
-        if pid < 0 or uid < 0:
+        if pid > 4_194_303 or uid >= 2**32 - 1:
             return None
         rx, tx = parse_counters(counters)
         return executable, pid, uid, rx, tx
@@ -508,7 +574,10 @@ class LinkWatch:
 class TraceAccumulator:
     def __init__(self):
         self.previous = {}
-        self.previous_unknown = (0, 0)
+        self.previous_unknown = {}
+        self.pid_only = {}
+        self.frame_ticks = None
+        self.lookups = 0
         # None requests a full scan. Track at most two existing app keys.
         self.changed_apps = {}
         self.pending = defaultdict(lambda: [0, 0])
@@ -536,7 +605,10 @@ class TraceAccumulator:
                     self.changed_apps[process] = None
                 else:
                     self.changed_apps = None
-            self.frame[process] = (rx, tx, counters if len(counters) <= 64 else None, old[3], process)
+            identity = old[3]
+            if process in self.pid_only:
+                identity = self.resolve(process, rx, tx)
+            self.frame[process] = (rx, tx, counters if len(counters) <= 64 else None, identity, process)
             return
         row = parse_trace_fields(process, counters)
         if row is not None:
@@ -544,14 +616,56 @@ class TraceAccumulator:
 
     def observe(self, row, counters=None):
         executable, pid, uid, rx, tx = row
-        # Store a canonical identifier rather than three key objects. Resolve
-        # the label once and never look up a reused PID through /proc.
         process = f"{executable}/{pid}/{uid}"
         identity = app_identity(executable, uid, pid)
+        if pid > 0 and identity[2] == "unknown":
+            # Canonicalize missing names so title changes do not reset the
+            # counter or its age check. Never cache a rewritten process title.
+            process = f"/{pid}/{uid}"
+            if process not in self.pid_only:
+                if self.frame_ticks is None:
+                    self.frame_ticks = boot_ticks()
+                self.pid_only[process] = (pid, uid, self.frame_ticks)
+            identity = self.resolve(process, rx, tx, identity)
         self.changed_apps = None
         self.frame[process] = (rx, tx, counters, identity, process)
 
+    def resolve(self, process, rx, tx, fallback=UNATTRIBUTED):
+        # Active PID-only rows are rare. Check immediately, before the next
+        # refresh can lose a short-lived process. Never cache a PID's label.
+        pid, uid, first_seen = self.pid_only[process]
+        old = self.previous.get(process, (0, 0))
+        if (rx > old[0] or tx > old[1]) and self.lookups < MAX_PID_LOOKUPS:
+            self.lookups += 1
+            return process_identity(pid, uid, first_seen) or fallback
+        return fallback
+
+    def renamed_rows(self):
+        # A missing name can appear or disappear while the same NetHogs
+        # counter continues. Match only adjacent rows with the same PID and
+        # UID, never two different named executables (possible PID reuse).
+        dropped = {}
+        for key in self.previous:
+            if key not in self.frame:
+                _, pid, uid = key.rsplit("/", 2)
+                if pid != "0":
+                    dropped[pid, uid] = key
+        renamed = {}
+        if not dropped:
+            return renamed
+        for key in self.frame:
+            if key in self.previous:
+                continue
+            _, pid, uid = key.rsplit("/", 2)
+            old = dropped.pop((pid, uid), None)
+            if old and (old in self.pid_only or key in self.pid_only):
+                renamed[key] = self.previous[old]
+        return renamed
+
     def finish_frame(self):
+        self.lookups = 0
+        self.frame_ticks = None
+        renamed = {}
         # Every reused row belongs to the last report. Equal sizes also
         # rule out a disappearance, including a drop in unknown traffic.
         if self.changed_apps is not None and len(self.frame) == len(self.previous):
@@ -567,17 +681,25 @@ class TraceAccumulator:
             # NetHogs may move an existing connection out of unknown into a named
             # process. Those older bytes were already counted. Keep their historical
             # ownership unknown instead of counting them a second time under the app.
-            rx_total = tx_total = 0
-            for rx, tx, _, identity, _ in self.frame.values():
-                if identity[2] == "unknown":
-                    rx_total += rx
-                    tx_total += tx
-            rx_credit = self.previous_unknown[0] - rx_total
-            tx_credit = self.previous_unknown[1] - tx_total
-            self.previous_unknown = rx_total, tx_total
+            if any(key not in self.frame or key not in self.previous for key in self.pid_only):
+                renamed = self.renamed_rows()
+                self.pid_only = {key: value for key, value in self.pid_only.items() if key in self.frame}
+            # Only PID-zero pools transfer bytes. A rise in UDP must not
+            # conceal a simultaneous drop in TCP (or vice versa).
+            unknown = {}
+            for rx, tx, _, identity, process in self.frame.values():
+                if identity[2] == "unknown" and process not in self.pid_only:
+                    prior_rx, prior_tx = unknown.get(identity, (0, 0))
+                    unknown[identity] = prior_rx + rx, prior_tx + tx
+            rx_credit = tx_credit = 0
+            for identity, (rx, tx) in self.previous_unknown.items():
+                current_rx, current_tx = unknown.get(identity, (0, 0))
+                rx_credit += max(0, rx - current_rx)
+                tx_credit += max(0, tx - current_tx)
+            self.previous_unknown = unknown
         self.changed_apps = {}
         for current in rows:
-            previous = self.previous.get(current[4], (0, 0))
+            previous = self.previous.get(current[4]) or renamed.get(current[4], (0, 0))
             if current is previous:
                 continue
             rx = current[0] - previous[0]
@@ -585,7 +707,7 @@ class TraceAccumulator:
             if rx <= 0 and tx <= 0:
                 continue
             identity = current[3]
-            if (rx_credit > 0 or tx_credit > 0) and identity[2] != "unknown":
+            if (rx_credit or tx_credit) and (identity[2] != "unknown" or current[4] in self.pid_only):
                 if rx > 0 and rx_credit > 0:
                     transferred = min(rx, rx_credit)
                     rx_credit -= transferred
@@ -661,6 +783,7 @@ def capture(db_path, stop_event, interfaces, maintain_history, deferred=None):
                             if frame_seen:
                                 accumulator.finish_frame()
                             frame_seen = True
+                            accumulator.frame_ticks = boot_ticks()
                             last_frame = time.monotonic()
                             frame_at = now
                         elif frame_seen:

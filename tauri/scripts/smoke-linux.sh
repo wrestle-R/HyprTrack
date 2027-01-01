@@ -72,6 +72,7 @@ env -i \
 
     timeout 25 xdotool search --sync --onlyvisible --name "HyprTrack Desktop" >/dev/null
     sleep 3
+    test ! -e "$XDG_CONFIG_HOME/HyprTrackConnect"
 
     collector_dir="$HOME/.local/bin/hyprtrack/collector"
     for rel in \
@@ -87,6 +88,12 @@ env -i \
 
     test -x "$collector_dir/hyprtrack-monitor.py"
     "$collector_dir/hyprtrack-monitor.py" --help >/dev/null
+    # AppImage login must load the embedded engine without opening a second
+    # window or starting sharing for someone who has never paired a phone.
+    timeout 15 "$app_bin" --connect-login
+    test -f "$XDG_CONFIG_HOME/HyprTrackConnect/service.lock"
+    test ! -e "$XDG_CONFIG_HOME/HyprTrackConnect/port"
+    test ! -e "$XDG_CONFIG_HOME/HyprTrackConnect/devices.enc"
     kill -0 "$pid"
     echo "Window and installed collector checks passed."
   ' _ "$app_bin" "$collector_src"

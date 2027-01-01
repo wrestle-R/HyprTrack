@@ -1,5 +1,5 @@
-// Command hyprtrack-connect is the optional desktop companion. It neither
-// starts the desktop recorder nor writes to its database.
+// HyprTrack's opt-in connection service never starts the desktop recorder
+// or writes to its database. Desktop builds contain no browser dashboard.
 package main
 
 import (
@@ -48,6 +48,9 @@ func run(args []string) error {
 	if action == "--help" || action == "-h" {
 		fmt.Println(usage)
 		return nil
+	}
+	if integrated && action == "open" {
+		return errors.New("Open Devices in HyprTrack settings to pair a phone.")
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -103,6 +106,15 @@ func run(args []string) error {
 	defer lock.Close()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if hook, ok := entry.(interface {
+		watchInstaller(string, context.CancelFunc) (func(), error)
+	}); ok {
+		cleanup, err := hook.watchInstaller(dir, cancel)
+		if err != nil {
+			return errStart
+		}
+		defer cleanup()
+	}
 	return serve(ctx, dir, entry, action == "serve")
 }
 
@@ -188,6 +200,10 @@ func serve(ctx context.Context, dir string, login loginEntry, atLogin bool) erro
 	} else {
 		d.node = mobile.New(d.host, d.name, true)
 		defer d.node.Close()
+	}
+	if loadErr == nil && integrated {
+		// Also adopt opted-in settings from the older desktop tool.
+		_ = resumeHint(dir, !d.inactive())
 	}
 	if atLogin && d.inactive() {
 		return nil

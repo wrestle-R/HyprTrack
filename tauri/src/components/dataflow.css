@@ -92,6 +92,7 @@
 .dataflow-app-identity { display: flex; align-items: center; gap: .75rem; }
 .dataflow-app-identity > div { min-width: 0; }
 .dataflow-rank { color: var(--muted-foreground); font-size: .72rem; min-width: 1.1rem; text-align: right; }
+.dataflow-unattributed-icon { display: inline-flex; flex: 0 0 auto; color: var(--muted-foreground); }
 .dataflow-app-identity strong { color: var(--foreground); display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
 .dataflow-app-identity small { display: block; font-size: .72rem; }
 .dataflow-directions { display: none; }

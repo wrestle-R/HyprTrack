@@ -19,6 +19,9 @@ vi.mock("recharts", async () => {
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock.mockImplementation(async (command: string) => {
     switch (command) {
+      case "connect_manage":
+        return { mode: "off", name: "This computer", devices: [], pending: [], login: false,
+          loginError: false, direct: true, mesh: true, needsSignIn: false, revision: 0 }
       case "get_network_summary":
         return { rxBytes: 1500, txBytes: 500, measured: true, setupRequired: false }
       case "get_overview":
@@ -206,7 +209,22 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Compact" })).toHaveAttribute("aria-pressed", "true")
   })
 
-  it("keeps General and text size focused while resizing and returns focus after palette changes", async () => {
+  it("drops a legacy palette on the next save without changing the sidebar or default report range", async () => {
+    const user = userEvent.setup()
+    localStorage.setItem(PREFERENCES_KEY, JSON.stringify({
+      ...DEFAULT_PREFERENCES, colorTheme: "ocean", sidebarWidth: "wide", defaultRange: "30d",
+    }))
+    render(<App />)
+    expect(await screen.findByRole("button", { name: "30 days" })).toHaveAttribute("aria-pressed", "true")
+    expect(document.documentElement.style.getPropertyValue("--desktop-sidebar-width")).toBe("320px")
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    await user.click(screen.getByRole("button", { name: "Compact" }))
+    const saved = JSON.parse(localStorage.getItem(PREFERENCES_KEY)!)
+    expect(saved).not.toHaveProperty("colorTheme")
+    expect(saved).toMatchObject({ sidebarWidth: "wide", defaultRange: "30d", tableDensity: "compact" })
+  })
+
+  it("keeps keyboard focus while resizing and preserves display mode without a palette picker", async () => {
     const user = userEvent.setup()
     render(<App />)
     await user.click(await screen.findByRole("button", { name: "Settings" }))
@@ -216,17 +234,17 @@ describe("App", () => {
     expect(large).toHaveFocus()
     expect(large).toHaveAttribute("aria-pressed", "true")
     expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page")
-    const palette = screen.getByRole("button", { name: "Color theme: Orange" })
-    await user.click(palette)
-    await user.keyboard("{ArrowLeft}{Enter}")
-    expect(palette).toHaveAccessibleName("Color theme: Plum")
-    expect(palette).toHaveFocus()
-    await user.keyboard("{Enter}")
-    await user.click(within(screen.getByRole("dialog")).getByText("Color theme"))
-    expect(screen.getByRole("dialog")).toBeVisible()
-    await user.keyboard("{Escape}")
-    expect(screen.queryByRole("dialog")).toBeNull()
-    expect(palette).toHaveFocus()
+    expect(screen.queryByText(/color theme/i)).toBeNull()
+    expect(screen.queryByRole("button", { name: /orange/i })).toBeNull()
+    const mode = within(screen.getByRole("group", { name: "Display mode" }))
+    mode.getByRole("button", { name: "System" }).focus()
+    await user.keyboard("{End}{Enter}")
+    expect(mode.getByRole("button", { name: "Dark" })).toHaveFocus()
+    expect(document.documentElement).toHaveClass("dark")
+    await user.click(mode.getByRole("button", { name: "Light" }))
+    expect(document.documentElement).not.toHaveClass("dark")
+    await user.click(mode.getByRole("button", { name: "System" }))
+    expect(JSON.parse(localStorage.getItem(PREFERENCES_KEY)!)).toMatchObject({ theme: "system", fontSize: "large" })
   })
 
   it("identifies the source of matching productive titles and keeps the search focused", async () => {
@@ -377,30 +395,43 @@ describe("App", () => {
     expect(JSON.parse(localStorage.getItem(POMODORO_KEY)!)).toMatchObject({ completed: 7, deadline: null })
   })
 
-  it("opens Connect only on request and allows retry if the companion is missing", async () => {
+  it("opens Devices from General and moves keyboard focus to the active section", async () => {
     const user = userEvent.setup()
     vi.stubGlobal("isTauri", true)
     onTestFinished(() => { vi.unstubAllGlobals() })
     render(<App />)
     await user.click(await screen.findByRole("button", { name: "Settings" }))
-    await user.click(screen.getByRole("button", { name: "Connect" }))
+    const shortcut = screen.getByRole("button", { name: "Connect phone" })
+    shortcut.focus()
+    await user.keyboard("{Enter}")
+    const devices = screen.getByRole("button", { name: "Devices" })
+    expect(devices).toHaveAttribute("aria-current", "page")
+    expect(devices).toHaveFocus()
+    expect(shortcut).not.toBeInTheDocument()
     expect(invokeMock.mock.calls.some(([name]) => name === "open_connect")).toBe(false)
-    const launch = screen.getByRole("button", { name: "Open Connect" })
-    invokeMock.mockRejectedValueOnce("Install HyprTrack Connect on this computer, then try again.")
-    await user.click(launch)
-    expect(await screen.findByRole("alert")).toHaveTextContent("Install HyprTrack Connect")
-    await user.click(launch)
-    expect(screen.queryByRole("alert")).toBeNull()
-    expect(invokeMock.mock.calls.filter(([name]) => name === "open_connect")).toEqual([
-      ["open_connect"], ["open_connect"],
-    ])
+  })
+
+  it("opens phone pairing in the main dashboard and leaves sharing off until consent", async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal("isTauri", true)
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    render(<App />)
+    await user.click(await screen.findByRole("button", { name: "Settings" }))
+    await user.click(screen.getByRole("button", { name: "Devices" }))
+    expect(await screen.findByRole("button", { name: "Pair a phone" })).toBeVisible()
+    expect(screen.getByRole("radio", { name: /^Off/ })).toBeChecked()
+    expect(screen.getByRole("checkbox", { name: "Start sharing at login" })).toBeDisabled()
+    expect(invokeMock.mock.calls.some(([name]) => name === "open_connect")).toBe(false)
+    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "connect_manage")
+      .map(([, options]) => options.payload.op)).toEqual(["status"])
   })
 
   it("does not attempt native pairing from a browser", async () => {
     const user = userEvent.setup()
     render(<App />)
     await user.click(await screen.findByRole("button", { name: "Settings" }))
-    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Devices" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Connect phone" })).toBeNull()
     expect(invokeMock.mock.calls.some(([command]) => command === "connect_read")).toBe(false)
   })
 

@@ -175,6 +175,15 @@ function rowLabel(scope: NetworkApplication["scope"]) {
   return "Application"
 }
 
+function unattributedSource(app: NetworkApplication) {
+  if (app.scope !== "unknown") return null
+  const id = app.appId.toLocaleLowerCase()
+  const name = id === "unattributed:tcp" ? "TCP traffic"
+    : id === "unattributed:udp" ? "UDP traffic"
+      : "Unattributed traffic"
+  return { name, detail: "Process not identified" }
+}
+
 const PAGE_SIZE = 50
 
 const TrafficBreakdown = memo(function TrafficBreakdown({ data, total, measured }: {
@@ -261,12 +270,14 @@ const ApplicationTable = memo(function ApplicationTable({ apps, limit, rangeLabe
           const share = total ? bytes / total * 100 : 0
           const download = formatBytes(app.rxBytes)
           const upload = formatBytes(app.txBytes)
+          const source = unattributedSource(app)
           return <tr key={index}>
             <td><div className="dataflow-app-identity">
               <span className="dataflow-rank">{index + 1}</span>
+              {source && <span className="dataflow-unattributed-icon" aria-hidden="true"><HugeiconsIcon icon={InternetIcon} size={14} strokeWidth={1.5} /></span>}
               <div>
-                <strong title={app.appName}>{app.appName}</strong>
-                <small>{app.scope === "unknown" && app.appName === "Unattributed" ? "Unknown process" : rowLabel(app.scope)}</small>
+                <strong title={source?.name ?? app.appName}>{source?.name ?? app.appName}</strong>
+                <small>{source?.detail ?? rowLabel(app.scope)}</small>
                 <span className="dataflow-directions">
                   <span><span aria-hidden="true">↓ </span><span className="sr-only">Downloaded </span>{download}</span>
                   <span><span aria-hidden="true">↑ </span><span className="sr-only">Uploaded </span>{upload}</span>

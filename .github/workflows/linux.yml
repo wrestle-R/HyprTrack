@@ -1,7 +1,7 @@
 name: Linux sessions
 on:
   push:
-    branches: [main, "linux-*-tests"]
+    branches: [main, "linux-*-tests", "hyprtrack-*"]
   pull_request:
   workflow_dispatch:
 permissions:

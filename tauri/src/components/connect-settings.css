@@ -1,0 +1,121 @@
+.phone-settings {
+  --phone-tint: color-mix(in oklab, var(--primary) 5%, var(--background));
+  --phone-border: color-mix(in oklab, var(--primary) 23%, var(--border));
+  overflow-wrap: anywhere;
+}
+.phone-settings :is(h2, h3) { margin: 0; }
+.phone-settings h3 {
+  font: 600 1.14rem/1.3 "Bricolage Grotesque", sans-serif;
+  letter-spacing: -.02em;
+}
+.phone-settings .button, .device-dialog .button {
+  display: inline-flex;
+  gap: .5rem;
+  align-items: center;
+  justify-content: center;
+  font-size: .86rem;
+}
+.phone-settings .button.primary { white-space: normal; }
+.phone-settings svg { flex: none; }
+.pair-heading, .paired-phone, .device-actions, .phone-identity, .phone-privacy, .pair-expiry {
+  display: flex;
+  align-items: center;
+  gap: .85rem;
+}
+.pair-heading, .paired-phone, .pair-expiry {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.pair-heading > div, .phone-identity { flex: 1 1 14rem; min-width: 0; }
+.pair-heading p { max-width: 54ch; margin-top: .35rem; }
+.phone-settings .connection-error { margin-top: 1rem; color: var(--danger); }
+.phone-settings .phone-privacy {
+  margin-top: 1.2rem;
+  padding: .9rem 1rem;
+  background: var(--phone-tint);
+  border-radius: .75rem;
+  color: var(--primary-text);
+  align-items: flex-start;
+  gap: .7rem;
+}
+.phone-settings .phone-privacy svg { margin-top: .08rem; }
+.phone-settings .phone-privacy p { margin: 0; font-size: .83rem; }
+.pair-code, .confirm-phone {
+  display: grid;
+  grid-template-columns: minmax(11rem, 30%) 1fr;
+  align-items: center;
+  gap: clamp(1rem, 4cqw, 2.5rem);
+  padding: clamp(.95rem, 3cqw, 1.65rem);
+  margin-top: 1rem;
+  border-radius: .95rem;
+  border: 1px solid var(--phone-border);
+  background: var(--phone-tint);
+}
+.pair-code img {
+  width: 100%;
+  max-width: 17rem;
+  aspect-ratio: 1;
+  background: white;
+  border-radius: .65rem;
+  image-rendering: pixelated;
+  justify-self: center;
+}
+.pair-code p, .confirm-phone p { margin-top: .5rem; }
+.pair-code p strong { color: var(--foreground); font-size: inherit; }
+.pair-expiry {
+  margin: .9rem 0;
+  font-size: .84rem;
+  color: var(--settings-subtle);
+  gap: .2rem .9rem;
+}
+.pair-expiry [role="timer"], .phone-settings .phone-online { color: var(--primary-text); font-variant-numeric: tabular-nums; }
+.confirm-phone { grid-template-columns: auto 1fr; align-items: start; gap: 1rem; }
+.confirm-phone > svg, .phone-identity > svg { color: var(--primary-text); }
+.device-actions { flex-wrap: wrap; gap: .5rem; }
+.confirm-phone .device-actions, .device-dialog .device-actions, .phone-settings section > .device-actions { margin-top: 1rem; }
+.paired-phone { padding-block: 1rem; border-bottom: 1px solid var(--border); }
+.paired-phone + .paired-phone { margin-top: 0; }
+.connection-modes {
+  border: 0;
+  margin: .6rem 0 0;
+  padding: 0;
+  min-width: 0;
+}
+.connection-modes label {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 1rem;
+  align-items: center;
+  cursor: pointer;
+  padding-block: .92rem;
+  border-bottom: 1px solid var(--border);
+}
+.connection-modes label > svg { color: var(--settings-subtle); }
+.connection-modes label > span > span { display: block; margin-top: .14rem; font-size: .85rem; line-height: 1.48; color: var(--settings-subtle); }
+.connection-modes input { width: 1.15rem; height: 1.15rem; margin: 0 .5rem; accent-color: var(--primary-text); }
+.connection-modes label.chosen :is(svg, strong), .connection-modes label:hover strong { color: var(--primary-text); }
+.connection-modes label:has(input:disabled) { cursor: default; }
+.device-dialog {
+  width: min(24rem, 92vw);
+  border-radius: 1rem;
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  padding: 1.4rem;
+  overflow-wrap: anywhere;
+}
+.device-dialog::backdrop { background: rgb(0 0 0 / .5); }
+.device-dialog h2 { font: 600 1.3rem/1.35 "Bricolage Grotesque", sans-serif; margin: 0 0 1rem; }
+.device-dialog form { display: grid; }
+.device-dialog :is(p, label, small) { margin: 0; font-size: .9rem; color: var(--settings-subtle); }
+.device-dialog .input { width: 100%; margin-top: .5rem; }
+.device-dialog .device-actions { justify-content: end; }
+.device-dialog .device-danger { background: #a22d23; color: #fff; }
+@container (max-width: 34rem) {
+  .pair-heading > div, .pair-heading > .button { flex-basis: 100%; }
+  .pair-code { grid-template-columns: 1fr; gap: .9rem; }
+  .pair-code img { max-width: min(78%, 15rem); }
+  .confirm-phone { grid-template-columns: 1fr; }
+  .confirm-phone > svg { display: none; }
+  .paired-phone .device-actions { flex-basis: 100%; }
+}

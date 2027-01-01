@@ -28,12 +28,16 @@ func desktopArg(arg string) string {
 }
 
 func fileEntry(platform, base, exe string) (startupFile, error) {
+	return startupEntry(platform, base, exe, "serve")
+}
+
+func startupEntry(platform, base, exe, action string) (startupFile, error) {
 	if !filepath.IsAbs(exe) || !filepath.IsAbs(base) || strings.ContainsAny(exe, "\r\n\x00") {
 		return startupFile{}, errLogin
 	}
 	switch platform {
 	case "linux":
-		command := desktopArg(exe) + " serve"
+		command := desktopArg(exe) + " " + action
 		if strings.ContainsAny(exe, "%=") {
 			// GIO looks up argv[0] before expanding %% and the desktop
 			// entry spec forbids '=' there. Pass the path as an argument

@@ -1,5 +1,16 @@
 [
   {
+    "version": "2.6.0",
+    "date": "2027-01-01",
+    "title": "Pair your phone from desktop Settings",
+    "highlights": [
+      "Open Settings → Devices → Pair a phone. Scan the code in HyprTrack for Android and confirm the phone name on your computer.",
+      "Switch between your computer, your phone and Combined in Overview. Overlapping time counts once when both devices have detailed history.",
+      "Settings now has a dedicated section for each task. Orange is the accent in both light and dark mode.",
+      "Linux Dataflow recovers more process names and shows TCP or UDP when the system can only identify the type of traffic."
+    ]
+  },
+  {
     "version": "2.5.0",
     "date": "2027-01-01",
     "title": "Clearer charts and more room in small windows",

@@ -7,6 +7,11 @@ $ErrorActionPreference = 'Stop'
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
 $installRoot = Join-Path $env:LOCALAPPDATA 'HyprTrack Desktop'
 $desktop = Join-Path $installRoot 'hyprtrack-desktop.exe'
+$connect = Join-Path $installRoot 'hyprtrack-connect.exe'
+$connectDir = Join-Path $env:LOCALAPPDATA 'HyprTrackConnect'
+$connectPid = Join-Path $connectDir 'service.pid'
+$connectPort = Join-Path $connectDir 'port'
+$connectCommand = '"' + $connect + '" serve'
 $recorder = Join-Path $installRoot 'collector/hyprtrack-recorder.exe'
 $schema = Join-Path $installRoot 'collector/_internal/network-schema.sql'
 $uninstaller = Join-Path $installRoot 'uninstall.exe'
@@ -32,6 +37,81 @@ public static class DashboardWindow {
 
 function Get-RunCommand {
     [Microsoft.Win32.Registry]::GetValue($runKey, $runName, $null)
+}
+
+function Get-ConnectCommand {
+    [Microsoft.Win32.Registry]::GetValue($runKey, 'HyprTrack Connect', $null)
+}
+
+function Get-ConnectProcess([string] $Path = $connect) {
+    Get-Process -Name 'hyprtrack-connect' -ErrorAction SilentlyContinue |
+        Where-Object Path -eq $Path
+}
+
+function Wait-ConnectReady([string] $Path) {
+    Wait-For 'one silent service with a published PID and port' {
+        $service = @(Get-ConnectProcess $Path)
+        $service.Count -eq 1 -and $service[0].MainWindowHandle -eq [IntPtr]::Zero -and
+            (Test-Path -LiteralPath $connectPid) -and (Test-Path -LiteralPath $connectPort) -and
+            [IO.File]::ReadAllText($connectPid) -eq [string]$service[0].Id
+    }
+}
+
+function Start-InstalledConnect {
+    if (!(Get-ConnectProcess)) {
+        Start-Process -FilePath $connect -ArgumentList 'dashboard'
+    }
+    Wait-ConnectReady $connect
+    $service = Get-ConnectProcess
+    # Keep a handle so ExitCode remains available after the installer returns.
+    $null = $service.Handle
+    return $service
+}
+
+function Assert-ConnectStopped([System.Diagnostics.Process] $Service) {
+    try {
+        if (!$Service.WaitForExit(15000) -or $Service.ExitCode -ne 0) {
+            throw 'Installer did not shut down the original service cleanly'
+        }
+    } finally {
+        $Service.Dispose()
+    }
+    Wait-For 'inactive service to stay off and release its files' {
+        !(Get-ConnectProcess) -and !(Test-Path $connectPid) -and !(Test-Path $connectPort)
+    }
+}
+
+function Test-ForeignConnect {
+    $otherRoot = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+    $other = Join-Path $otherRoot.FullName 'hyprtrack-connect.exe'
+    $otherCommand = '"' + $other + '" serve'
+    $service = $null
+    try {
+        Copy-Item -LiteralPath $connect -Destination $other
+        Invoke-Checked $other @('enable-login')
+        Invoke-Checked $connect @('disable-login') 1
+        Invoke-Checked $connect @('enable-login') 1
+        if ((Get-ConnectCommand) -ne $otherCommand) { throw 'Login toggle changed another install' }
+        $service = Start-Process -FilePath $other -ArgumentList 'dashboard' -PassThru
+        Wait-ConnectReady $other
+        Invoke-Checked $uninstaller @('/S') -WaitForTree
+        if ((Test-Path $connect) -or $service.HasExited -or (Get-ConnectCommand) -ne $otherCommand) {
+            throw 'Uninstall interfered with another installation or left the bundled file'
+        }
+        Invoke-Checked $installerPath @('/S')
+        if ($service.HasExited -or (Get-ConnectProcess) -or (Get-ConnectCommand) -ne $otherCommand) {
+            throw 'Install interfered with another installation'
+        }
+        Write-Host 'Separate service and login entry survived uninstall and reinstall'
+    } finally {
+        if ($service -and !$service.HasExited) {
+            $event = [Threading.EventWaitHandle]::OpenExisting("Local\HyprTrack.Connect.Stop.$($service.Id)")
+            try { $null = $event.Set() } finally { $event.Dispose() }
+            if (!$service.WaitForExit(15000)) { throw 'Fixture service did not stop' }
+        }
+        if ((Get-ConnectCommand) -eq $otherCommand) { Invoke-Checked $other @('disable-login') }
+        Remove-Item -LiteralPath $otherRoot.FullName -Force -Recurse
+    }
 }
 
 function Wait-For([string] $Description, [scriptblock] $Condition, [int] $Seconds = 60) {
@@ -147,6 +227,7 @@ except sqlite3.Error as error:
 }
 
 if ((Test-Path $installRoot) -or (Test-Path (Split-Path $db)) -or
+    (Test-Path $connectDir) -or ($null -ne (Get-ConnectCommand)) -or (Get-ConnectProcess) -or
     (Test-Path $menu) -or (Get-RunCommand) -or (Get-RecorderProcess)) {
     throw 'Run this smoke test on a clean Windows test account'
 }
@@ -156,7 +237,7 @@ try {
     Invoke-Checked $installerPath @('/S')
     $installedHelper = Join-Path $installRoot 'collector/_internal/hyprtrack_traffic.exe'
     $installedDll = Join-Path $installRoot 'collector/_internal/hyprtrack_traffic.dll'
-    foreach ($path in @($desktop, $recorder, $schema, $uninstaller, $menu, $installedHelper, $installedDll)) {
+    foreach ($path in @($desktop, $connect, $recorder, $schema, $uninstaller, $menu, $installedHelper, $installedDll)) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
             throw "Missing installed file $(Split-Path -Leaf $path)"
         }
@@ -168,6 +249,12 @@ try {
     Invoke-Recorder status 2
     if ((Get-RunCommand) -or (Get-RecorderProcess)) { throw 'Recording was enabled on first installation' }
     Write-Host 'Per-user install, packaged recorder, shortcut and opt-in default passed'
+
+    if ((Get-ConnectCommand) -or (Get-ConnectProcess) -or (Test-Path $connectDir)) {
+        throw 'Fresh install started the background service or enabled login'
+    }
+    Test-ForeignConnect
+    if (Get-ConnectCommand) { throw 'Foreign fixture login cleanup failed' }
 
     $dashboard = Start-Process -FilePath $desktop -PassThru
     Wait-For 'installed dashboard window and WebView2 child' {
@@ -248,8 +335,16 @@ print(int(bool(focus and focus[1].casefold() == "hyprtrack-desktop")))
     if (!$recorderId -or (Get-RecorderProcess).ProcessId -ne $recorderId) {
         throw 'Dashboard cleanup interrupted the independent recorder'
     }
+    Invoke-Checked $connect @('enable-login')
+    Invoke-Checked $connect @('enable-login')
+    if ((Get-ConnectCommand) -ne $connectCommand) { throw 'Unexpected service login command' }
+    $beforeConnect = Start-InstalledConnect
     $beforeUpdate = Get-DatabaseState
     Invoke-Checked $installerPath @('/S', '/UPDATE')
+    Assert-ConnectStopped $beforeConnect
+    if (!(Test-Path $connect) -or (Get-ConnectCommand) -ne $connectCommand) {
+        throw 'Update lost the service or changed its login command'
+    }
     Invoke-Recorder status
     if ((Get-RunCommand) -ne $savedCommand) { throw 'Update changed the startup command' }
     Wait-For 'network coverage after installer update' {
@@ -266,8 +361,23 @@ print(int(bool(focus and focus[1].casefold() == "hyprtrack-desktop")))
     Invoke-Recorder enable
     Invoke-Recorder status
     Wait-For 'recorder before uninstall' { [bool](Get-RecorderProcess) }
+    Invoke-Checked $connect @('disable-login')
+    if (Get-ConnectCommand) { throw 'Disable left the service login entry' }
+    Invoke-Checked $connect @('enable-login')
+    $beforeUninstall = Start-InstalledConnect
+    # Write a synthetic sentinel only after startup so no keyring lookup occurs.
+    $pairings = Join-Path $connectDir 'devices.enc'
+    if (Test-Path $pairings) { throw 'Unexpected device data on the test account' }
+    [IO.File]::WriteAllText($pairings, 'synthetic-pairing')
     # NSIS copies itself to a temporary directory and runs the copy.
     Invoke-Checked $uninstaller @('/S') -WaitForTree
+    Assert-ConnectStopped $beforeUninstall
+    if ((Test-Path $connect) -or (Get-ConnectCommand) -or
+        [IO.File]::ReadAllText($pairings) -cne 'synthetic-pairing') {
+        throw 'Service uninstall failed to clean up or changed the saved pairing file'
+    }
+    Remove-Item -LiteralPath $pairings
+    Write-Host 'Service update, login ownership, clean shutdown and pairing preservation passed'
     Wait-For 'uninstaller cleanup' {
         !(Test-Path $desktop) -and !(Test-Path $recorder) -and !(Test-Path $uninstaller) -and
             !(Test-Path $menu) -and

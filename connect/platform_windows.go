@@ -30,11 +30,12 @@ func (s startupCommand) read() (string, error) {
 		return "", err
 	}
 	defer k.Close()
-	value, _, err := k.GetStringValue(runName)
+	value, kind, err := k.GetStringValue(runName)
 	if errors.Is(err, registry.ErrNotExist) {
 		return "", nil
 	}
-	if err != nil || !strings.HasSuffix(strings.ToLower(value), `\hyprtrack-connect.exe" serve`) {
+	// A standalone installation may still own the user's startup setting.
+	if err != nil || kind != registry.SZ || !strings.EqualFold(value, string(s)) {
 		return "", errLogin
 	}
 	return value, nil
@@ -45,7 +46,7 @@ func (s startupCommand) set(on bool) error {
 	if err != nil {
 		return err
 	}
-	if (on && value == string(s)) || (!on && value == "") {
+	if on == (value != "") {
 		return nil
 	}
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)

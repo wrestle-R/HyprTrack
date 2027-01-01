@@ -142,6 +142,10 @@ if [[ "${#appdirs[@]}" -ne 1 ]]; then
 fi
 
 appdir="${appdirs[0]}"
+if [[ ! -x "$appdir/usr/bin/hyprtrack-connect" ]]; then
+  echo "Missing the bundled phone connection service in the AppImage." >&2
+  exit 1
+fi
 patch_appdir "$appdir"
 
 if [[ ! -x "$APPIMAGE_PLUGIN" ]]; then

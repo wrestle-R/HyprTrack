@@ -1,5 +1,7 @@
-//! Read-only bridge to the optional, already running Connect dashboard.
+//! Read-only report bridge. Device setup uses a separate set of commands.
 //! Only the one-time launch hash goes on disk. Credentials stay in this process.
+#[path = "connect.rs"]
+pub(crate) mod devices;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::{Datelike, NaiveDate};
 use futures_util::future::{abortable, AbortHandle};
@@ -28,6 +30,8 @@ type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Default)]
 pub(crate) struct Connect {
     auth: AsyncMutex<Auth>,
+    launch: AsyncMutex<()>,
+    changes: AsyncMutex<()>,
     requests: Mutex<Requests>,
 }
 
@@ -92,7 +96,7 @@ fn private(path: &Path) -> Option<fs::Metadata> {
     Some(meta)
 }
 
-fn discover(dir: &Path) -> Option<Instance> {
+fn discover(dir: &Path, setup: bool) -> Option<Instance> {
     let path = dir.join("port");
     if !private(dir)?.is_dir() {
         return None;
@@ -101,18 +105,23 @@ fn discover(dir: &Path) -> Option<Instance> {
     if !info.is_file() || !(1..=5).contains(&info.len()) {
         return None;
     }
-    // A fresh setup page also publishes a port. Never read the encrypted settings.
-    let vault = private(&dir.join("devices.enc"))?;
-    if !vault.is_file() || vault.len() == 0 {
-        return None;
-    }
+    // First-time setup has no vault. Overview only discovers configured
+    // devices. Neither path reads the encrypted settings.
+    let settings = match private(&dir.join("devices.enc")) {
+        Some(v) if v.is_file() && v.len() > 0 => v.modified().ok()?,
+        _ if setup => SystemTime::UNIX_EPOCH,
+        _ => return None,
+    };
     // The launcher holds this lock for the life of the service. A crash can
     // leave an old port behind, which must not receive a cached credential.
     let lock = dir.join("service.lock");
-    if let Some(meta) = private(&lock) {
-        if !meta.is_file() || fs::File::open(lock).ok()?.try_lock_shared().is_ok() {
-            return None;
-        }
+    if !private(&lock)?.is_file()
+        || !matches!(
+            fs::File::open(lock).ok()?.try_lock_shared(),
+            Err(std::fs::TryLockError::WouldBlock)
+        )
+    {
+        return None;
     }
     let mut raw = String::new();
     fs::File::open(path)
@@ -124,7 +133,7 @@ fn discover(dir: &Path) -> Option<Instance> {
     (port != 0 && port.to_string() == raw).then_some(Instance {
         port,
         started: info.modified().ok()?,
-        settings: vault.modified().ok()?,
+        settings,
     })
 }
 
@@ -234,7 +243,7 @@ impl Session {
             .bearer_auth(&self.bearer)
     }
 
-    async fn api(&self, command: &Payload) -> Result<Vec<u8>> {
+    async fn api(&self, command: &impl Serialize) -> Result<Vec<u8>> {
         let body = serde_json::to_vec(command).map_err(|_| UNAVAILABLE)?;
         if body.len() > 8192 {
             return Err(UNAVAILABLE);
@@ -432,10 +441,15 @@ impl Report {
 }
 
 impl Connect {
-    async fn session(&self, dir: &Path, instance: Instance) -> Result<Option<Arc<Session>>> {
+    async fn session(
+        &self,
+        dir: &Path,
+        instance: Instance,
+        setup: bool,
+    ) -> Result<Option<Arc<Session>>> {
         // Serialize only the one-time exchange. A 15s watch must never block a report.
         let mut auth = self.auth.lock().await;
-        if auth.disabled == Some(instance) {
+        if !setup && auth.disabled == Some(instance) {
             return Ok(None);
         }
         auth.disabled = None;
@@ -497,7 +511,7 @@ impl Connect {
                 Err(UNAVAILABLE)
             }
         };
-        let Some((dir, instance)) = dir.and_then(|d| discover(d).map(|i| (d, i))) else {
+        let Some((dir, instance)) = dir.and_then(|d| discover(d, false).map(|i| (d, i))) else {
             return absent();
         };
         let revision = match &command {
@@ -505,7 +519,7 @@ impl Connect {
             _ => 0,
         };
         for attempt in 0..2 {
-            let Some(session) = self.session(dir, instance).await? else {
+            let Some(session) = self.session(dir, instance, false).await? else {
                 return absent();
             };
             let before = match self.status(&session, instance, revision).await {
@@ -537,11 +551,19 @@ impl Connect {
     }
 
     async fn run(&self, dir: Option<&Path>, request_id: String, payload: Value) -> Result<Value> {
+        let command = serde_json::from_value(payload).map_err(|_| UNAVAILABLE)?;
+        self.cancellable(request_id, self.read(dir, command)).await
+    }
+
+    async fn cancellable(
+        &self,
+        request_id: String,
+        task: impl std::future::Future<Output = Result<Value>>,
+    ) -> Result<Value> {
         if request_id.is_empty() || request_id.len() > 128 {
             return Err(UNAVAILABLE);
         }
-        let command = serde_json::from_value(payload).map_err(|_| UNAVAILABLE)?;
-        let (read, handle) = abortable(self.read(dir, command));
+        let (read, handle) = abortable(task);
         {
             let mut requests = self.requests.lock().map_err(|_| UNAVAILABLE)?;
             if requests.early.contains(&request_id)
@@ -587,8 +609,14 @@ pub(crate) async fn connect_read(
     request_id: String,
     payload: Value,
 ) -> std::result::Result<Value, &'static str> {
+    let dir = directory();
+    if payload["op"] == "status" && payload["revision"] == 0 {
+        if let Some(path) = &dir {
+            state.resume_if_enabled(path).await;
+        }
+    }
     state
-        .run(directory().as_deref(), request_id, payload)
+        .run(dir.as_deref(), request_id, payload)
         .await
         .map_err(|_| UNAVAILABLE)
 }
@@ -620,6 +648,7 @@ mod tests {
     }
 
     struct Companion {
+        _lock: fs::File,
         dir: tempfile::TempDir,
         listener: TcpListener,
         bridge: Connect,
@@ -652,7 +681,16 @@ mod tests {
             let port = listener.local_addr().unwrap().port();
             private_file(&dir.path().join("port"), &port.to_string());
             private_file(&dir.path().join("devices.enc"), "fixture");
+            let path = dir.path().join("service.lock");
+            private_file(&path, "");
+            let lock = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path)
+                .unwrap();
+            lock.try_lock().unwrap();
             Self {
+                _lock: lock,
                 dir,
                 listener,
                 bridge: Connect::default(),
@@ -888,7 +926,12 @@ mod tests {
             };
             let (_, response) = join(server, c.read("1", json!({"op":"status"}))).await;
             assert!(response.is_err());
-            assert_eq!(fs::read_dir(c.dir.path()).unwrap().count(), 2);
+            let mut names: Vec<_> = fs::read_dir(c.dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            assert_eq!(names, ["devices.enc", "port", "service.lock"]);
         });
     }
 
@@ -946,13 +989,12 @@ mod tests {
                 );
                 fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
             }
-            let lock = c.dir.path().join("service.lock");
-            private_file(&lock, "");
+            c._lock.unlock().unwrap();
             assert_eq!(
                 c.read("stale", json!({"op":"status"})).await.unwrap(),
                 off()
             );
-            fs::remove_file(lock).unwrap();
+            c._lock.try_lock().unwrap();
             fs::remove_file(c.dir.path().join("devices.enc")).unwrap();
             assert_eq!(
                 c.read("setup", json!({"op":"status"})).await.unwrap(),
@@ -963,7 +1005,57 @@ mod tests {
                 c.read("absent", json!({"op":"status"})).await.unwrap(),
                 off()
             );
-            assert_eq!(fs::read_dir(c.dir.path()).unwrap().count(), 0);
+            let names: Vec<_> = fs::read_dir(c.dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            assert_eq!(names, ["service.lock"]);
+        });
+    }
+
+    #[test]
+    fn setup_authenticates_before_first_save_and_only_returns_device_fields() {
+        run(async {
+            let c = Companion::new().await;
+            fs::remove_file(c.dir.path().join("devices.enc")).unwrap();
+            let server = async {
+                c.authenticate().await;
+                c.answer(json!({"op":"mode","mode":"local"}), json!({}))
+                    .await;
+                c.answer(
+                    json!({"op":"status","revision":0}),
+                    json!({
+                        "mode":"local","devices":[],"pending":[{"id":phone(),"name":"Phone"}],
+                        "name":"Laptop","mesh":true,"direct":true,"revision":2,
+                        "login":false,"loginError":false,"unrelated":"private",
+                        "authURL":"https://login.tailscale.com/private",
+                    }),
+                )
+                .await;
+                c.answer(json!({"op":"accept","id":phone()}), json!({}))
+                    .await;
+                c.answer(
+                    json!({"op":"rename","id":phone(),"name":"New phone"}),
+                    json!({}),
+                )
+                .await;
+                c.answer(json!({"op":"revoke","id":"*"}), json!({})).await;
+            };
+            let client = async {
+                let request = async |value| {
+                    let op = serde_json::from_value(value).unwrap();
+                    c.bridge.manage(c.dir.path(), &op).await.unwrap()
+                };
+                request(json!({"op":"mode","mode":"local"})).await;
+                let state = request(json!({"op":"status","revision":0})).await;
+                assert_eq!(state["pending"][0]["name"], "Phone");
+                assert!(!state.to_string().contains("private"));
+                assert_eq!(state["needsSignIn"], false);
+                request(json!({"op":"accept","id":phone()})).await;
+                request(json!({"op":"rename","id":phone(),"name":"New phone"})).await;
+                request(json!({"op":"revoke","id":"*"})).await;
+            };
+            join(server, client).await;
         });
     }
 }

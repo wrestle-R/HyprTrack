@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -20,16 +19,6 @@ import (
 
 	"github.com/skip2/go-qrcode"
 )
-
-//go:embed web
-var assets embed.FS
-
-// Don't inherit a machine's .js association from the Windows registry.
-// Script modules require a JavaScript MIME type with nosniff enabled.
-var contentTypes = map[string]string{
-	".js": "text/javascript; charset=utf-8", ".html": "text/html; charset=utf-8",
-	".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml",
-}
 
 type node interface {
 	Command(string) string
@@ -179,18 +168,7 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		path := r.URL.Path
-		if path == "/" {
-			path = "/index.html"
-		}
-		file, err := assets.ReadFile("web" + path)
-		kind := contentTypes[filepath.Ext(path)]
-		if err != nil || kind == "" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		h.Set("Content-Type", kind)
-		w.Write(file)
+		serveUI(w, r.URL.Path)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -364,6 +342,13 @@ func (d *dashboard) run(ctx context.Context, c command) string {
 	if d.host.failed.Load() {
 		return problem(errStorage.Error())
 	}
+	if integrated && c.Op == "mode" && result == "{}" {
+		// A zero-data hint lets the desktop skip even opening the keyring
+		// for an inactive service. The encrypted mode is always authoritative.
+		if err := resumeHint(d.dir, c.Mode != "off"); err != nil {
+			return problem("Cannot update connection startup. Check disk access.")
+		}
+	}
 	if c.Op == "invite" {
 		var invite struct{ QR string }
 		var offer struct{ Expires int64 }
@@ -377,4 +362,16 @@ func (d *dashboard) run(ctx context.Context, c command) string {
 		return encode(map[string]any{"image": "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), "expires": offer.Expires})
 	}
 	return result
+}
+
+func resumeHint(dir string, enabled bool) error {
+	path := filepath.Join(dir, "resume")
+	if enabled {
+		return replaceFile(path, []byte("1"))
+	}
+	err := os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }

@@ -1,6 +1,6 @@
 [package]
 name = "hyprtrack-desktop"
-version = "2.5.0"
+version = "2.6.0"
 description = "Local screen time and network usage for Linux"
 authors = ["Russell Daniel Paul"]
 license = "MIT"
@@ -16,12 +16,12 @@ name = "tauri_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.6.2", features = [] }
+tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
 base64 = "0.22"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-tauri = { version = "2.11.2", default-features = false, features = ["wry", "x11", "dbus", "tray-icon"] }
+tauri = { version = "2.12.5", default-features = false, features = ["wry", "x11", "dbus", "tray-icon"] }
 tauri-plugin-opener = "2.5.4"
 tauri-plugin-single-instance = "2.3.4"
 serde = { version = "1", features = ["derive"] }
@@ -54,5 +54,5 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 
 [dev-dependencies]
 minisign-verify = "0.2.5"
-tauri = { version = "2.11.2", default-features = false, features = ["test"] }
+tauri = { version = "2.12.5", default-features = false, features = ["test"] }
 tokio = { version = "1", features = ["io-util", "net", "rt"] }

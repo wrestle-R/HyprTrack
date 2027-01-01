@@ -75,6 +75,33 @@ it("distinguishes historical Windows sources, filters by scope and searches exec
   expect(helper).not.toHaveBeenCalled()
 })
 
+it("labels and searches unattributed traffic without implying a process identity", async () => {
+  const user = userEvent.setup()
+  const tcp: NetworkApplication = { appId: "unattributed:tcp", appName: "TCP traffic", scope: "unknown", rxBytes: 10, txBytes: 1 }
+  const udp: NetworkApplication = { appId: "unattributed:udp", appName: "UDP traffic", scope: "unknown", rxBytes: 20, txBytes: 2 }
+  const legacyName: NetworkApplication = { appId: "unknown", appName: "Unattributed", scope: "unknown", rxBytes: 30, txBytes: 3 }
+  const legacyId: NetworkApplication = { appId: "unattributed", appName: "unknown", scope: "unknown", rxBytes: 40, txBytes: 4 }
+  load.mockResolvedValue(network("windows:apps", [tcp, udp, legacyName, legacyId]))
+  render(<DataflowPage range="today" refreshVersion={0} />)
+  const table = await screen.findByRole("table")
+  const tcpRow = within(table).getByRole("row", { name: /TCP traffic/ })
+  expect(within(tcpRow).getByText("Process not identified")).toBeVisible()
+  const udpRow = within(table).getByRole("row", { name: /UDP traffic/ })
+  expect(within(udpRow).getByText("Process not identified")).toBeVisible()
+  const legacyRows = within(table).getAllByRole("row", { name: /Unattributed traffic/ })
+  expect(legacyRows).toHaveLength(2)
+  for (const row of legacyRows) expect(within(row).getByText("Process not identified")).toBeVisible()
+  expect(screen.getByRole("img", { name: /100 B downloaded and 10 B uploaded/ })).toBeVisible()
+
+  const search = screen.getByRole("searchbox")
+  await user.type(search, "unknown process")
+  expect(within(table).getAllByRole("row")).toHaveLength(5)
+  await user.clear(search)
+  await user.type(search, "udp")
+  expect(within(table).getAllByRole("row")).toHaveLength(2)
+  expect(within(table).getByRole("row", { name: /UDP traffic/ })).toBeVisible()
+})
+
 it.each(["access", "unavailable"])("requires explicit approval and rechecks after success with auto-refresh off (%s)", async reason => {
   load.mockResolvedValueOnce(network(`windows:adapters:${reason}`, [adapter]))
     .mockResolvedValue(network("windows:apps", [adapter, browser]))

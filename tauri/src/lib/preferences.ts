@@ -1,5 +1,4 @@
 import type { RangeKey } from "./types"
-import { isColorTheme, type ColorTheme } from "./themes"
 import {
   cloneDefaultKeybindings,
   type Keybinding,
@@ -22,7 +21,6 @@ export const FOCUS_THRESHOLD_OPTIONS: FocusThresholdMinutes[] = [
 export type DesktopPreferences = {
   version: 4
   theme: "system" | "light" | "dark"
-  colorTheme: ColorTheme
   defaultRange: RangeKey
   productiveTitles: string[]
   tableDensity: "compact" | "comfortable"
@@ -49,7 +47,6 @@ export const SIDEBAR_WIDTH_PIXELS: Record<SidebarWidthPreference, string> = {
 export const DEFAULT_PREFERENCES: DesktopPreferences = {
   version: 4,
   theme: "system",
-  colorTheme: "orange",
   defaultRange: "today",
   productiveTitles: ["VS Code", "GitHub"],
   tableDensity: "comfortable",
@@ -87,7 +84,6 @@ function parsePreferenceDocument(value: unknown): DesktopPreferences | null {
   return {
     version: 4,
     theme: candidate.theme as DesktopPreferences["theme"],
-    colorTheme: isColorTheme(candidate.colorTheme) ? candidate.colorTheme : "orange",
     defaultRange:
       candidate.defaultRange as DesktopPreferences["defaultRange"],
     productiveTitles: [...new Set(candidate.productiveTitles.map((title) =>

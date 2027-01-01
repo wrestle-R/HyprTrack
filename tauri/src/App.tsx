@@ -6,6 +6,10 @@ import { WrappedEntry } from "./components/wrapped"
 import * as React from "react"
 import {
   Activity01Icon,
+  ArrowRight01Icon,
+  ComputerIcon,
+  DownloadCircle01Icon,
+  HistoryIcon,
   Idea01Icon,
   GridViewIcon,
   Home01Icon,
@@ -15,18 +19,19 @@ import {
   Moon02Icon,
   RefreshIcon,
   Settings01Icon,
+  SlidersHorizontalIcon,
+  SmartPhone01Icon,
+  Timer01Icon,
   Sun03Icon,
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { listen } from "@tauri-apps/api/event"
 
 import "./App.css"
-import "./themes.css"
 import "./redesign.css"
 import "./settings.css"
 import { PomodoroTimer } from "./components/pomodoro-timer"
 import { cancelSavedPomodoro } from "./lib/pomodoro"
-import { ThemeOptions, ThemePicker } from "./components/theme-picker"
 import { changeAppearance } from "./lib/theme-transition"
 import {
   ErrorState,
@@ -115,10 +120,9 @@ function useDesktopPreferences() {
       const save = () => {
         const dark = next.theme === "dark" || (next.theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
         document.documentElement.classList.toggle("dark", dark)
-        document.documentElement.dataset.palette = next.colorTheme
         writePreferences(next)
       }
-      if (next.theme !== current.theme || next.colorTheme !== current.colorTheme) changeAppearance(save)
+      if (next.theme !== current.theme) changeAppearance(save)
       else save()
     },
     []
@@ -363,15 +367,18 @@ function ProductiveSettings({preferences, updatePreferences}: {
 function Choice<T extends string | number>({label, detail, options, value, onChange}: {
   label: string
   detail?: string
-  options: readonly (readonly [T,string])[]
+  options: readonly (readonly [T, string, (typeof Home01Icon)?])[]
   value: T
   onChange: (next: T) => void
 }) {
   return <div className="choice-row">
     <div><strong>{label}</strong>{detail && <p>{detail}</p>}</div>
     <div className="setting-options" onKeyDown={moveNavigationFocus} role="group" aria-label={label}>
-      {options.map(([key, name]) => <button type="button" key={key} aria-pressed={key === value}
-        onClick={() => onChange(key)}>{name}</button>)}
+      {options.map(([key, name, icon]) => <button type="button" key={key} aria-pressed={key === value}
+        onClick={() => onChange(key)}>
+        {icon && <HugeiconsIcon icon={icon} aria-hidden="true" strokeWidth={1.8}/>}
+        {name}
+      </button>)}
     </div>
   </div>
 }
@@ -380,13 +387,43 @@ function nativeShell() {
   return "isTauri" in window && window.isTauri === true
 }
 
-function SettingsPage({preferences, updatePreferences, update}: {
+const SETTINGS_SECTIONS = [
+  { name: "General", icon: SlidersHorizontalIcon, detail: "Appearance and dashboard" },
+  { name: "Focus", icon: Timer01Icon, detail: "Timer and productivity" },
+  { name: "Devices", icon: SmartPhone01Icon, detail: "Phone connection" },
+  { name: "History", icon: HistoryIcon, detail: "Storage and retention" },
+  { name: "Updates", icon: DownloadCircle01Icon, detail: "Version and releases" },
+] as const
+
+function PhoneShortcut({ onConnect }: { onConnect: () => void }) {
+  return <div className="phone-shortcut">
+    <svg viewBox="0 0 76 56" fill="none" stroke="currentColor" strokeWidth="2.3"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M45 40H8a5 5 0 0 1-5-5V10a5 5 0 0 1 5-5h45a5 5 0 0 1 5 5v3M30 40v9m-10 0h20"/>
+      <rect x="51" y="19" width="22" height="34" rx="4"/>
+      <path d="M60 48h4"/>
+      <path className="device-pulse" d="M12 23h9l5-10 7 19 4-9h8m11 12h3l2-4 3 8 2-4h2"/>
+    </svg>
+    <div>
+      <strong>Phone activity</strong>
+      <p>See Android and desktop usage together in Overview.</p>
+    </div>
+    <button type="button" className="button secondary" onClick={onConnect}>
+      Connect phone
+      <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" strokeWidth={2}/>
+    </button>
+  </div>
+}
+
+function SettingsPage({preferences, updatePreferences, update, onViewPhone}: {
+  onViewPhone: (id: string) => void
   preferences: DesktopPreferences
   update: AppUpdateState
   updatePreferences: UpdatePreferences
 }) {
-  const sections = ["General", "Focus", "Connect", "History", "Updates"] as const
-  const [section, setSection] = React.useState<typeof sections[number]>("General")
+  const native = nativeShell()
+  const [section, setSection] = React.useState<typeof SETTINGS_SECTIONS[number]["name"]>("General")
+  const devicesRef = React.useRef<HTMLButtonElement>(null)
   const [historyVisited, setHistoryVisited] = React.useState(false)
   const settingsRef = React.useRef<HTMLDivElement>(null)
   React.useLayoutEffect(() => {
@@ -396,62 +433,75 @@ function SettingsPage({preferences, updatePreferences, update}: {
 
   return <div className="settings-page" ref={settingsRef}>
     <nav aria-label="Settings sections" className="settings-nav" onKeyDown={moveNavigationFocus}>
-      {sections.filter(name => nativeShell() || name !== "Connect").map(name => <button key={name} aria-current={name === section ? "page" : undefined}
-        onClick={() => {setSection(name); if(name === "History") setHistoryVisited(true)}}>{name}</button>)}
+      {SETTINGS_SECTIONS.filter(({ name }) => native || name !== "Devices").map(({ name, icon, detail }) =>
+        <button type="button" key={name} ref={name === "Devices" ? devicesRef : undefined}
+          aria-current={name === section ? "page" : undefined}
+          onClick={() => {
+            setSection(name)
+            if (name === "History") setHistoryVisited(true)
+          }}>
+          <HugeiconsIcon icon={icon} aria-hidden="true" strokeWidth={1.8}/>
+          <span>{name}<small aria-hidden="true">{detail}</small></span>
+        </button>)}
     </nav>
-    {section === "General" && <>
-      {hasLoginControl && <LoginRecording/>}
-      <section className="settings-section">
-        <h2>Appearance</h2>
-        <Choice label="Display mode" options={[["system","System"],["light","Light"],["dark","Dark"]]}
-          value={preferences.theme} onChange={theme => updatePreferences({theme})}/>
-        <div className="palette-setting" role="group" aria-label="Color theme">
-          <strong>Color theme</strong>
-          <ThemeOptions value={preferences.colorTheme} onChange={colorTheme => updatePreferences({colorTheme})}/>
-        </div>
-        <Choice label="Text size" options={[["small","Small"],["default","Default"],["large","Large"]]}
-          value={preferences.fontSize} onChange={fontSize => updatePreferences({fontSize})}/>
-        <Choice label="Sidebar width" detail="Small windows use icons only." options={[["narrow","Narrow"],["default","Default"],["wide","Wide"]]}
-          value={preferences.sidebarWidth} onChange={sidebarWidth => updatePreferences({sidebarWidth})}/>
-      </section>
-      <section className="settings-section">
-        <h2>Dashboard</h2>
-        <Choice label="Default date range" detail="Used when you open HyprTrack."
-          options={[["today","Today"],["7d","7 days"],["30d","30 days"]]} value={preferences.defaultRange}
-          onChange={defaultRange => updatePreferences({defaultRange})}/>
-        <Choice label="Activity table spacing" options={[["comfortable","Comfortable"],["compact","Compact"]]}
-          value={preferences.tableDensity} onChange={tableDensity => updatePreferences({tableDensity})}/>
-      </section>
-    </>}
-    {section === "Focus" && <>
-      <section className="settings-section">
-        <label className="toggle-row settings-toggle-row">
-          <span>
-            <strong id="focus-label">Enable Focus</strong>
-            <span className="setting-detail" id="focus-detail">
-              {preferences.focusEnabled
-                ? "Turning this off cancels the current timer and keeps your history."
-                : "Adds a Pomodoro timer to the toolbar and Focus stats to Insights."}
+    <div className="settings-panel">
+      {section === "General" && <>
+        {native && <PhoneShortcut onConnect={() => {
+          setSection("Devices")
+          devicesRef.current?.focus({ preventScroll: true })
+        }}/>}
+        {hasLoginControl && <LoginRecording/>}
+        <section className="settings-section">
+          <h2>Appearance</h2>
+          <Choice label="Display mode" detail="System follows your desktop theme."
+            options={[["system", "System", ComputerIcon], ["light", "Light", Sun03Icon], ["dark", "Dark", Moon02Icon]]}
+            value={preferences.theme} onChange={theme => updatePreferences({theme})}/>
+          <Choice label="Text size" detail={`Base text size is ${FONT_SIZE_PIXELS[preferences.fontSize]}.`} options={[["small","Small"],["default","Default"],["large","Large"]]}
+            value={preferences.fontSize} onChange={fontSize => updatePreferences({fontSize})}/>
+          <Choice label="Sidebar width" detail="Small windows use icons only." options={[["narrow","Narrow"],["default","Default"],["wide","Wide"]]}
+            value={preferences.sidebarWidth} onChange={sidebarWidth => updatePreferences({sidebarWidth})}/>
+        </section>
+        <section className="settings-section">
+          <h2>Dashboard</h2>
+          <Choice label="Default date range" detail="Used when you open HyprTrack."
+            options={[["today","Today"],["7d","7 days"],["30d","30 days"]]} value={preferences.defaultRange}
+            onChange={defaultRange => updatePreferences({defaultRange})}/>
+          <Choice label="Activity table spacing" options={[["comfortable","Comfortable"],["compact","Compact"]]}
+            value={preferences.tableDensity} onChange={tableDensity => updatePreferences({tableDensity})}/>
+        </section>
+      </>}
+      {section === "Focus" && <>
+        <section className="settings-section">
+          <h2>Focus</h2>
+          <label className="toggle-row settings-toggle-row">
+            <span>
+              <strong id="focus-label">Enable Focus</strong>
+              <span className="setting-detail" id="focus-detail">
+                {preferences.focusEnabled
+                  ? "Turning this off cancels the current timer and keeps your history."
+                  : "Adds a Pomodoro timer to the toolbar and Focus stats to Insights."}
+              </span>
             </span>
-          </span>
-          <span className="switch">
-            <input type="checkbox" checked={preferences.focusEnabled}
-              aria-labelledby="focus-label" aria-describedby="focus-detail"
-              onChange={event => updatePreferences({focusEnabled: event.currentTarget.checked})}/>
-            <span />
-          </span>
-        </label>
-        {preferences.focusEnabled && <Choice label="Focus threshold" detail="Sessions this long count as focused in Insights. The Pomodoro timer runs separately."
-          options={FOCUS_THRESHOLD_OPTIONS.map(m => [m, m+"m"] as const)} value={preferences.focusThresholdMinutes}
-          onChange={focusThresholdMinutes => updatePreferences({focusThresholdMinutes})}/>}
-      </section>
-      {preferences.focusEnabled && <ProductiveSettings preferences={preferences} updatePreferences={updatePreferences}/>}
-    </>}
-    {section === "Connect" && <ConnectSettings/>}
-    {historyVisited && <div hidden={section !== "History"}><HistorySettings/></div>}
-    {section === "Updates" && <section className="settings-section" aria-label="Version and updates">
-      <UpdateControl update={update}/>
-    </section>}
+            <span className="switch">
+              <input type="checkbox" checked={preferences.focusEnabled}
+                aria-labelledby="focus-label" aria-describedby="focus-detail"
+                onChange={event => updatePreferences({focusEnabled: event.currentTarget.checked})}/>
+              <span />
+            </span>
+          </label>
+          {preferences.focusEnabled && <Choice label="Focus threshold" detail="Sessions this long count as focused in Insights. The Pomodoro timer runs separately."
+            options={FOCUS_THRESHOLD_OPTIONS.map(m => [m, m+"m"] as const)} value={preferences.focusThresholdMinutes}
+            onChange={focusThresholdMinutes => updatePreferences({focusThresholdMinutes})}/>}
+        </section>
+        {preferences.focusEnabled && <ProductiveSettings preferences={preferences} updatePreferences={updatePreferences}/>}
+      </>}
+      {native && section === "Devices" && <ConnectSettings onViewPhone={onViewPhone}/>}
+      {historyVisited && <div hidden={section !== "History"}><HistorySettings/></div>}
+      {section === "Updates" && <section className="settings-section" aria-label="Version and updates">
+        <h2>Updates</h2>
+        <UpdateControl update={update}/>
+      </section>}
+    </div>
   </div>
 }
 
@@ -463,6 +513,7 @@ function App() {
   const update = useAppUpdate()
   const releaseNotice = useReleaseNotice(update.infoLoaded ? update.info.version : null, update.info.hasExistingActivity ?? false)
   const [page, setPage] = React.useState<DesktopPage>("overview")
+  const [requestedPhone, setRequestedPhone] = React.useState<string>()
   const [rangeOverride, setRangeOverride] = React.useState<RangeKey | null>(null)
   const [refreshVersion, setRefreshVersion] = React.useState(0)
   const [refreshRequestedAt, setRefreshRequestedAt] =
@@ -481,6 +532,7 @@ function App() {
   const resolvedTheme = useResolvedTheme(preferences.theme)
 
   React.useEffect(() => {
+    if (page !== "overview") setRequestedPhone(undefined)
     if (contentAreaRef.current) {
       contentAreaRef.current.scrollTop = 0
     }
@@ -488,7 +540,6 @@ function App() {
 
   React.useLayoutEffect(() => {
     document.documentElement.classList.toggle("dark", resolvedTheme === "dark")
-    document.documentElement.dataset.palette = preferences.colorTheme
     document.documentElement.style.fontSize = FONT_SIZE_PIXELS[preferences.fontSize]
     document.documentElement.style.setProperty(
       "--desktop-sidebar-width",
@@ -498,7 +549,7 @@ function App() {
       document.documentElement.style.removeProperty("font-size")
       document.documentElement.style.removeProperty("--desktop-sidebar-width")
     }
-  }, [preferences.fontSize, preferences.sidebarWidth, preferences.colorTheme, resolvedTheme])
+  }, [preferences.fontSize, preferences.sidebarWidth, resolvedTheme])
 
   React.useLayoutEffect(() => {
     const active = document.activeElement
@@ -712,7 +763,6 @@ function App() {
           )}
           <div className="topbar-actions">
             {preferences.focusEnabled && <PomodoroTimer />}
-            <ThemePicker value={preferences.colorTheme} onChange={(colorTheme) => updatePreferences({ colorTheme })} />
             <ThemeIconToggle
               isDark={resolvedTheme === "dark"}
               onToggle={() =>
@@ -727,7 +777,7 @@ function App() {
         <section className="content-area" id="main-content" aria-label={pageTitle} tabIndex={-1} ref={contentAreaRef}>
           {page === "dataflow" ? <DataflowPage range={range} refreshVersion={refreshVersion} /> : null}
           {page === "overview" ? (
-            <CombinedOverview enabled={nativeShell()} range={range} refreshVersion={refreshVersion}>
+            <CombinedOverview enabled={nativeShell()} initialPhone={requestedPhone} range={range} refreshVersion={refreshVersion}>
               <OverviewPage
                 range={range}
                 refreshVersion={refreshVersion}
@@ -768,6 +818,11 @@ function App() {
           ) : null}
           {page === "settings" ? (
             <SettingsPage
+              onViewPhone={id => {
+                setRequestedPhone(id)
+                setPage("overview")
+                contentAreaRef.current?.focus({ preventScroll: true })
+              }}
               preferences={preferences}
               updatePreferences={updatePreferences}
               update={update}

@@ -1,80 +1,124 @@
-.settings-page {
-  max-width: min(50rem, 840px);
-  margin-inline: auto;
-  container-type: inline-size;
-  --settings-subtle: color-mix(in oklab, var(--muted-foreground) 75%, var(--foreground));
-}
-.content-area:has(> .settings-page) {
-  padding-top: 0;
-  scroll-padding-top: 4.25rem;
+/* The workspace already accounts for the user's sidebar width. */
+.content-area > .settings-page {
+  max-width: max(90rem, 1520px);
+  --settings-subtle: color-mix(in oklab, var(--muted-foreground) 86%, var(--foreground));
+  --settings-gap: clamp(1.25rem, 2.6cqw, 2.75rem);
+  display: grid;
+  grid-template-columns: clamp(14.5rem, 21%, 17rem) minmax(0, 1fr);
+  gap: var(--settings-gap);
+  min-height: 100%;
 }
 .settings-nav {
   position: sticky;
   top: 0;
   z-index: 2;
-  padding-top: .65rem;
+  align-self: start;
+  display: grid;
+  gap: .35rem;
   background: var(--background);
-  display: flex;
-  gap: clamp(.4rem, 3cqw, 2rem);
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 1.45rem;
+}
+.settings-panel {
+  container-type: inline-size;
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: var(--settings-gap);
+  min-width: 0;
 }
 .settings-nav button, .setting-options button {
-  color: var(--settings-subtle);
-  font: 500 .89rem Outfit, sans-serif;
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  padding: .65rem .25rem;
-}
-.settings-nav button {
-  padding-bottom: .9rem;
-  border-bottom: 3px solid transparent;
-}
-.settings-nav button[aria-current] {
-  color: var(--foreground);
-  border-color: var(--primary);
-  font-weight: 600;
-}
-.settings-nav button:hover, .setting-options button:hover { color: var(--foreground); }
-.settings-nav button:hover:not([aria-current]) { border-color: var(--settings-subtle); }
-.setting-options button:hover:not([aria-pressed="true"]) { background: color-mix(in oklab, var(--card) 55%, transparent); }
-.settings-page button:focus-visible, .policy-list label:focus-within {
-  outline: 2px solid var(--ring);
-  outline-offset: 3px;
-}
-.settings-section { margin-bottom: 1.55rem; }
-.settings-section + .settings-section {
-  border-top: 1px solid var(--border);
-  padding-top: 1.55rem;
-}
-.settings-section .error-state { margin-bottom: .75rem; overflow-wrap: anywhere; }
-.settings-section h2 {
-  font: 600 1.3rem/1.25 "Bricolage Grotesque", sans-serif;
-  letter-spacing: -.035em;
-  margin: 0 0 .45rem;
-}
-.settings-section p, .settings-section .setting-detail, .policy-list label > span > span {
-  display: block;
-  font-size: .84rem;
-  color: var(--settings-subtle);
-  line-height: 1.5;
-  margin: .25rem 0 0;
-}
-.settings-section > p { max-width: 68ch; margin-bottom: 1rem; }
-.settings-section strong { font-size: .94rem; font-weight: 550; }
-.choice-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: .8rem 1.5rem;
-  padding: .95rem 0;
+  background: transparent;
+  color: var(--settings-subtle);
+  font-weight: 500;
+  cursor: pointer;
 }
-.settings-toggle-row { padding-block: .75rem; cursor: pointer; }
+.settings-nav button {
+  gap: .85rem;
+  padding: .92rem .8rem;
+  text-align: left;
+  font-size: .95rem;
+  line-height: 1.3;
+  border-radius: .7rem;
+  color: var(--foreground);
+}
+.settings-nav svg {
+  flex: none;
+  width: 1.3rem;
+  height: 1.3rem;
+  color: var(--settings-subtle);
+}
+.settings-nav small {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: .76rem;
+  margin-top: .24rem;
+  font-weight: 400;
+}
+.settings-nav button:hover { background: var(--muted); }
+.settings-nav button[aria-current] {
+  color: var(--primary-text);
+  background: var(--sidebar-accent);
+  font-weight: 600;
+}
+.settings-nav button[aria-current] svg { color: inherit; }
+.settings-page button:focus-visible, .policy-list label:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.phone-shortcut {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto 1fr auto;
+  gap: 1.2rem;
+  padding: 1.15rem 1.35rem;
+  background: color-mix(in oklab, var(--primary) 5%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--primary) 20%, var(--border));
+  border-radius: .9rem;
+  margin-bottom: 2rem;
+}
+.phone-shortcut > svg { width: 4.25rem; }
+.phone-shortcut .device-pulse { stroke: var(--primary-text); }
+.phone-shortcut strong { font: 600 1.14rem/1.3 "Bricolage Grotesque", sans-serif; letter-spacing: -.025em; }
+.phone-shortcut .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .55rem;
+  color: var(--primary-text);
+  font-size: .87rem;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 35%, var(--border));
+}
+.phone-shortcut .button svg { width: 1rem; height: 1rem; }
+
+.settings-section + .settings-section { margin-top: 1.85rem; }
+.settings-section .error-state { margin-bottom: .75rem; overflow-wrap: anywhere; }
+.settings-section h2 {
+  font: 600 1.35rem/1.25 "Bricolage Grotesque", sans-serif;
+  letter-spacing: -.035em;
+  margin: 0 0 .65rem;
+}
+.phone-shortcut p, .settings-section p, .settings-section .setting-detail, .policy-list label > span > span {
+  display: block;
+  font-size: .86rem;
+  color: var(--settings-subtle);
+  line-height: 1.5;
+  margin: .18rem 0 0;
+}
+.settings-section > p { max-width: 68ch; margin-bottom: 1rem; }
+.settings-section strong { font-size: .97rem; font-weight: 500; }
+.settings-section .app-version-line > strong { font: 500 1rem Outfit, sans-serif; letter-spacing: normal; }
+.settings-section .app-update-notifications { font-size: .97rem; font-weight: 500; }
+.choice-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(19rem, 42%, 24rem);
+  align-items: center;
+  gap: .75rem 1.4rem;
+  padding-block: 1.05rem;
+}
+.choice-row .input { min-width: 0; width: 100%; }
+.settings-toggle-row { padding-block: .9rem; cursor: pointer; }
 .settings-toggle-row .switch { flex: none; }
 .settings-toggle-row:is(:hover, :focus-within),
-.choice-row:not(:has(.input)):is(:hover, :focus-within),
 .app-update-notifications:is(:hover, :focus-within),
 .productive-app-row:is(:hover, :focus-within) {
   --row-highlight: color-mix(in oklab, var(--primary) 6%, var(--card));
@@ -82,27 +126,31 @@
   box-shadow: .5rem 0 var(--row-highlight), -.5rem 0 var(--row-highlight);
 }
 .choice-row + .choice-row, .settings-toggle-row + .choice-row { border-top: 1px solid var(--border); }
-.choice-row .input { flex: 0 1 21rem; min-width: 0; }
 .setting-options {
-  display: inline-flex;
-  flex-wrap: wrap;
-  padding: .23rem;
-  gap: .1rem;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: .22rem;
+  gap: .15rem;
   background: var(--muted);
-  border-radius: .75rem;
+  border-radius: .72rem;
 }
-.setting-options button { border-radius: .56rem; padding: .55rem 1rem; font-size: .84rem; flex: 1 0 auto; }
+.setting-options button {
+  justify-content: center;
+  gap: .38rem;
+  border-radius: .54rem;
+  padding: .5rem .25rem;
+  font-size: .86rem;
+}
+.setting-options svg { width: 1.05rem; height: 1.05rem; }
+.setting-options button:hover { color: var(--foreground); background: color-mix(in oklab, var(--card) 55%, transparent); }
 .setting-options button[aria-pressed="true"] {
-  color: var(--foreground);
+  font-weight: 600;
+  color: var(--primary-text);
   background: var(--card);
-  box-shadow: 0 1px 4px #0002, 0 0 0 1px var(--border);
+  box-shadow: 0 1px 3px #0002, 0 0 0 1px var(--border);
 }
-.palette-setting { border-block: 1px solid var(--border); padding-block: .95rem 1.15rem; }
-.settings-section .theme-options { grid-template-columns: repeat(6, minmax(0, 1fr)); margin-top: .8rem; }
-.settings-section .theme-option { padding: .5rem; border-radius: .8rem; }
-.settings-section .theme-option small { display: none; }
-.settings-section .theme-preview { height: 3.65rem; }
-.settings-section .theme-option-name { font-size: .85rem; margin-top: .2rem; }
+.choice-row:has(.input) { grid-template-columns: 13rem minmax(0, 1fr); padding-top: .25rem; }
 .policy-list { border: 0; padding: 0; margin: 1.4rem 0; display: grid; gap: .8rem; min-width: 0; }
 .policy-list label {
   display: flex;
@@ -134,41 +182,68 @@
   color: var(--settings-subtle);
   font-size: .8rem;
 }
-@container (min-width: 44.01rem) {
-  .choice-row > div:has(> p) { flex: 1 1 15rem; }
+
+@container workspace (max-width: 58rem) {
+  .content-area:has(> .settings-page) { padding-top: 0; scroll-padding-top: 5.5rem; }
+  .content-area > .settings-page { display: block; }
+  .settings-panel { border: 0; padding: 0; }
+  .settings-nav {
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    border-bottom: 1px solid var(--border);
+    padding-block: .65rem;
+    margin-bottom: 1.4rem;
+  }
+  .settings-nav button { justify-content: center; gap: .5rem; font-size: .9rem; padding: .75rem .25rem; }
+  .settings-nav small { display: none; }
 }
-@container (max-width: 44rem) {
-  .settings-section .theme-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .choice-row { align-items: stretch; flex-direction: column; }
-  .choice-row .input { flex: none; width: 100%; }
-  .settings-section .theme-preview { height: 3rem; }
-  .setting-options button { padding-inline: .55rem; }
+@container workspace (max-width: 38rem) {
+  .settings-nav { gap: .12rem; margin-bottom: 1rem; }
+  .settings-nav button { flex-direction: column; gap: .25rem; font-size: .78rem; padding: .5rem .1rem; }
+  .settings-nav svg { width: 1.12rem; height: 1.12rem; }
+}
+@container (min-width: 40rem) {
+  .settings-section .app-update-settings {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(16rem, 46%);
+    column-gap: 1.4rem;
+    margin-top: 1.7rem;
+  }
+  .app-update-settings .app-update-actions {
+    grid-area: 1 / 2 / 3;
+    justify-content: end;
+    align-self: center;
+    margin: 0;
+  }
+  .app-update-settings > :is(.app-update-notifications, p) { grid-column: 1 / -1; }
+}
+@container (max-width: 36rem) {
+  .choice-row, .choice-row:has(.input) { grid-template-columns: minmax(0, 1fr); }
+  .phone-shortcut { grid-template-columns: auto 1fr; padding: 1rem; gap: .8rem; margin-bottom: 1.4rem; }
+  .phone-shortcut > svg { width: 3.5rem; }
+  .phone-shortcut .button { grid-column: 1 / -1; }
+  .settings-section + .settings-section { margin-top: 1.25rem; }
 }
 @container (max-width: 25rem) {
-  .settings-nav { padding-top: .25rem; margin-bottom: 1rem; justify-content: space-between; gap: .12rem; }
-  .settings-nav button { font-size: .8rem; }
   .policy-list label { padding: .9rem; gap: .65rem; }
-  .settings-section .theme-option-name { font-size: .75rem; }
 }
 @container (max-width: 20rem) {
+  .setting-options svg { display: none; }
   .setting-options:has(> button:nth-child(6)) {
-    display: grid;
+    grid-auto-flow: row;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
-@container workspace (max-width: 17rem) {
+@container workspace (max-width: 21rem) {
   .content-area:has(> .settings-page) { scroll-padding-top: .35rem; }
+  .settings-nav { position: static; grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-nav button { padding: .2rem 0; }
 }
 @container (max-width: 15rem) {
-  .settings-nav { position: static; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .settings-nav button { padding: .2rem 0; }
+  .phone-shortcut, .setting-options { grid-template-columns: minmax(0, 1fr); grid-auto-flow: row; }
+  .phone-shortcut > svg { display: none; }
   .settings-section { overflow-wrap: anywhere; }
-  .settings-section .theme-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; }
-  .settings-section .theme-option { padding: .15rem; }
-  .settings-section .theme-preview { height: 1.7rem; padding: .18rem; }
-  .settings-section .theme-option-name { gap: .05rem; padding-inline: 0; }
   .settings-toggle-row, .app-update-settings .app-update-notifications { flex-wrap: wrap; gap: .45rem; }
-  .setting-options:not(:has(> button:nth-child(6))) button { flex-basis: 100%; }
   .setting-options button { padding: .3rem .1rem; }
   .policy-list { grid-template-columns: minmax(0, 1fr); }
   .storage-actions { gap: .3rem; margin-top: .35rem; }
