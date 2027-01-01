@@ -11,11 +11,12 @@ test("the demo stays on sample data even inside a desktop webview", async ({page
   await page.addInitScript(() => Object.defineProperty(window, "isTauri", {value:true}));
   await page.goto("/demo");
   await expect(page.locator(".overview-metrics")).toContainText("7h 28m");
-  await expect(page.getByRole("button", {name:"Combined", exact:true})).toHaveCount(0);
+  await expect(page.getByRole("button", {name:/^(This desktop|Combined)$/})).toHaveCount(0);
   await page.getByRole("button", {name:"Settings", exact:true}).click();
   const sections = page.getByRole("navigation", {name:"Settings sections"});
   await expect(sections).toBeVisible();
-  await expect(sections.getByRole("button", {name:"Connect", exact:true})).toHaveCount(0);
+  await expect(sections.getByRole("button", {name:"Devices", exact:true})).toHaveCount(0);
+  await expect(page.getByRole("button", {name:/Connect phone|Pair a phone|Confirm phone/})).toHaveCount(0);
 });
 
 test("the homepage opens the interactive app with isolated sample reports", async ({ page }) => {
@@ -87,8 +88,9 @@ test("sample mappings, timer and theme work in memory and reset on reload", asyn
   await page.goto("/demo");
   const button = (name: string | RegExp) => page.getByRole("button", {name, exact: typeof name === "string"});
   await button("Settings").click();
-  await button("Ocean").click();
-  await expect(page.locator("html")).toHaveAttribute("data-palette","ocean");
+  await button("Dark").click();
+  await expect(button("Dark")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await button("Mappings").click();
   await button("Add mapping").click();
   await page.getByLabel("Match text").first().fill("Paper Comet");
@@ -100,7 +102,8 @@ test("sample mappings, timer and theme work in memory and reset on reload", asyn
   await button(/^Start focus/).click();
   await expect(button(/^Pause focus/)).toBeVisible();
   await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-palette","orange");
+  await button("Settings").click();
+  await expect(button("System")).toHaveAttribute("aria-pressed", "true");
   await button("Applications").click();
   await expect(page.locator("tbody")).not.toContainText("Studio day");
   await button(/^Pomodoro timer/).click();

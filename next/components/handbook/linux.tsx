@@ -38,8 +38,9 @@ export function GettingStarted() {
       <p>If Activity is empty, <Link href="/docs/collector#verify">check the recorder and your desktop connection</Link>.</p>
     </Section>
     <Section number="05" title="Make it yours" id="preferences">
-      <p>Pick a palette in Settings → General. Applications ranks your apps and Activity groups your sessions.</p>
-      <p>Desktop v2.5.0 starts with Focus off. For the timer and focus stats, choose <Link href="/docs/appearance#focus">Settings → Focus → Enable Focus</Link>. You can then choose productive apps and a focus threshold.</p>
+      <p>Choose a display mode in Settings → General. Applications ranks your apps and Activity groups your sessions.</p>
+      <p>Focus is off by default. For the timer and focus stats, choose <Link href="/docs/appearance#focus">Settings → Focus → Enable Focus</Link>. You can then choose productive apps and a focus threshold.</p>
+      <p>To see Android activity in Overview, use <Link href="/docs/connect">Settings → General → Connect phone</Link>.</p>
       <p>Your <Link href="/docs/appearance">appearance settings</Link> and <Link href="/docs/mappings">mappings</Link> stay on this machine. They leave the original activity records intact.</p>
     </Section>
   </>;

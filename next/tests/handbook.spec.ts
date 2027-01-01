@@ -1,6 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { DEFAULT_KEYBINDINGS } from "../../tauri/src/lib/keybindings";
-import { COLOR_THEMES } from "../../tauri/src/lib/themes";
 import { INSTALL, MAC_INSTALL, VERSION, WINDOWS_INSTALL } from "../lib/site";
 
 test.beforeEach(async ({ page, isMobile }) => {
@@ -66,7 +65,7 @@ test("collector commands identify the desktop and distinguish setup from status 
 
 test("desktop paths distinguish the reporting threshold, timer and title mapping", async ({ page }) => {
   await page.goto("/docs/appearance");
-  await expect(page.locator("#palettes")).toContainText(new RegExp(COLOR_THEMES.map(theme => theme.name).join(", (?:or )?")));
+  await expect(page.locator("#palettes")).toContainText(/Display mode[\s\S]*System, Light or Dark/);
   await expect(page.locator("#palettes")).toContainText(/reduced motion/i);
   await expect(page.locator("#focus")).toContainText("Focus is off by default");
   await expect(page.locator("#focus")).toContainText("resets the timer and keeps your history");
@@ -175,5 +174,26 @@ test("symptom links work by keyboard, return with Back and keep support advice t
   }
   const support = page.locator("#report p").filter({ has: page.getByRole("link", { name: "GitHub issue" }) });
   await expect(support).toContainText(/private history[\s\S]*Never attach[\s\S]*database/);
+  await checkColumn(page);
+});
+
+test("Android Activity and local pairing use the installed apps", async ({ page }) => {
+  await page.goto("/docs/android");
+  await expect(page.locator("#track")).toContainText(/Today, Insights, Dataflow and Settings[\s\S]*Today → All apps[\s\S]*Activity/);
+  await checkColumn(page);
+  await page.getByRole("link", { name: "pair your desktop" }).click();
+  await expect(page).toHaveURL(/\/docs\/connect$/);
+  await expect(page.locator("#download")).toContainText("without internet access or a browser");
+  await expect(page.locator("#pair li")).toHaveText([
+    /Settings → Devices → Pair a phone.*first click turns on local Wi-Fi sharing.*General → Connect phone/,
+    /Settings → Connected devices → Scan desktop QR code/,
+    /Enable local sharing and pair/,
+    /Confirm phone/,
+  ]);
+  await expect(page.locator("#combined")).toContainText(/Overview.*This desktop.*phone’s name.*Combined/);
+  const methods = page.locator("#method");
+  await expect(methods).toContainText(/opt-in.*Local network only.*Direct internet.*Embedded Tailscale.*browser/);
+  await expect(methods).toContainText(/Start sharing at login.*awake.*desktop app closed.*screen locked/);
+  await expect(methods).toContainText(/Off to stop sharing and keep your pairings.*Revoke to permanently remove/);
   await checkColumn(page);
 });

@@ -21,12 +21,12 @@ export default function Home() {
         <p className="hero-platform mono">Desktop v{VERSION} · Android v{ANDROID_VERSION} · Free</p>
       </div>
       <DayDial />
-      <div className="principles"><div>Local by default.</div><div>Six ways to see it.</div><div>Open source, always.</div></div>
+      <div className="principles"><div>Local by default.</div><div>One day, two screens.</div><div>Open source, always.</div></div>
     </section>
     <section id="features" className="features-section shell section-space" aria-labelledby="features-title">
       <div className="section-heading"><div><p className="eyebrow">01 / The record</p><h2 id="features-title">Your day.<br /><em>In detail.</em></h2></div><p>Catch the patterns you usually miss. Explore your applications, activity, and focus without sending your day to someone else’s server.</p></div>
       <ProductExplorer />
-      <div className="feature-notes"><div><span className="mono">01 / Perspective</span><h3>Catch the pattern.</h3><p>Daily, weekly, and monthly views reveal when you settle in, what gets your attention, and how your habits shift.</p></div><div><span className="mono">02 / Continuity</span><h3>Follow the session.</h3><p>The collector follows your active window. Your timeline keeps growing even when the dashboard is closed.</p></div><div><span className="mono">03 / Personal</span><h3>Name it your way.</h3><p>Turn noisy window titles into useful labels. Your mappings update historical views while keeping the raw data intact.</p></div></div>
+      <div className="feature-notes"><div><span className="mono">01 / Perspective</span><h3>See both screens.</h3><p>Pair Android in Settings → Devices, then choose Combined in Overview. If you use both screens at once, each minute counts only once.</p></div><div><span className="mono">02 / Continuity</span><h3>Follow the session.</h3><p>The collector follows your active window. Your timeline keeps growing even when the dashboard is closed.</p></div><div><span className="mono">03 / Personal</span><h3>Name it your way.</h3><p>Turn noisy window titles into useful labels. Your mappings update historical views while keeping the raw data intact.</p></div></div>
     </section>
     <QuickStart />
   </main>;

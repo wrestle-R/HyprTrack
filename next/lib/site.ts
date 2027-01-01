@@ -2,7 +2,6 @@ export const VERSION = "2.5.0";
 export const WINDOWS_VERSION = "2.5.0";
 export const MAC_VERSION = "2.5.0";
 export const ANDROID_VERSION = "1.2.0";
-export const CONNECT_VERSION = "2.5.0";
 export const REPO = "https://github.com/wrestle-R/HyprTrack";
 export const RELEASE = `${REPO}/releases/tag/v${VERSION}`;
 export const ANDROID_RELEASE = `${REPO}/releases/tag/android-v${ANDROID_VERSION}`;
@@ -10,13 +9,6 @@ export const ANDROID_SHA256 = "836a995f39a732e087c75f848a4f829a8d4edc7fd6407dc18
 export const ANDROID_FILES = [
   { label: "Android APK", path: "/android", file: `HyprTrack-${ANDROID_VERSION}.apk` },
   { label: "APK checksum", path: "/androidsum", file: `HyprTrack-${ANDROID_VERSION}.apk.sha256` },
-] as const;
-export const CONNECT_FILES = [
-  { label: "Linux x86-64", path: "/connect/linux", file: "HyprTrack-Connect-Linux-x64.tar.gz" },
-  { label: "Mac with Apple Silicon", path: "/connect/mac", file: "HyprTrack-Connect-Mac-Apple-Silicon.tar.gz" },
-  { label: "Mac with Intel", path: "/connect/intel", file: "HyprTrack-Connect-Mac-Intel.tar.gz" },
-  { label: "Windows x64", path: "/connect/windows", file: "HyprTrack-Connect-Windows-x64.zip" },
-  { label: "Checksums", path: "/connect/checksums", file: "SHA256SUMS" },
 ] as const;
 export const LINUX_FILES = [
   { label: "AppImage", path: "/appimage", file: `HyprTrack.Desktop_${VERSION}_amd64.AppImage` },
@@ -67,15 +59,6 @@ export const DOCS = [
   { slug: "mac", title: "Mac setup", description: "Choose the right build for your Mac, check the download and set up recording at login." },
   { slug: "windows", title: "Windows setup", description: "Install HyprTrack for your Windows account and choose whether to record at sign-in." },
   { slug: "android", title: "Android setup", description: "Install the signed app, choose what your phone records and add a home screen widget." },
-  { slug: "connect", title: "Pair your devices", description: "See phone and desktop time together. You can use either device on its own." },
+  { slug: "connect", title: "Pair your devices", description: "Pair Android with HyprTrack Desktop over Wi-Fi and see both screens in Overview." },
   { slug: "troubleshooting", title: "Troubleshooting", description: "Resolve startup, recording and launcher issues." },
-] as const;
-
-export const PALETTES = [
-  { id: "sage", name: "Sage", light: ["#f3f5f1", "#25342b", "#466b54", "#dce4db"], dark: ["#141615", "#e4e8e5", "#abc7b3", "#373d39"] },
-  { id: "ocean", name: "Ocean", light: ["#f0f5f7", "#203943", "#28667a", "#d5e3e9"], dark: ["#080a0c", "#e4eaee", "#78b5cd", "#2c3237"] },
-  { id: "sand", name: "Sand", light: ["#f7f3eb", "#40362a", "#805c30", "#e2d8c8"], dark: ["#191817", "#e9e6e0", "#c8aa7d", "#403b33"] },
-  { id: "rose", name: "Rose", light: ["#f8f1f2", "#462d35", "#945368", "#e9d5dd"], dark: ["#000000", "#ebe5e8", "#cd95a6", "#30292d"] },
-  { id: "plum", name: "Plum", light: ["#f5f1f7", "#3e3049", "#775588", "#dfd4e6"], dark: ["#111013", "#e8e5ee", "#b29dce", "#38323e"] },
-  { id: "orange", name: "Orange", light: ["oklch(1 0 0)", "oklch(0.2101 0.0318 264.6645)", "oklch(0.6716 0.1368 48.513)", "oklch(0.9276 0.0058 264.5313)"], dark: ["oklch(0.1797 0.0043 308.1928)", "oklch(0.8109 0 0)", "oklch(0.7214 0.1337 49.9802)", "oklch(0.252 0 0)"] },
 ] as const;

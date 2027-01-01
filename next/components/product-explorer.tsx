@@ -13,7 +13,7 @@ import darkSettings from "@/public/images/settings_dark_screenshot.png";
 
 const views = [
   { title: "The big picture", lightImage: light, darkImage: dark, caption: "Overview", description: "See when you were active, which apps took the most time and how much data you used.", alt: "overview showing Your screen time, top application, active streak, internet usage and hourly activity" },
-  { title: "Make it yours", lightImage: lightSettings, darkImage: darkSettings, caption: "Settings", description: "Choose a color theme, text size and sidebar width. Set the date range you want to see when you open the dashboard.", alt: "settings on the General tab with display mode, color themes, text size and sidebar width" },
+  { title: "Make it yours", lightImage: lightSettings, darkImage: darkSettings, caption: "Settings", description: "Choose your display mode, text size and sidebar width. Use Connect phone in General to set up Android reports.", alt: "settings on the General tab with display mode, text size and sidebar width" },
   { title: "Time to focus", lightImage: lightFocus, darkImage: focus, caption: "Pomodoro", description: "Turn on Focus in Settings to add a timer to the toolbar. Choose a focus block and take a break when it ends.", alt: "Pomodoro with the compact desktop timer controls open" },
 ];
 

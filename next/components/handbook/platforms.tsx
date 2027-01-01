@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { MAC_FILES, MAC_INSTALL, MAC_VERSION, WINDOWS_FILES, WINDOWS_INSTALL, WINDOWS_SHA256 } from "@/lib/site";
 import { Command, macData, Section, windowsDatabase } from "./blocks";
 
@@ -29,6 +30,7 @@ export function Mac() {
     <Section number="03" title="Record at login" id="login">
       <p>Open Settings → General → Record at login. If it's off, choose Start recording at login. The recorder runs for your user even with the dashboard closed. After a restart, it starts when you sign in.</p>
       <p>Allow background activity in System Settings → General → Login Items if macOS asks. App names work without Accessibility access. Window titles need optional Accessibility access for the recorder. HyprTrack doesn't request Screen Recording.</p>
+      <p>To <Link href="/docs/connect">pair an Android phone</Link>, open Settings → Devices. Starting Connect at login is optional and separate from recording.</p>
       <p>Dataflow samples process counters with <code>nettop</code>, so it can miss brief connections.</p>
       <p>Before moving or deleting the app, choose Stop recording and remove login item in Settings. History stays in <code>{macData}/hyprtrack.db</code>.</p>
     </Section>
@@ -64,7 +66,8 @@ export function Windows() {
     </Section>
     <Section number="02" title="Start recording" id="login">
       <p>Open HyprTrack Desktop from Start. Recording is off on a fresh install. In Settings → General → Record at login, choose Start recording at login. Recording starts now and at each sign-in, even after a restart.</p>
-      <p>If Windows disabled startup, check Settings → Apps → Startup for HyprTrack Recorder. App names and foreground window titles stay on this PC. Screen time pauses when you lock or disconnect.</p>
+      <p>If Windows disabled startup, check Settings → Apps → Startup for HyprTrack Recorder. The recorder saves app names and foreground window titles on this PC. Screen time pauses when you lock or disconnect.</p>
+      <p>Open Settings → Devices to <Link href="/docs/connect">pair an Android phone</Link>. While your PC is awake, a paired phone can read reports even if you lock Windows.</p>
       <p>Closing the dashboard leaves it in the tray when available. Quit dashboard exits the viewer. The recorder keeps running until you stop it.</p>
     </Section>
     <Section number="03" title="Optional traffic by app" id="traffic">

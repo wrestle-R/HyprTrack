@@ -1,19 +1,18 @@
 import Link from "next/link";
-import { PALETTES } from "@/lib/site";
 import { Section } from "./blocks";
 
 export function Appearance() {
   return <>
     <Section number="01" title="Set up the dashboard" id="palettes">
       <h3>Settings → General → Appearance</h3>
-      <p>Under Color theme, choose {new Intl.ListFormat("en", { type: "disjunction" }).format(PALETTES.map(theme => theme.name))}. These are the same six palettes as MultiCodex. Each works with System, Light or Dark under Display mode.</p>
-      <p>Adjust Text size and Sidebar width here too. Small windows show icons only. The header also has a palette picker and a light or dark toggle.</p>
+      <p>Under Display mode, choose System, Light or Dark. System follows your desktop’s appearance. You can also switch between light and dark in the header.</p>
+      <p>Adjust Text size and Sidebar width here too. Small windows show icons only.</p>
       <h3>Reduced motion in system settings</h3>
       <p>When your operating system requests reduced motion, HyprTrack skips theme animations. Otherwise, changing the theme uses a circular transition or a fade on older WebKit versions.</p>
     </Section>
     <Section number="02" title="What counts as focused time" id="focus">
       <h3>Settings → Focus → Enable Focus</h3>
-      <p>Focus is off by default in desktop v2.5.0. Turn it on to see the timer and focus stats. Turning it off resets the timer and keeps your history. The <a href="/demo">interactive demo</a> has Focus on so you can try it.</p>
+      <p>Focus is off by default on desktop. Turn it on to see the timer and focus stats. Turning it off resets the timer and keeps your history. The <a href="/demo">interactive demo</a> has Focus on so you can try it.</p>
       <h3>Settings → Focus → Focus threshold</h3>
       <p>Choose 15, 20, 25, 30, 45 or 60 minutes. At 25 minutes, a 20-minute session counts toward screen time but falls short of focused time in Insights. Changing this threshold leaves the timer alone.</p>
       <h3>Settings → Focus → Productive applications</h3>

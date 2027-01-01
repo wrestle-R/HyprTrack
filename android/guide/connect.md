@@ -4,12 +4,12 @@ Skip pairing during setup if you just want to track this phone. Nothing signs in
 
 ## Pair a computer
 
-1. Install HyprTrack Desktop, then [download the companion](https://gethyprtrack.vercel.app/docs/connect#download) for your computer. Check the archive against its checksum, extract it and [open Connect](../../connect/OPERATIONS.md#open-and-pair). It runs separately from the desktop dashboard.
-2. Choose **Local network only** in Connect and in **Settings → Connection preferences** on Android. Choose **Pair a phone** on your computer. Both devices need the same trusted private IPv4 network. A guest network or firewall can block this. Do not forward a port.
-3. On Android, open **Settings → Connected devices → Scan desktop QR code**. Allow camera access, verify the computer’s name and tap **Pair**. Check the phone name before approving it on your desktop. Every attempt needs a fresh code after two minutes or a rejection.
+1. Open [HyprTrack Desktop](../../README.md) 2.6.0 or newer. Join the same trusted Wi-Fi network or hotspot on both devices. Guest network isolation or a firewall can block local connections.
+2. On your computer choose **Settings → Devices → Pair a phone**. The first time, this enables local sharing and shows a QR code. Linux needs an unlocked desktop keyring.
+3. On Android open **Settings → Connected devices → Scan desktop QR code** or use the scanner during setup. Allow camera access, check the computer’s name and tap **Enable local sharing and pair**. If sharing is already on, choose **Pair**. Check the phone name and choose **Confirm phone** on your computer. Codes expire after two minutes or one use.
 4. Keep HyprTrack open on your phone. Choose the laptop above a report to see its activity, or tap **Combined** to see both devices. If several computers are online, choose one first, then tap **Phone +** and its name.
 
-The desktop companion can run at login. The main dashboard can close. An approved phone can still request reports while the computer is locked or its lid is closed if it stays awake. Sleep stops access. Connect does not keep the computer awake. Android only serves phone analytics while HyprTrack is visible. **Disconnect** pauses a pairing. **Revoke** requires a new QR code. **Off** shuts down connections and retains encrypted pairing settings.
+To reconnect automatically when you sign in, enable **Start sharing at login** in desktop Settings → Devices. Approved phones can request reports after you close the window, while the computer is locked or while its lid is closed if it stays awake. Sleep stops access. HyprTrack does not keep the computer awake. Android only serves phone analytics while HyprTrack is visible. **Disconnect** pauses a pairing. **Revoke** requires a new QR code. **Off** shuts down connections and retains encrypted pairing settings.
 
 ## Read a combined day
 
@@ -27,7 +27,7 @@ For **Wrapped**, select **Combined** above the story. When every day has matchin
 
 ## Inspect an hour or a session
 
-Select the computer in **Activity**, then open **Timeline**. HyprTrack requests sessions for that date only. In a combined view each entry says Phone or Desktop. Tap a session to see that app's activity for the day. If a device has already summarized a date, its individual sessions are unavailable.
+Open **Today → All apps**, select your computer and choose **Timeline**. HyprTrack requests sessions for that date only. In a combined view each entry says Phone or Desktop. Tap a session to see that app's activity for the day. If a device has already summarized a date, its individual sessions are unavailable.
 
 Desktop reports refresh while visible even if you skipped Android Usage Access. Tap **Refresh report** to recheck an older date. Session lists and app names stay in memory and disappear when you disconnect or leave the report.
 
@@ -45,9 +45,9 @@ Android encrypts the device settings with a Keystore-backed AES-GCM key in app-p
 
 **Combined screen time** merges absolute activity intervals and counts the union once. Android checks each day against the two summaries in the phone’s time zone. For periods over 31 days, the phone requests intervals in groups of at most 20 days to [avoid repeatedly scanning a whole year](../../connect/reports/benchmark.md). If history was summarized, the reported intervals disagree with the totals, or the clocks differ materially, the dashboard withholds the combined duration and overlap. Screen time measures recorded activity. It can include periods when a screen was left on. Two devices with a shared clock error cannot establish absolute accuracy.
 
-**Wrapped** uses the first page of a long report to check whether the desktop can send just daily download and upload totals on later pages. Screen time and app rankings stay intact. Older companions send the full report throughout. Dataflow always requests the per-app network breakdown.
+**Wrapped** uses the first page of a long report to check whether the desktop can send just daily download and upload totals on later pages. Screen time and app rankings stay intact. Older desktop builds send the full report throughout. Dataflow always requests the per-app network breakdown.
 
-The phone drops remote reports when the screen leaves composition or the connection ends. A disconnected desktop view falls back to local history. The companion clears its phone report on disconnect. Network failure detection takes time. A deliberate Wrapped export is the exception to live-only viewing. Widgets, automatic exports and local storage never use remote reports.
+The phone drops remote reports when the screen leaves composition or the connection ends. A disconnected desktop view falls back to local history. HyprTrack Desktop clears its phone report on disconnect. Network failure detection takes time. A deliberate Wrapped export is the exception to live-only viewing. Widgets, automatic exports and local storage never use remote reports.
 
 ## Refreshes
 

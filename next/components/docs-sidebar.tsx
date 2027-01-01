@@ -3,17 +3,17 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { ANDROID_VERSION, CONNECT_VERSION, DOCS, VERSION } from "@/lib/site";
+import { ANDROID_VERSION, DOCS, VERSION } from "@/lib/site";
 
 const aliases: Partial<Record<typeof DOCS[number]["slug"],string>> = {
   collector: "autostart auto start auto-start",
-  appearance: "pomodoro timer palettes",
+  appearance: "pomodoro timer display mode light dark",
   shortcuts: "keybindings hotkeys",
   updating: "backup upgrade restore",
   privacy: "privacy retention storage export",
   performance: "benchmark ram",
-  android: "apk phone widgets",
-  connect: "connect pairing combined tailscale",
+  android: "apk phone widgets today all apps activity",
+  connect: "connect phone pairing qr code combined tailscale wifi local network direct internet revoke",
 };
 
 export function DocsSidebar() {
@@ -26,7 +26,7 @@ export function DocsSidebar() {
   const filtered = DOCS.filter(doc =>
     `${doc.title} ${doc.description} ${aliases[doc.slug] ?? ""}`.toLowerCase().includes(search));
   const current = DOCS.find(doc => pathname === `/docs/${doc.slug}`);
-  const version = current?.slug === "android" ? ANDROID_VERSION : current?.slug === "connect" ? CONNECT_VERSION : VERSION;
+  const version = current?.slug === "android" ? ANDROID_VERSION : VERSION;
 
   useEffect(() => {
     if (open || destination.current !== pathname) return;

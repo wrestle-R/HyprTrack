@@ -202,14 +202,14 @@ esac''',
         sentinel.write_text("original")
         for cpu, arch in [("arm64", "aarch64"), ("x86_64", "x64")]:
             self.mac(cpu=cpu)
-            name = f"HyprTrack.Desktop_2.5.0_{arch}.dmg"
+            name = f"HyprTrack.Desktop_2.6.0_{arch}.dmg"
             entry = f"{hashlib.sha256(APP).hexdigest()}  {name}\n"
-            for manifest in ("", entry + entry, entry.replace("2.5.0", "2.4.1"), f"{'0'*64}  {name}\n"):
+            for manifest in ("", entry + entry, entry.replace("2.6.0", "2.5.0"), f"{'0'*64}  {name}\n"):
                 with self.subTest(cpu=cpu, manifest=manifest):
                     (self.root/"sums").write_text(manifest)
                     self.assertIn("Checksum failed", self.install("--replace", ok=False))
                     downloads = (self.root/"downloads").read_text().splitlines()
-                    url = "https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.5.0/"
+                    url = "https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.6.0/"
                     self.assertIn(url + "SHA256SUMS", downloads[-2])
                     self.assertIn(url + name, downloads[-1])
                     self.assertEqual(sentinel.read_text(), "original")

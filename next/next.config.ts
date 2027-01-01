@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { ANDROID_FILES, ANDROID_VERSION, CONNECT_FILES, CONNECT_VERSION, LINUX_FILES, MAC_FILES, MAC_VERSION, REPO, VERSION, WINDOWS_FILES, WINDOWS_VERSION } from "./lib/site";
+import { ANDROID_FILES, ANDROID_VERSION, LINUX_FILES, MAC_FILES, MAC_VERSION, REPO, VERSION, WINDOWS_FILES, WINDOWS_VERSION } from "./lib/site";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
@@ -13,11 +13,7 @@ const nextConfig: NextConfig = {
         destination: `${REPO}/releases/download/android-v${ANDROID_VERSION}/${file}`,
         permanent: false,
       })),
-      ...CONNECT_FILES.map(({path, file}) => ({
-        source: path,
-        destination: `${REPO}/releases/download/connect-v${CONNECT_VERSION}/${file}`,
-        permanent: false,
-      })),
+      { source: "/connect/:path*", destination: "/docs/connect", permanent: true },
       ...LINUX_FILES.map(({path, file}) => ({
         source: path,
         destination: `${REPO}/releases/download/v${VERSION}/${file}`,

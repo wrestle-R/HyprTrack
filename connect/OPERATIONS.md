@@ -1,45 +1,47 @@
 # HyprTrack Connect for desktop
 
-Connect is optional. It starts with sharing off and leaves the recorder, desktop database, settings and startup command alone.
+HyprTrack Desktop 2.6.0 includes phone pairing on Linux, macOS and Windows. Sharing starts off. The dashboard can record and display desktop activity without starting the connection service.
 
 ## Build
 
-Use Go 1.27.5 and a single HyprTrack checkout. The shared engine and both transport adapters live in [android/connect](../android/connect). Run these commands from `connect/` at the repository root.
+Install Go 1.27.5, Python 3, Node 22 or newer, Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. The desktop build runs [build-connect.py](../tauri/scripts/build-connect.py) from Cargo, builds the private engine for the target architecture and includes its licenses. The engine uses the same [transport adapters](../android/connect) as Android. For the Linux dashboard run these commands from the repository root.
 
 ```sh
-./build.sh linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
+cd tauri
+npm ci
+npm run tauri -- build
 ```
 
-With no arguments the shell script builds for the host. On Windows run `.\build.ps1` or `.\build.ps1 -Arch arm64`. The scripts place the binary under `dist/<os>-<arch>/`. They do not install or start it.
+Use the [Mac](../.github/workflows/mac.yml) and [Windows](../.github/workflows/windows.yml) workflows to bundle the corresponding desktop recorder. The scripts in this directory also build a standalone test harness for compatibility checks. You only need the desktop installer to pair.
 
 Direct internet needs an approved public HTTPS signaling origin at build time. Set `HYPRTRACK_SIGNAL_URL` to the same origin used by the Android build. Leave it unset to disable the option. No deployment or private relay credential is part of this build. Use the scripts to include embedded Tailscale with log upload, network flow logging, network map caching and port mapping disabled.
 
 ## Open and pair
 
-For Desktop 2.5.0 and Android 1.2.0, [download Connect for your computer](https://gethyprtrack.vercel.app/docs/connect#download). Compare the archive with the matching line in [SHA256SUMS](https://gethyprtrack.vercel.app/connect/checksums). The Mac and Windows binaries have no publisher signature. macOS may block this unnotarized build.
+Open **Settings → Devices → Pair a phone**. On first use this enables **Local network only** and displays a single-use QR code for two minutes. Keep both devices on the same Wi-Fi network or hotspot. On Linux, unlock your desktop keyring first. Keep the desktop recorder running to include new desktop activity.
 
-Extract the archive to a folder you plan to keep. On Windows launch `hyprtrack-connect.exe`. On Linux or Mac open a terminal in that folder and run `./hyprtrack-connect open`. The controls open in your default browser. The Linux build needs an unlocked desktop keyring. Keep the desktop recorder running to include desktop activity.
+On Android open **Settings → Connected devices → Scan desktop QR code**. Check the computer’s name, tap **Enable local sharing and pair** or **Pair**, then choose **Confirm phone** on the computer. Keep the phone app visible while viewing its activity on desktop.
 
-Choose the same method in the desktop companion and **Settings → Connection preferences** on your phone. Select **Pair a phone** on your computer, then open **Settings → Connected devices → Scan desktop QR code** in HyprTrack on Android. Scan the code, check the computer's name and confirm. Approve the phone on your computer. The code is single use and expires after two minutes. Keep the phone app open to view its activity from the desktop.
+To change the connection method, choose the same option in **Settings → Devices** on desktop and **Settings → Connection preferences** on Android.
 
 - **Off** closes sharing and keeps the encrypted pairing records. With no active setup tab, the local control process exits after two to three minutes.
 - **Local network only** uses private IPv4 addresses on the same Wi-Fi, Ethernet network or hotspot. Allow local connections through the firewall only on trusted networks. Guest Wi-Fi isolation can prevent pairing. No external coordinator is used.
 - **Direct internet** can use local connections or contact the configured signaling service to establish an encrypted WebRTC connection. A relay may forward encrypted traffic. Infrastructure can observe addresses, connection times and traffic volume.
 - **Embedded Tailscale** needs interactive sign-in on both devices and permission for the phone to reach the desktop on tailnet TCP 47159. Tailscale sees the node identity and network metadata. Turning this mode off stops the adapter. Removing the node from the Tailscale account is a separate action.
 
-**Disconnect** pauses a pairing until **Reconnect**. **Revoke** removes access and requires a new scan. An awake computer can answer paired requests while locked and after both windows close. Sleep pauses access. Connect never blocks sleep.
+**Disconnect** pauses a pairing until **Reconnect**. **Revoke** removes access and requires a new scan. An awake computer can answer paired requests while locked or after the desktop window closes. Sleep pauses access. HyprTrack never blocks sleep.
 
 ## Compare the two screens
 
-In the companion, choose **View activity** on an online phone, then **Combined**. On desktop builds with the optional native integration you can also select **Combined** in **Overview**. The regular release still uses the standalone companion. With sharing off or no phone online, the desktop continues to work on its own.
+Choose **View report** for an online phone or go to **Overview**. Select the phone to read its report, or **Combined** for both screens. With more than one phone online, pick a phone first, then choose **Desktop +** its name. The switch appears only while a paired phone is online.
 
 The first total counts minutes when either screen was active. Select a bar for the time on just the phone, just the desktop and both together. Choose a week or a month to inspect a day. Dates use this computer’s time zone. Missing readings, compacted details or mismatched clocks can prevent a reliable combined total. The device totals stay separate in that case.
 
-Only an authenticated local dashboard with an approved, connected phone can request a comparison. The companion reads the desktop database in a read-only transaction. Closing the report drops the comparison and disconnecting removes the phone’s results.
+Only the authenticated dashboard with an approved, connected phone can request a comparison. The service reads the desktop database in a read-only transaction. Closing the report drops the comparison and disconnecting removes the phone’s results.
 
 ## Start at login
 
-Use **Start Connect at login** or the commands `hyprtrack-connect enable-login` and `hyprtrack-connect disable-login`. The opt-in entry runs `serve` without opening the browser. It never changes the selected mode. Turning off login leaves the current service running. Choose **Off** to stop sharing now.
+Turn on **Settings → Devices → Start sharing at login**. The service starts without opening a window. This does not change the connection method or the recorder's startup preferences. Turning off login leaves the current service running. Choose **Off** to stop sharing now.
 
 | Platform | Per-user startup entry |
 | --- | --- |
@@ -47,19 +49,21 @@ Use **Start Connect at login** or the commands `hyprtrack-connect enable-login` 
 | macOS | `~/Library/LaunchAgents/com.hyprtrack.connect.plist` |
 | Windows | `HyprTrack Connect` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
 
-If you move the executable, turn **Start Connect at login** off and back on from the new copy. On Linux, do the same if a previous build registered a path containing `%` or `=`. The Linux test runs the generated file with GIO, including folders containing those characters.
+If you used Connect 2.5.0 separately, turn off its startup option, quit it or sign out, then open **Settings → Devices** in the new desktop app. HyprTrack uses the existing encrypted store. You can turn **Start sharing at login** back on there. Do the same after moving an installation.
 
-Some bare Wayland compositors skip XDG autostart. For those sessions run the absolute path to the binary with `serve` from the compositor's startup configuration, and remove that command to opt out. Connect never edits a compositor configuration. Keep the installation path stable across updates. After moving it, disable and re-enable login at the new path.
+Some Wayland compositors skip XDG autostart. In that case you can launch the installed AppImage with `--connect-login` in the compositor's startup configuration. Keep the AppImage at a stable path. HyprTrack never edits your compositor configuration.
 
 ## Privacy and recovery
 
-The dashboard uses an ephemeral IPv4 loopback port. Opening it issues a one-use, one-minute code in the URL fragment. The page clears the fragment and exchanges it for an in-memory session lasting up to eight hours. Reopen from Settings after a reload or expiry. The server requires an exact Host, a same-origin JSON POST and a bearer token for dashboard actions. It serves bundled scripts, fonts and QR images without a CDN. Phone reports are read only while visible and cleared when hidden or disconnected.
+The desktop app starts the bundled service on demand. The native process verifies the local service lock and uses a one-time proof to establish an in-memory session on a loopback port. The webview receives the QR image and status through typed commands. It never receives the bearer token. The bundled service does not serve a browser UI. Phone reports are cleared when the report is hidden or the phone disconnects.
 
-Pairings and connection settings are encrypted in `HyprTrackConnect/devices.enc` under the OS configuration directory, or under Local AppData on Windows. Linux needs an unlocked Secret Service provider. macOS uses Keychain and Windows uses Credential Manager. A missing key, incomplete saved update or decryption failure blocks access. Unlock the keyring, check free disk space and reopen Connect. Do not replace the key or discard a pending update to recover an older device list. A complete encrypted pending write is recovered on launch.
+Pairings and connection settings are encrypted in `HyprTrackConnect/devices.enc` under the OS configuration directory, or under Local AppData on Windows. Linux needs an unlocked Secret Service provider. macOS uses Keychain and Windows uses Credential Manager. A missing key, incomplete saved update or decryption failure blocks access. Unlock the keyring, check free disk space and retry in Settings → Devices. Do not replace the key or discard a pending update to recover an older device list. A complete encrypted pending write is recovered on launch.
 
 ## Run isolated checks
 
 ```sh
+cd connect
+./build.sh
 node --test tests/combined-data.mjs
 go vet ./...
 go test -race ./...
@@ -81,6 +85,6 @@ The test uses synthetic reports, scans a generated PNG, checks pagination, disco
 
 ## Integrated build
 
-This branch pins the matching Android transport in the desktop Actions workflow. Its official CI build enables the public signaling origin at `https://hyprtrack-connect.vidyoyo.workers.dev`. A local build can opt in with `HYPRTRACK_SIGNAL_URL=https://hyprtrack-connect.vidyoyo.workers.dev ./build.sh`. The origin is public configuration. No Worker or TURN token belongs in either application. The default user setting is Off.
+Official builds use the signaling origin `https://hyprtrack-connect.vidyoyo.workers.dev` for Direct internet. A local build can opt in by setting `HYPRTRACK_SIGNAL_URL` before running the desktop build. This origin is public configuration. No Worker or TURN token belongs in either application. The default user setting is Off.
 
-A visible report can send a per-page content validator on refresh. Unchanged data returns a fresh clock and a short unchanged response. The browser keeps at most the current selection in memory, backs off from 15 to 120 seconds while unchanged, and discards it on navigation, loss of visibility, disconnect or error. Paired device records include operating system and last connection time, encrypted with the other connection settings.
+A visible report can send a per-page content validator on refresh. Unchanged data returns a fresh clock and a short unchanged response. The dashboard keeps at most the current selection in memory, backs off from 15 to 120 seconds while unchanged, and discards it on navigation, loss of visibility, disconnect or error. Paired device records include operating system and last connection time, encrypted with the other connection settings.

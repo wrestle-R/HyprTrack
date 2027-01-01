@@ -97,7 +97,7 @@ PY
 # macOS ships its own release, independent of the Linux updater.
 # Use the system Bash 3.2 and tools bundled with macOS.
 mac_install() (
-  version=2.5.0
+  version=2.6.0
   name='HyprTrack Desktop.app'
   release="https://github.com/wrestle-R/HyprTrack/releases/download/macos-v$version"
   launch=true
