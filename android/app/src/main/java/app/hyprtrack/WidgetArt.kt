@@ -595,8 +595,30 @@ internal class WidgetArt(
             val background = ColorUtils.blendARGB(paper, color, .14f)
             fill(background)
             drawCircle(x,y,radius,paint)
-            val letters = badgeLetters(app.id, app.label)
-            center(letters,x,y,size*.84f,size*.46f,readable(color, surface = background))
+            fill(readable(color, surface = background))
+            val u = size / 32
+            if (badgeKind(app.id) == BadgeKind.HOME) {
+                drawPath(Path().apply {
+                    moveTo(x - 10*u, y - u)
+                    lineTo(x, y - 9*u)
+                    lineTo(x + 10*u, y - u)
+                    lineTo(x + 7*u, y - u)
+                    lineTo(x + 7*u, y + 8*u)
+                    lineTo(x + 2*u, y + 8*u)
+                    lineTo(x + 2*u, y + 2*u)
+                    lineTo(x - 2*u, y + 2*u)
+                    lineTo(x - 2*u, y + 8*u)
+                    lineTo(x - 7*u, y + 8*u)
+                    lineTo(x - 7*u, y - u)
+                    close()
+                }, paint)
+            } else {
+                for (i in 0..3) {
+                    val left = x + (if (i % 2 == 0) -8 else 1) * u
+                    val top = y + (if (i < 2) -8 else 1) * u
+                    drawRoundRect(left, top, left + 7*u, top + 7*u, 2*u, 2*u, paint)
+                }
+            }
         } else {
             fill(ink)
             drawBitmap(icon,null,RectF(x-radius,y-radius,x+radius,y+radius),paint)

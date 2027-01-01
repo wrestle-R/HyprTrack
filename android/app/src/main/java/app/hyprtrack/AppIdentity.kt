@@ -24,7 +24,7 @@ internal fun fallbackName(id: String) = when (id) {
     else -> id
 }
 
-internal enum class BadgeKind { HOME, SYSTEM, SHARED, ARCHIVE, DESKTOP, LETTERS }
+internal enum class BadgeKind { HOME, SYSTEM, SHARED, ARCHIVE, DESKTOP, APPLICATION }
 
 internal fun badgeKind(id: String, home: Boolean = false) = when {
     id == "#remote" || id.startsWith("desktop:") -> BadgeKind.DESKTOP
@@ -32,17 +32,7 @@ internal fun badgeKind(id: String, home: Boolean = false) = when {
     id == "#shared" -> BadgeKind.SHARED
     id == "#other" || id == "android" || id == "com.android.systemui" -> BadgeKind.SYSTEM
     home || id == NOTHING_HOME -> BadgeKind.HOME
-    else -> BadgeKind.LETTERS
-}
-
-internal fun badgeLetters(id: String, name: String): String {
-    val text = if (name == id || name.isBlank()) id.substringAfterLast('.') else name
-    val words = text.splitToSequence(' ', '_', '-').filter(String::isNotBlank).take(2).toList()
-    fun String.initial() = take(Character.charCount(codePointAt(0)))
-    val first = words.firstOrNull() ?: return "?"
-    val firstLetter = first.initial()
-    val second = words.getOrNull(1) ?: first.drop(firstLetter.length)
-    return (firstLetter + second.takeIf { it.isNotEmpty() }?.initial().orEmpty()).uppercase()
+    else -> BadgeKind.APPLICATION
 }
 
 // Both misses and successful lookups are bounded. Only background readers acquire this lock.

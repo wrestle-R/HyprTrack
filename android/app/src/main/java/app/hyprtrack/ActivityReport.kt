@@ -290,7 +290,7 @@ private fun LazyListScope.timeline(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).heightIn(min = 52.dp).clickable(role = Role.Button) { inspect(session.id) },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Badge(if (remote) "#remote" else session.id, s.label(session.id))
+                    Badge(if (remote) "#remote" else session.id)
                     BoxWithConstraints(Modifier.weight(1f)) {
                         val stack = maxWidth < 160.dp * LocalDensity.current.fontScale
                         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -17,19 +17,15 @@ class AppIdentityTest {
         assertEquals("Nothing Launcher", State().label(launcher))
         assertEquals(BadgeKind.HOME, badgeKind(launcher))
         assertEquals(BadgeKind.HOME, badgeKind("org.example.startpage", home = true))
-        assertEquals(BadgeKind.LETTERS, badgeKind("com.example.launcher"))
+        assertEquals(BadgeKind.APPLICATION, badgeKind("com.example.launcher"))
         assertEquals("com.example.launcher", State().label("com.example.launcher"))
         assertEquals("com.nothing.launcher.beta", State().label("com.nothing.launcher.beta"))
-        assertEquals("NL", badgeLetters(launcher, State().label(launcher)))
     }
 
-    @Test fun missingAppsKeepTheirIdentityAndAvoidPackagePrefixInitials() {
+    @Test fun missingAppsKeepTheirIdentityAndUseAnApplicationIcon() {
         val removed = "com.example.reader"
         assertEquals(removed, State().label(removed))
-        assertEquals("RE", badgeLetters(removed, removed))
-        assertEquals("FN", badgeLetters(removed, "Field Notes"))
-        assertEquals("📚R", badgeLetters(removed, "📚 Reader"))
-        assertEquals("?", badgeLetters("", ""))
+        assertEquals(BadgeKind.APPLICATION, badgeKind(removed))
         val service = State(observedLabels = mapOf(removed to "Reader"))
         assertEquals("Reader", service.label(removed))
         assertFalse(removed in service.labels)

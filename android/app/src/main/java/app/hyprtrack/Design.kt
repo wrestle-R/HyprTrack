@@ -70,7 +70,7 @@ val base @Composable get() = MaterialTheme.colorScheme.background
     }
 }
 
-@Composable fun Badge(id: String, name: String) {
+@Composable fun Badge(id: String) {
     val identities by LocalContext.current.tracker.identities.collectAsState()
     // Reset immediately on a row rebind. A previous app's icon must never appear
     // next to the new name while its own lookup is in flight.
@@ -82,11 +82,11 @@ val base @Composable get() = MaterialTheme.colorScheme.background
         }
         val image = bitmap
         if (image != null) Image(image, null, Modifier.size(40.dp))
-        else BadgeFallback(id, name, identities.isHome(id))
+        else BadgeFallback(id, identities.isHome(id))
     }
 }
 
-@Composable private fun BadgeFallback(id: String, name: String, home: Boolean) {
+@Composable private fun BadgeFallback(id: String, home: Boolean) {
     val colors = MaterialTheme.colorScheme
     val (background, foreground) = when (Math.floorMod(id.hashCode(), 3)) {
         0 -> colors.primaryContainer to colors.onPrimaryContainer
@@ -111,8 +111,7 @@ val base @Composable get() = MaterialTheme.colorScheme.background
                 drawLine(foreground, Offset(11*u, 16*u), Offset(11*u, 19*u), 2*u)
                 drawLine(foreground, Offset(6*u, 19*u), Offset(16*u, 19*u), 2*u, StrokeCap.Round)
             }
-            BadgeKind.LETTERS -> Text(badgeLetters(id, name), color = foreground,
-                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            BadgeKind.APPLICATION -> Glyph(APPS, foreground, 21)
         }
     }
 }
@@ -141,7 +140,7 @@ val base @Composable get() = MaterialTheme.colorScheme.background
     val click = if (onClick == null) Modifier else Modifier.clickable(role=Role.Button,onClick=onClick)
     Row(modifier.fillMaxWidth().then(click).padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(13.dp)) {
-        Badge(id,name)
+        Badge(id)
         Column(Modifier.weight(1f)) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val stack = maxWidth < 175.dp * LocalDensity.current.fontScale

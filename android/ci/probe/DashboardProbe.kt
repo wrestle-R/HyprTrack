@@ -64,10 +64,7 @@ class DashboardProbe {
     private fun pairFromSettings(app: Tracker, qr: String, ready: () -> Unit) {
         ui.onNodeWithTag("tab-Settings").assertIsDisplayed().performClick()
         tab("Connected devices").performScrollTo().assertIsDisplayed().performClick()
-        val local = ui.onNode(hasText("Local network only") and hasClickAction())
-        local.performScrollTo().assertIsDisplayed().performClick()
-        await("local network enabled") { Connect.state.value.mode == "local" }
-        local.assertIsSelected()
+        check(Connect.state.value.mode == "off")
         val inst = InstrumentationRegistry.getInstrumentation()
         inst.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
         await("camera permission") {
@@ -89,11 +86,12 @@ class DashboardProbe {
             scan()
             tab("Cancel").assertIsDisplayed().performClick()
             ui.onNodeWithText("Pair with $desktop?").assertDoesNotExist()
-            check(Connect.state.value.devices.isEmpty())
+            check(Connect.state.value.mode == "off" && Connect.state.value.devices.isEmpty())
             ready()
             scan()
             check(monitor.hits == 2)
-            tab("Pair").assertIsDisplayed().performClick()
+            tab("Enable local sharing and pair").assertIsDisplayed().performClick()
+            await("local network enabled") { Connect.state.value.mode == "local" }
             await("desktop confirmation", 55_000) {
                 present(hasText("Paired. Choose the desktop above your report.")) &&
                     Connect.state.value.devices.singleOrNull()?.online == true

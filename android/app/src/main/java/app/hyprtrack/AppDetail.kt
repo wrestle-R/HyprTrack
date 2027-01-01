@@ -61,7 +61,7 @@ import java.time.LocalDate
                 IconButton(onClick = close) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to report")
                 }
-                Badge(if (remote) "#remote" else id, name)
+                Badge(if (remote) "#remote" else id)
                 Column(Modifier.weight(1f)) {
                     Text(name, style = MaterialTheme.typography.titleLarge, color = ink, maxLines = if (pinHeader) 2 else Int.MAX_VALUE,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })

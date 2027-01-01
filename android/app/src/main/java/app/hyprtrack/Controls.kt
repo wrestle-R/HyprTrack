@@ -268,7 +268,7 @@ fun Context.askUsage() {
                         if (it) pending = id else change(id, false)
                     }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Badge(id, s.label(id))
+                        Badge(id)
                         Column(Modifier.weight(1f)) {
                             Text(s.label(id), color = ink)
                             if (s.label(id) != id) Note(id)

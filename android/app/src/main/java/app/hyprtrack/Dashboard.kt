@@ -201,9 +201,10 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
         VerticalDivider(color = divider)
     } else {
         HorizontalDivider(color = divider)
-        // Keep icons aligned and the entire row tappable when a larger label wraps.
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup()) {
-            for (tab in tabs) DashboardTab(tab, selected == tab, select, Modifier.weight(1f).fillMaxHeight())
+        // Let the real font layout determine height. At fractional densities
+        // an intrinsic height can be one pixel short of the last baseline.
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
+            for (tab in tabs) DashboardTab(tab, selected == tab, select, Modifier.weight(1f))
         }
     }
 }

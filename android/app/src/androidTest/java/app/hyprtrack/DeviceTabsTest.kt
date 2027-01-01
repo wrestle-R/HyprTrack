@@ -74,12 +74,12 @@ class DeviceTabsTest {
             .put("mode", "local").put("expires", if (valid) System.currentTimeMillis() / 1000 + 120 else 0L)
         var offer by mutableStateOf<JSONObject?>(invite("Studio"))
         var status by mutableStateOf(LinkState())
-        val approved = mutableListOf<String>()
+        val approved = mutableListOf<Pair<String, Boolean>>()
         ui.setContent {
             HyprTheme {
                 offer?.let { current ->
-                    InviteConfirmation(current, status, dismiss = { offer = null }) {
-                        approved += current.getString("name")
+                    InviteConfirmation(current, status, dismiss = { offer = null }) { enableLocal ->
+                        approved += current.getString("name") to enableLocal
                         offer = null
                     }
                 }
@@ -89,6 +89,13 @@ class DeviceTabsTest {
         ui.onNodeWithText("Cancel").performClick()
         ui.runOnIdle {
             assertTrue(approved.isEmpty())
+            assertEquals("off", status.mode)
+            offer = invite("Studio")
+        }
+        ui.onNodeWithText("Enable local sharing and pair").performClick()
+        ui.runOnIdle {
+            assertEquals(listOf("Studio" to true), approved)
+            approved.clear()
             status = LinkState(mode = "direct")
             offer = invite("Studio")
         }
@@ -113,7 +120,7 @@ class DeviceTabsTest {
         ui.onNodeWithText("Pair with Studio?").assertIsDisplayed()
         ui.onNodeWithText("One-time code expires", substring = true).assertExists()
         ui.onNodeWithText("Pair").performClick()
-        ui.runOnIdle { assertEquals(listOf("Studio"), approved) }
+        ui.runOnIdle { assertEquals(listOf("Studio" to false), approved) }
     }
 
     @Test fun switchingReportsComposesTheFirstRoomResultOnTheUiThread() {
@@ -240,6 +247,17 @@ class DeviceTabsTest {
         ui.runOnIdle { assertEquals(listOf(0 to false, 0 to true), choices) }
     }
 
+    @Test fun installedAppGetsItsRealIconWithoutBroadPackageVisibility() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val catalog = AppIdentities(context)
+        assertEquals("HyprTrack", catalog.installed[context.packageName])
+        val first = requireNotNull(catalog.icon(context.packageName))
+        assertTrue(first.width > 0 && first.height > 0)
+        assertSame(first, catalog.icon(context.packageName))
+        assertNull(catalog.icon("desktop:" + context.packageName))
+        assertNull(catalog.icon("com.example.hyprtrack.removed"))
+    }
+
     @Test fun dashboardBarAndRailHaveFourLabeledTouchTargets() {
         var rail by mutableStateOf(false)
         var scale by mutableFloatStateOf(1f)
@@ -268,7 +286,9 @@ class DeviceTabsTest {
                 val layouts = mutableListOf<TextLayoutResult>()
                 ui.onNodeWithText(label, useUnmergedTree = true)
                     .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-                assertFalse("Truncated $label at scale $size", layouts.single().hasVisualOverflow)
+                val layout = layouts.single()
+                assertFalse("Truncated $label at scale $size, rail=$vertical, box=${layout.size}, " +
+                    "content=${layout.multiParagraph.width}×${layout.multiParagraph.height}", layout.hasVisualOverflow)
                 if (vertical) bounds.top else bounds.left
             }
             assertTrue(positions.zipWithNext().all { (a, b) -> a < b })

@@ -122,7 +122,7 @@ import java.util.Locale
             items(matches, key = { it }) { id ->
                 Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { choose(id) }.padding(vertical = 9.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Badge(id, s.label(id))
+                    Badge(id)
                     Text(s.label(id))
                 }
             }

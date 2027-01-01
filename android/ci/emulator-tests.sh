@@ -141,8 +141,9 @@ adb exec-out run-as app.hyprtrack tar -cf - files/evidence | tar -xf - -C eviden
 # The accessibility tree can advance while the scroll layer still displays
 # the previous page. Reject missing pages and pixel-identical screenshots.
 for page in 01-welcome 02-permissions 03-skip-pairing 04-setup-options 05-tracking-off \
-    06-today 07-week 08-insights 09-dataflow 10-activity 10b-timeline 11-app-details \
-    12-settings 13-connected-devices 14-appearance 14b-widgets 15-retention 15b-privacy \
+    06-today 06-today-dark 07-week 08-insights 09-dataflow 10-activity 10b-timeline 11-app-details \
+    12-settings 12-settings-dark 13-connected-devices 13-connected-devices-dark \
+    14-appearance 14b-widgets 15-retention 15b-privacy \
     15c-export-import 16-wellbeing 17-app-limits 18-focus 19-wrapped 20-wrapped-time \
     21-wrapped-summary 22-wrapped-landscape; do
     if [[ ! -s evidence/screens/$page.png ]]; then

@@ -166,7 +166,12 @@ class JourneysTest {
     private fun openActivity() {
         tab(TODAY)
         ui.onNodeWithTag("tab-$APPS").assertDoesNotExist()
-        find(hasScrollToIndexAction()).performScrollToNode(hasText("All apps") and hasClickAction())
+        // Top apps lives in the first report item, which can be taller than
+        // a small screen. Scroll that item into composition and let tap()
+        // bring its button into the viewport with bounded scrolls.
+        find(hasScrollToIndexAction())
+        scrollActivityTo(0)
+        if (!exists(hasText("All apps") and hasClickAction())) scrollActivityTo(1)
         tap("All apps")
         find(hasContentDescription("Back"))
         show("Activity")
@@ -476,8 +481,10 @@ class JourneysTest {
         show("Your records")
         // A new widget intent must discard the previous Settings origin.
         ui.activityRule.scenario.onActivity { activity ->
-            activity.startActivity(Intent(activity, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            // ActivityScenario identifies its activity by the launch filter
+            // even after onNewIntent. Preserve it while delivering a new route.
+            activity.startActivity(Intent(activity.intent)
+                .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .putExtra("page", WidgetKind.Apps.page).putExtra("fromWidget", WidgetKind.Apps.name))
         }
         find(hasContentDescription("Back"))
@@ -716,6 +723,18 @@ class JourneysTest {
         icon("Back to settings")
     }
 
+    private fun captureDark(name: String) {
+        val previous = app.prefs.getString("theme", null)
+        try {
+            ui.runOnIdle { app.prefs.edit().putString("theme", "dark").apply() }
+            ui.mainClock.advanceTimeByFrame()
+            capture("$name-dark")
+        } finally {
+            ui.runOnIdle { app.prefs.edit().putString("theme", previous).apply() }
+            ui.mainClock.advanceTimeByFrame()
+        }
+    }
+
     @Test fun syntheticScreenshots() {
         reset(onboarding = true)
         try {
@@ -736,6 +755,7 @@ class JourneysTest {
             show("Screen time")
             show("Field Notes")
             capture("06-today")
+            captureDark("06-today")
             // Switch while both the current and comparison ranges have
             // history. Verify the chart and ranked apps on each pass.
             repeat(3) { turn ->
@@ -772,8 +792,10 @@ class JourneysTest {
             tab("Settings")
             show("Search settings")
             capture("12-settings")
+            captureDark("12-settings")
             openConnect("Connected devices")
             capture("13-connected-devices")
+            captureDark("13-connected-devices")
             backFromConnect()
             captureSection("Appearance", "AMOLED", "14-appearance")
             withWidgetTestState(kotlinx.coroutines.flow.MutableStateFlow(app.state.value)) {
