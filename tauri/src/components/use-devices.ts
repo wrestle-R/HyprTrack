@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { connectRequest } from "../lib/connect-request"
 
 export type Mode = "off" | "local" | "direct" | "tailscale"
 type Peer = { id: string; name: string }
@@ -19,11 +19,7 @@ const message = (reason: unknown) => typeof reason === "string" && reason.length
   ? reason : "Can’t reach phone sharing. Check your connection and try again."
 
 function request<T>(payload: Action | { op: "status"; revision: number }, signal?: AbortSignal) {
-  const requestId = crypto.randomUUID()
-  const cancel = () => { void invoke("connect_cancel", { requestId }).catch(() => {}) }
-  signal?.addEventListener("abort", cancel, { once: true })
-  return invoke<T>("connect_manage", { requestId, payload })
-    .finally(() => signal?.removeEventListener("abort", cancel))
+  return connectRequest<T>("connect_manage", payload, signal)
 }
 
 // A single status request sleeps in the desktop process until a change or

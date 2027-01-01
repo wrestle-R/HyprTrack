@@ -6,6 +6,8 @@ use tauri_plugin_opener::OpenerExt;
 
 const START: &str = "Couldn’t start phone sharing. Reopen HyprTrack and try again.";
 const STORE: &str = "Unlock your system keyring and check free disk space, then try again.";
+// Matches storageExit in connect/main.go. Never forward stderr to the webview.
+const STORAGE_EXIT: i32 = 21;
 const NETWORK: &str =
     "Waiting for a network. Check Wi-Fi and any firewall prompts, then try again.";
 
@@ -94,13 +96,26 @@ impl Connect {
         let mut child = command(login)?.spawn().map_err(|_| START)?;
         // A running service outlives the window. Reap it if the app stays
         // in the tray, including when another instance won the startup lock.
+        let (exited, status) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = child.wait();
+            if let Ok(result) = child.wait() {
+                let _ = exited.send(result);
+            }
         });
         for _ in 0..80 {
             tokio::time::sleep(Duration::from_millis(75)).await;
             if let Some(instance) = discover(dir, true) {
                 return Ok(instance);
+            }
+            if let Ok(result) = status.try_recv() {
+                if result.code() == Some(STORAGE_EXIT) {
+                    return Err(STORE);
+                }
+                if !result.success() {
+                    return Err(START);
+                }
+                // A clean exit can mean another instance won the lock and
+                // will publish its port shortly.
             }
         }
         Err(START)

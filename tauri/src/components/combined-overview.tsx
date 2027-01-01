@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { connectRequest } from "../lib/connect-request"
 import { fetchReport, today, type Pages, type ReportPayload } from "../../../connect/web/data.js"
 import { renderCombined } from "../../../connect/web/combined.js"
 import { loadingReport, renderPhone } from "../../../connect/web/report.js"
@@ -12,18 +12,8 @@ type Status = { mode: string; revision: number; devices: Phone[] }
 type Payload = ReportPayload | { op: "status"; revision: number }
 type Scope = { id: string; both: boolean }
 
-async function read<T>(payload: Payload, signal: AbortSignal) {
-  signal.throwIfAborted()
-  const requestId = crypto.randomUUID()
-  const cancel = () => { void invoke("connect_cancel", { requestId }).catch(() => {}) }
-  signal.addEventListener("abort", cancel, { once: true })
-  try {
-    const response = await invoke<T>("connect_read", { payload, requestId })
-    signal.throwIfAborted()
-    return response
-  } finally {
-    signal.removeEventListener("abort", cancel)
-  }
+function read<T>(payload: Payload, signal: AbortSignal) {
+  return connectRequest<T>("connect_read", payload, signal)
 }
 
 // A long-lived status read wakes on a pairing change. An unconfigured or

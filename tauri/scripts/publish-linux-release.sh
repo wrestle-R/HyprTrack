@@ -40,7 +40,14 @@ import fs from 'node:fs'
 const version = process.env.RELEASE_TAG.slice(1)
 const entry = JSON.parse(fs.readFileSync('src/lib/releases.json', 'utf8')).find(r => r.version === version)
 if (!entry) throw Error('Missing release notes')
-fs.writeFileSync(process.env.RELEASE_NOTES, [entry.title, '', `Release date · ${entry.date}`, '', ...entry.highlights.map(s => `- ${s}`), '', 'Linux network capture needs the one-time NetHogs setup described in the README. Signed in-app updates are available for AppImage installations.', ''].join('\n'))
+fs.writeFileSync(process.env.RELEASE_NOTES, [
+  entry.title, '', `Release date · ${entry.date}`, '',
+  ...entry.highlights.map(s => `- ${s}`), '',
+  '## Get started', '',
+  'The Linux AppImage, DEB and RPM include phone pairing. Sharing is off until you enable it. Paired phones can read reports while the computer is awake, including when the screen is locked. [How pairing works](https://gethyprtrack.vercel.app/docs/connect)', '',
+  'AppImage installations support signed in-app updates. To identify apps in Linux Dataflow, follow the [one-time NetHogs setup](https://github.com/wrestle-R/HyprTrack/blob/main/collector/LINUX.md#optional-network-capture).', '',
+  '[Linux install guide](https://gethyprtrack.vercel.app/docs/start) · [Android, Mac and Windows downloads](https://gethyprtrack.vercel.app/releases)', '',
+].join('\n'))
 JS
 
 node scripts/release-assets.mjs "$tag" "$notes" "${assets[@]}"

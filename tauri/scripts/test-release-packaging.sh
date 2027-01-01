@@ -2,7 +2,21 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
 node --test "$ROOT_DIR/scripts/release-assets.check.mjs"
+# Catch API and Rust mismatches before a runner starts bundling or signing.
+node --input-type=module <<'CHECK'
+import fs from 'node:fs'
+import assert from 'node:assert/strict'
+const npm = JSON.parse(fs.readFileSync("package-lock.json", "utf8")).packages
+const cargo = fs.readFileSync("src-tauri/Cargo.lock", "utf8")
+for (const [js, rust] of [["api", "tauri"], ["plugin-opener", "tauri-plugin-opener"]]) {
+  const version = npm["node_modules/@tauri-apps/" + js]?.version
+  const locked = cargo.split("[[package]]").find(block => block.trimStart().startsWith('name = "' + rust + '"'))
+  const minor = locked?.match(/version = "(\d+\.\d+)\./)?.[1]
+  assert.ok(minor && version?.startsWith(minor + "."), "Update @tauri-apps/" + js + " to match " + rust + " " + minor)
+}
+CHECK
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 VERSION="$(node -e 'const fs=require("fs"); console.log(JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json","utf8")).version)')"

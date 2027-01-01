@@ -155,3 +155,25 @@ func TestNoFirstRunService(t *testing.T) {
 		t.Fatal("created state during disabled startup")
 	}
 }
+
+func TestIntegratedStorageFailureIsRetryable(t *testing.T) {
+	if !integrated {
+		t.Skip("the browser edition reports errors through its setup page")
+	}
+	dir := t.TempDir()
+	// A non-regular pending entry exercises the failed load path without
+	// accessing the runner's keyring or using an actual user's settings.
+	pending := filepath.Join(dir, "devices.enc.pending")
+	if err := os.Mkdir(pending, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // Avoid blocking if a regression starts serving with no identity.
+	if err := serve(ctx, dir, nil, false); !errors.Is(err, errStorage) {
+		t.Fatalf("wanted a startup failure that Devices can retry, got %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || !entries[0].IsDir() || entries[0].Name() != filepath.Base(pending) {
+		t.Fatal("changed settings after a failed load")
+	}
+}

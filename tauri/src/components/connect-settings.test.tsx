@@ -44,7 +44,19 @@ function setup(mode: Mode = "off", devices: Phone[] = []) {
   return { view, change, event, state, unmount }
 }
 
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it("opens Devices on webviews without randomUUID and assigns a fresh ID to each request", async () => {
+  vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) })
+  setup()
+  fireEvent.click(await screen.findByRole("button", {name:"Pair a phone"}))
+  await screen.findByRole("img")
+  const ids = invoke.mock.calls.filter(([name]) => name === "connect_manage")
+    .map(([, args]) => args.requestId)
+  expect(ids.length).toBeGreaterThanOrEqual(3)
+  expect(new Set(ids).size).toEqual(ids.length)
+  expect(ids.every(id => id.length > 0 && id.length <= 128)).toBe(true)
+})
 
 it("uses local sharing on the first explicit click, confirms the incoming phone and opens its report", async () => {
   const user = userEvent.setup()

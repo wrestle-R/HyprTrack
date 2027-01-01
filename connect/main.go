@@ -29,10 +29,16 @@ const usage = "Usage: hyprtrack-connect [open | serve | enable-login | disable-l
 
 var errStart = errors.New("Cannot start HyprTrack Connect. Check your installation and private settings directory.")
 
+// The desktop maps this exit code to a keyring prompt without reading stderr.
+const storageExit = 21
+
 func main() {
 	log.SetOutput(io.Discard)
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if integrated && errors.Is(err, errStorage) {
+			os.Exit(storageExit)
+		}
 		os.Exit(1)
 	}
 }
@@ -178,8 +184,14 @@ func (d *dashboard) inactive() bool {
 func serve(ctx context.Context, dir string, login loginEntry, atLogin bool) error {
 	v := &vault{path: filepath.Join(dir, "devices.enc"), keys: systemKeys{}}
 	data, loadErr := v.load()
-	if atLogin && (loadErr != nil || len(data) == 0) {
+	// The native Devices panel can retry by launching a fresh process. A
+	// listener started with a failed vault would keep returning the old
+	// error even after the user unlocked their keyring.
+	if loadErr != nil && (integrated || atLogin) {
 		return loadErr
+	}
+	if atLogin && len(data) == 0 {
+		return nil
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

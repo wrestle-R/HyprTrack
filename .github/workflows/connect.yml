@@ -43,6 +43,7 @@ jobs:
           tags=mesh,direct,ts_omit_logtail,ts_omit_netlog,ts_omit_cachenetmap,ts_omit_portmapper
           go vet -tags "$tags" ./...
           go test -count=1 -tags "$tags" ./...
+          go test -count=1 -tags "integrated,$tags" -run 'TestIntegrated|TestNoFirstRunService' .
           bash build.sh
       - if: runner.os == 'Linux'
         run: python3 tests/cli-smoke.py dist/linux-amd64/hyprtrack-connect
