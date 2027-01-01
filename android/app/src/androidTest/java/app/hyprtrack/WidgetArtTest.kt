@@ -82,6 +82,20 @@ class WidgetArtTest {
         assertEquals("2 of 7 days recorded", sparse.footer)
     }
 
+    @Test fun midnightClearsThePreviousDaysDetailsUntilRefresh() {
+        val midnight = date.plusDays(1).start(ZoneId.systemDefault())
+        val before = settings.copy(now = midnight - 1)
+        val nextDay = settings.copy(now = midnight)
+        assertTrue(readWidget(Apps, state, before).apps.isNotEmpty())
+        for (kind in listOf(Screen, Goal, Apps, Week, Pickups, Network)) {
+            val reading = readWidget(kind, state, nextDay)
+            assertEquals("Refresh", reading.value)
+            assertTrue(reading.notice)
+            assertTrue(reading.apps.isEmpty() && reading.bins.isEmpty() && reading.stamp.isEmpty())
+            assertEquals(TODAY, reading.open)
+        }
+    }
+
     @Test fun networkCombinesBothDirectionsAndUsesItsOwnTimestamp() {
         val data = readWidget(Network, state, settings)
         assertEquals(formatBytes(1_200_000_000), data.value)

@@ -20,10 +20,12 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.util.SizeF
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.RemoteViews
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -35,12 +37,15 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneOffset
+import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 class WidgetHostTest {
-    @get:Rule val ui = createEmptyComposeRule()
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     private val inst = InstrumentationRegistry.getInstrumentation()
     private val app get() = inst.targetContext.tracker
     private val manager get() = AppWidgetManager.getInstance(app)
@@ -193,6 +198,21 @@ class WidgetHostTest {
     }
 
     @Test fun twoCopiesKeepTheirLooksAcrossEditsResizeRefreshAndLock() {
+        // The fixture should stay on one date even if CI runs across midnight.
+        // Use a fixed offset in this test process only. WidgetArtTest checks
+        // the real date change separately.
+        val zone = TimeZone.getDefault()
+        try {
+            val offset = ZoneOffset.ofHours(12 - LocalTime.now(ZoneOffset.UTC).hour)
+            TimeZone.setDefault(TimeZone.getTimeZone(offset))
+            readings.value = sample(17)
+            exerciseLauncher()
+        } finally {
+            TimeZone.setDefault(zone)
+        }
+    }
+
+    private fun exerciseLauncher() {
         val previous = app.state.value
         val allowed = app.hasUsageAccess()
         val provider = kind.component(app)
@@ -230,11 +250,32 @@ class WidgetHostTest {
             withWidgetTestState(readings) {
                 host.withCopy { first ->
                     host.withCopy { second ->
-                        ui.runOnUiThread { host.startListening() }
+                        // Keep a foreground launcher behind the real configuration
+                        // activity. An unattached host can leave this process in
+                        // the background until after the placements are deleted.
+                        val activity = ui.activity
+                        val container = ui.runOnUiThread {
+                            val panel = LinearLayout(activity).apply {
+                                orientation = LinearLayout.VERTICAL
+                                val scale = resources.displayMetrics.density
+                                for (view in listOf(first, second)) {
+                                    addView(view, (272 * scale).toInt(), (120 * scale).toInt())
+                                }
+                            }
+                            activity.setContentView(panel)
+                            host.startListening()
+                            panel
+                        }
                         try {
+                            ui.waitUntil(10_000) {
+                                ui.runOnUiThread { first.isShown && second.isShown && container.hasWindowFocus() }
+                            }
                             exerciseCopies(first, second)
                         } finally {
-                            ui.runOnUiThread { host.stopListening() }
+                            ui.runOnUiThread {
+                                host.stopListening()
+                                container.removeAllViews()
+                            }
                         }
                     }
                 }
@@ -257,8 +298,9 @@ class WidgetHostTest {
             app.saveWidgetLook(kind, one, light)
             assertEquals(WidgetLook(), app.widgetLook(two))
         }
-        configure(two, save = true)
         val wide = first.face(272, 120, light, 17)
+        configure(two, save = true)
+        assertTrue(wide.sameAs(first.face(272, 120, light, 17)))
         val simple = second.face(272, 120, dark, 17)
         assertFalse(wide.sameAs(simple))
         configure(two, save = false)
@@ -302,11 +344,18 @@ class WidgetHostTest {
         Log.i("HTMetrics", "widget_restore_cycles=3")
         Log.i("HTMetrics", "widget_republished=2")
 
-        manager.updateAppWidgetOptions(one, options(120, 120))
+        fun resize(height: Int, locked: Boolean = false) {
+            ui.runOnUiThread {
+                val scale = first.resources.displayMetrics.density
+                first.layoutParams = LinearLayout.LayoutParams((120 * scale).toInt(), (height * scale).toInt())
+            }
+            manager.updateAppWidgetOptions(one, options(120, height, locked))
+        }
+        resize(120)
         first.face(120, 120, light, 17)
-        manager.updateAppWidgetOptions(one, options(120, 240))
+        resize(240)
         val tall = first.face(120, 240, light, 17)
-        manager.updateAppWidgetOptions(one, options(120, 240, locked = true))
+        resize(240, locked = true)
         val hidden = first.face(120, 240, light, null)
         assertFalse(tall.sameAs(hidden))
 
@@ -336,7 +385,7 @@ class WidgetHostTest {
             assertTrue(updated.sameAs(second.face(272, 120, dark, 23)))
             Log.i("HTMetrics", "widget_provider_reset=2 hidden=1")
         }
-        manager.updateAppWidgetOptions(one, options(120, 240))
+        resize(240)
         assertFalse(tall.sameAs(first.face(120, 240, light, 23)))
     }
 }
