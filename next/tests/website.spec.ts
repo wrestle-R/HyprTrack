@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { INSTALL, MAC_INSTALL, WINDOWS_INSTALL } from "../lib/site";
+import { ANDROID_SHA256, ANDROID_VERSION, CONNECT_FILES, CONNECT_VERSION, INSTALL, MAC_INSTALL, WINDOWS_INSTALL } from "../lib/site";
 
-const chapters = ["start","collector","appearance","mappings","shortcuts","updating","privacy","performance","mac","windows","troubleshooting"];
+const chapters = ["start","collector","appearance","mappings","shortcuts","updating","privacy","performance","mac","windows","android","connect","troubleshooting"];
 
 test("home and every handbook chapter render without browser errors", async ({page}) => {
   const errors:string[] = [];
@@ -28,7 +28,7 @@ test("home and every handbook chapter render without browser errors", async ({pa
 test("responsive layouts keep the page and major text inside the viewport",async({page}) => {
   for (const width of [320,360,480,640,768,1024,1280,1440,1920]) {
     await page.setViewportSize({width,height:900});
-    for (const path of ["/","/docs/updating","/docs/collector","/docs/mac","/docs/windows","/releases"]) {
+    for (const path of ["/","/docs/updating","/docs/collector","/docs/mac","/docs/windows","/docs/android","/docs/connect","/releases"]) {
       await page.goto(path);
       await page.evaluate(() => document.fonts.ready);
       expect(await page.evaluate(() => document.documentElement.scrollWidth),`${path} at ${width}px`).toBeLessThanOrEqual(width + 1);
@@ -44,6 +44,20 @@ test("the day instrument responds to keyboard input",async({page}) => {
   const slider=page.getByRole("slider",{name:/Drag through a day/});
   await expect(page.locator(".dial-time")).toHaveText("08:42");
   await expect(page.locator(".dial-app")).toHaveText("Sleep");
+  const pointer = page.locator(".dial-pointer circle");
+  const live = await pointer.getAttribute("cx");
+  await slider.press("Home");
+  await expect(slider).toHaveAttribute("aria-valuetext",/^00:00 IST, VS Code/);
+  await expect(page.locator(".dial-time")).toHaveText("00:00");
+  await expect(pointer).toHaveAttribute("cx","260");
+  await slider.press("End");
+  await expect(page.locator(".dial-time")).toHaveText("23:59");
+  await expect(pointer).not.toHaveAttribute("cx","260");
+  await slider.press("ArrowLeft");
+  await expect(page.locator(".dial-time")).toHaveText("23:58");
+  await page.getByRole("button",{name:"Back to now"}).press("Enter");
+  await expect(slider).toBeFocused();
+  await expect(pointer).toHaveAttribute("cx",live!);
   await slider.fill("90");
   await expect(page.locator(".dial-app")).toHaveText("Sleep");
   await slider.fill("599");
@@ -154,11 +168,17 @@ test("unknown chapters return a useful 404 and metadata routes work",async({page
   const response = await page.goto("/docs/missing-chapter");
   expect(response?.status()).toBe(404);
   await expect(page.getByRole("heading",{name:/This moment got away/})).toBeVisible();
+  await expect(page.getByRole("article")).toHaveCount(0);
+  await page.getByRole("link",{name:"Open the handbook"}).click();
+  await expect(page).toHaveURL(/\/docs\/start$/);
+  await page.goto("/no-such-page");
+  await page.getByRole("link",{name:"Back to the day"}).click();
+  await expect(page.locator("#hero-title")).toBeVisible();
   for (const path of ["/sitemap.xml","/robots.txt","/icon.svg","/opengraph-image"]) expect((await request.get(path)).status(),path).toBe(200);
 });
 
 test("key pages and both appearances pass automated accessibility checks",async({page}) => {
-  for (const path of ["/","/docs/start","/docs/shortcuts","/docs/mac","/docs/windows","/releases"]) {
+  for (const path of ["/","/docs/start","/docs/shortcuts","/docs/mac","/docs/windows","/docs/android","/docs/connect","/releases"]) {
     await page.goto(path);
     const results = await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa"]).analyze();
     expect(results.violations.map(v => ({id:v.id,nodes:v.nodes.map(n => n.target)})),path).toEqual([]);
@@ -268,7 +288,11 @@ test("the original landing layout leads with the day dial and explains platform 
   await expect(hero.getByRole("heading",{level:1})).toHaveAccessibleName("Time leaves a trace.");
   await expect(hero.getByRole("slider",{name:/Drag through a day/})).toBeVisible();
   await expect(hero.locator("em")).toHaveText("trace.");
-  await expect(page.getByRole("group",{name:"Choose your operating system"}).getByRole("button")).toHaveText(["Linux","macOS","Windows"]);
+  await expect(hero.getByRole("link")).toHaveText(["Get HyprTrack","Try the demo","Features"]);
+  await expect(hero.getByRole("link",{name:"Try the demo"})).toHaveAttribute("href","/demo");
+  await expect(hero.getByRole("link",{name:"Features"})).toHaveAttribute("href","#features");
+  await expect(hero.getByRole("slider")).toHaveAccessibleDescription("Illustrative data");
+  await expect(page.getByRole("group",{name:"Choose your operating system"}).getByRole("button")).toHaveText(["Linux","macOS","Windows","Android"]);
   await expect(page.locator(".product-chrome")).toContainText("v2.4.1");
 });
 
@@ -344,7 +368,9 @@ for (const [os, platform, ua, touches] of [
     ["macOS", "MacIntel", "Macintosh; Intel Mac OS X", 0],
     ["Linux", "Linux x86_64", "X11; Linux x86_64", 0],
     ["", "MacIntel", "Macintosh", 5],
-    ["", "Linux armv8l", "Android; Mobile", 1],
+    ["Android", "Linux armv8l", "Android; Mobile", 1],
+    ["Android", "Linux aarch64", "Android; Tablet", 5],
+    ["", "Linux aarch64", "X11; Linux aarch64", 0],
   ] as const) {
   test(`Quick Start selects ${platform} (touch points ${touches}) and supports switching`, async ({page}) => {
     await page.addInitScript(([id, agent, count]) => {
@@ -361,6 +387,8 @@ for (const [os, platform, ua, touches] of [
     if (os) await expect(panel.getByRole("button", {name:os, exact:true})).toHaveAttribute("aria-pressed", "true");
     await expect(panel.locator("code")).toHaveCount(os === "Linux" || os === "macOS" ? 1 : 0);
     await expect(panel.locator('a[href="/windows"]')).toHaveCount(os === "Windows" ? 1 : 0);
+    await expect(panel.locator('a[href="/android"]')).toHaveCount(os === "Android" ? 1 : 0);
+    await expect(panel.getByRole("link",{name:"Pair your devices"})).toHaveAttribute("href","/docs/connect");
     await panel.getByRole("button",{name:"macOS"}).click();
     await expect(panel.locator("code")).toHaveText(MAC_INSTALL);
     await expect(panel.locator('a[href="/windows"]')).toHaveCount(0);
@@ -372,4 +400,304 @@ test("notification feed only advertises the versions linked from Releases", asyn
   const response = await request.get("/updates.json");
   expect(response.ok()).toBeTruthy();
   expect(await response.json()).toEqual({ linux: VERSION, macos: MAC_VERSION, windows: WINDOWS_VERSION });
+});
+
+test("the navigation follows the menu trigger and stays in flow", async ({page}) => {
+  await page.emulateMedia({reducedMotion:"reduce"});
+  const header = page.getByRole("banner");
+  const menu = header.getByRole("navigation", {name:"Main navigation"});
+  const toggle = header.getByRole("button", {name:/menu/i});
+  for (const width of [320,390,680]) {
+    await page.setViewportSize({width,height:640});
+    await page.goto("/");
+    await expect(page.locator(".dial-time")).not.toHaveText("--:--");
+    await toggle.press("Enter");
+    await expect(menu).toBeVisible();
+    const links = menu.getByRole("link");
+    await expect(links).toHaveText(["Features","Docs","Releases","GitHub repository","Install"]);
+    expect(await menu.evaluate(el => el.getBoundingClientRect().bottom <= document.querySelector("main")!.getBoundingClientRect().top)).toBe(true);
+    for (let i=0; i<5; i++) {
+      await page.keyboard.press("Tab");
+      await expect(links.nth(i)).toBeFocused();
+      await expect(links.nth(i)).toBeInViewport();
+      await expect(links.nth(i)).toHaveCSS("outline-style","solid");
+    }
+    for (let i=3; i>=0; i--) {
+      await page.keyboard.press("Shift+Tab");
+      await expect(links.nth(i)).toBeFocused();
+    }
+    await page.keyboard.press("Shift+Tab");
+    await expect(toggle).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await expect(toggle).toBeFocused();
+    await expect(menu).toBeHidden();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link",{name:"Get HyprTrack"})).toBeFocused();
+    await toggle.press("Space");
+    await links.last().press("Tab");
+    await expect(menu).toBeHidden();
+    await expect(page.getByRole("link",{name:"Get HyprTrack"})).toBeFocused();
+    await toggle.press("Enter");
+    await menu.getByRole("link",{name:"Install"}).press("Enter");
+    await expect(page).toHaveURL(/#download$/);
+    await expect(menu).toBeHidden();
+    await expect(page.getByRole("group",{name:"Choose your operating system"})).toBeInViewport();
+  }
+  for (const width of [681,768]) {
+    await page.setViewportSize({width,height:720});
+    await page.goto("/releases");
+    await expect(toggle).toBeHidden();
+    await expect(menu.getByRole("link")).toHaveText(["Features","Docs","Releases","GitHub repository"]);
+    await expect(menu.getByRole("link",{name:"Releases"})).toHaveAttribute("aria-current","page");
+    await expect(header.getByRole("link",{name:"Install"})).toBeVisible();
+    expect(await header.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+});
+
+test("the two-line headline, dial and sample note fit the phone gutters",async({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-31T22:15:00Z"));
+  await page.emulateMedia({reducedMotion:"reduce"});
+  for (const width of [320,360,375,390,412]) {
+    await page.setViewportSize({width,height:844});
+    await page.goto("/");
+    await page.evaluate(() => document.fonts.ready);
+    const slider = page.getByRole("slider");
+    await expect(page.locator(".dial-time")).not.toHaveText("--:--");
+    const trackTop = await slider.evaluate(el => el.getBoundingClientRect().top + scrollY);
+    await slider.press("Home");
+    await expect(page.getByRole("button",{name:"Back to now"})).toBeVisible();
+    expect(await slider.evaluate(el => el.getBoundingClientRect().top + scrollY)).toBeCloseTo(trackTop,0);
+    const geometry = await page.locator(".hero").evaluate(hero => {
+      const shell = hero.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(hero.querySelector("h1")!.firstChild!);
+      const line = range.getBoundingClientRect();
+      const dial = hero.querySelector(".day-dial")!.getBoundingClientRect();
+      const note = hero.querySelector(".scrubber-caption .mono")!;
+      const inside = Array.from(hero.querySelectorAll(".hero-copy,.dial-hour,.scrubber-caption > *")).every(n => {
+        const rect = n.getBoundingClientRect();
+        return rect.left >= shell.left - 1 && rect.right <= shell.right + 1;
+      });
+      return {lines:range.getClientRects().length, overrun:line.right-shell.right,
+        center:Math.abs(dial.left+dial.width/2-shell.left-shell.width/2), inside,
+        noteLines:note.getBoundingClientRect().height/parseFloat(getComputedStyle(note).lineHeight)};
+    });
+    expect(geometry.lines).toBe(1);
+    expect(Math.abs(geometry.overrun), width+"px").toBeLessThanOrEqual(1);
+    expect(geometry.center).toBeLessThanOrEqual(1);
+    expect(geometry.inside).toBe(true);
+    expect(geometry.noteLines).toBeLessThanOrEqual(1.05);
+  }
+});
+
+test("all previews enlarge in the selected theme and return focus",async({page}) => {
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.goto("/");
+  const panel = page.getByRole("tabpanel");
+  const expand = page.getByRole("button",{name:"View full size"});
+  const dialog = page.getByRole("dialog");
+  const first = page.getByRole("tab",{name:/The big picture/});
+  await expect(page.getByRole("link",{name:"Try the interactive demo"})).toHaveAttribute("href","/demo");
+  await expect(panel.getByRole("img")).toHaveAttribute("alt",/Your screen time.*internet usage/);
+  const height = await panel.evaluate(el => el.getBoundingClientRect().height);
+  for (const theme of ["light","dark"]) {
+    if (theme === "dark") await page.getByRole("button",{name:"Switch to dark mode"}).click();
+    await first.press("Home");
+    for (const title of ["Overview","Settings","Pomodoro"]) {
+      if (title !== "Overview") await page.keyboard.press("ArrowRight");
+      await expect(panel).toContainText(title);
+      expect(await panel.evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(height,0);
+      const thumbnail = panel.getByRole("img");
+      await expect(thumbnail).toHaveAttribute("alt",new RegExp("HyprTrack "+theme));
+      await page.keyboard.press("Tab");
+      await expect(expand).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(dialog).toHaveAccessibleName(new RegExp(title));
+      const full = dialog.getByRole("img");
+      await expect(full).toHaveAttribute("alt",(await thumbnail.getAttribute("alt"))!);
+      await expect.poll(() => full.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(1000);
+      expect(await full.evaluate(el => (el as HTMLImageElement).naturalWidth === el.clientWidth)).toBe(true);
+      await expect(dialog.getByRole("button",{name:"Close"})).toBeInViewport();
+      if (title === "Overview") await dialog.getByRole("button",{name:"Close"}).press("Enter");
+      else await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(expand).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(page.getByRole("tab",{selected:true})).toBeFocused();
+    }
+  }
+});
+
+test("phone installers keep warnings, commands and related links in reading order",async({page,context}) => {
+  await context.grantPermissions(["clipboard-read","clipboard-write"]);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  const panel = page.locator("#download");
+  for (const width of [320,390]) {
+    await page.setViewportSize({width,height:844});
+    await page.goto("/#download");
+    await page.evaluate(() => document.fonts.ready);
+    const gap = await page.locator(".feature-notes").evaluate(el =>
+      document.querySelector(".install-copy")!.getBoundingClientRect().top - el.getBoundingClientRect().bottom);
+    expect(gap).toBeGreaterThanOrEqual(56);
+    expect(gap).toBeLessThanOrEqual(72);
+    for (const platform of ["Linux","macOS","Windows","Android"]) {
+      const option = panel.getByRole("button",{name:platform,exact:true});
+      await option.click();
+      await expect(option).toHaveAttribute("aria-pressed","true");
+      await expect(panel.getByRole("button",{pressed:true})).toHaveCount(1);
+      expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(await panel.locator(".platform-content p").evaluate(el =>
+        el.getBoundingClientRect().bottom <= el.nextElementSibling!.getBoundingClientRect().top)).toBe(true);
+      if (platform === "Android" || platform === "Windows") {
+        await expect(panel.getByRole("button",{name:/Copy/})).toHaveCount(0);
+        await expect(panel.locator(".install-file a")).toHaveAttribute("href",platform === "Android" ? "/android" : "/windows");
+        continue;
+      }
+      const expected = platform === "Linux" ? INSTALL : MAC_INSTALL;
+      const command = panel.locator("pre");
+      await expect(command).toHaveText(expected);
+      expect(await command.evaluate(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el.querySelector("code")!);
+        return range.getClientRects().length;
+      })).toBe(1);
+      await command.press("ArrowRight");
+      await expect.poll(() => command.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+      const copy = panel.getByRole("button",{name:/Copy/});
+      await expect(copy).toBeInViewport({ratio:1});
+      await copy.press("Enter");
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
+    }
+  }
+  const links = page.getByRole("contentinfo").getByRole("link");
+  await expect(links).toHaveText(["HyprTrack.","Docs","Your data","Releases","GitHub","MIT License"]);
+  await links.first().focus();
+  for (let i=1;i<6;i++) {
+    await page.keyboard.press("Tab");
+    await expect(links.nth(i)).toBeFocused();
+  }
+});
+
+test("Android links reach matching signed release assets, setup and pairing", async ({page,request}) => {
+  await page.goto("/");
+  await page.getByRole("button",{name:"Android",exact:true}).click();
+  const install = page.locator("#download");
+  await expect(install).toContainText("Android 10");
+  await expect(install).toContainText("v"+ANDROID_VERSION);
+  await expect(install.getByRole("link",{name:"Download Android APK"})).toHaveAttribute("href","/android");
+  await expect(install.getByRole("link",{name:"APK checksum"})).toHaveAttribute("href","/androidsum");
+  await install.getByRole("link",{name:"Android setup"}).click();
+  await expect(page).toHaveURL(/\/docs\/android$/);
+  await expect(page.locator(".doc-facts")).toContainText("Android 10+");
+  await page.goto("/releases");
+  const android = page.getByRole("article",{name:"Android v"+ANDROID_VERSION});
+  await expect(android).toContainText("arm64-v8a, armeabi-v7a, x86_64");
+  for (const [name,path,suffix] of [["Android APK","/android","apk"],["APK checksum","/androidsum","apk.sha256"]]) {
+    await expect(android.getByRole("link",{name,exact:true})).toHaveAttribute("href",path);
+    const response = await request.get(path,{maxRedirects:0});
+    expect(response.status()).toBe(307);
+    expect(response.headers().location).toBe(`https://github.com/wrestle-R/HyprTrack/releases/download/android-v${ANDROID_VERSION}/HyprTrack-${ANDROID_VERSION}.${suffix}`);
+  }
+  if (ANDROID_SHA256) {
+    await expect(android.getByLabel("APK SHA-256 code")).toHaveText(/^[a-f0-9]{64}$/);
+    await expect(android.getByLabel("APK SHA-256 code")).toHaveText(ANDROID_SHA256);
+  } else await expect(android.locator("pre")).toHaveCount(0);
+  await android.getByRole("link",{name:/pair your devices/i}).click();
+  await expect(page).toHaveURL(/\/docs\/connect$/);
+  await expect(page.locator(".doc-facts")).toContainText("Connect v");
+});
+
+test("Connect keeps signed app downloads separate from its four companion packages", async ({page, request}) => {
+  await page.goto("/docs/connect");
+  const assets = page.getByRole("navigation", { name: "Desktop companion downloads" });
+  await expect(assets.getByRole("link")).toHaveCount(5);
+  for (const item of CONNECT_FILES) {
+    await expect(assets.getByRole("link", { name: item.label, exact: true })).toHaveAttribute("href", item.path);
+    const response = await request.get(item.path, { maxRedirects: 0 });
+    expect(response.status()).toBe(307);
+    expect(response.headers().location).toBe(`https://github.com/wrestle-R/HyprTrack/releases/download/connect-v${CONNECT_VERSION}/${item.file}`);
+  }
+  await expect(page.locator("#method")).toContainText(/Off[\s\S]*Local network only[\s\S]*Embedded Tailscale[\s\S]*Direct internet/);
+  await expect(page.locator("#pair")).toContainText("Scan desktop QR code");
+});
+
+test("platform jumps reach version headings and the long archive row keeps focus",async({page}) => {
+  await page.emulateMedia({reducedMotion:"reduce"});
+  for (const width of [320,1440]) {
+    await page.setViewportSize({width,height:900});
+    await page.goto("/releases");
+    const jumps = page.getByRole("navigation",{name:"Jump to platform"});
+    for (const platform of ["Linux","macOS","Windows","Android"]) {
+      await jumps.getByRole("link",{name:platform}).press("Enter");
+      const article = page.getByRole("article",{name:new RegExp("^"+platform+" v")});
+      await expect(article.getByRole("heading",{level:2})).toBeInViewport({ratio:1});
+      await expect(article.getByRole("link",{name:/checksum/i})).toBeVisible();
+    }
+    const row = page.locator('details[id="v2.1.0"]');
+    const summary = row.locator("summary");
+    await summary.press("Enter");
+    await expect(row.locator(".release-notes")).toBeVisible();
+    await page.keyboard.press("Space");
+    await expect(row.locator(".release-notes")).toBeHidden();
+    await expect(summary).toBeFocused();
+  }
+});
+
+test("chapter search trims, resets, matches aliases and returns to the article",async({page},testInfo) => {
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.goto("/docs");
+  await expect(page).toHaveURL(/\/docs\/start$/);
+  const mobile = testInfo.project.name === "mobile";
+  const chaptersButton = page.getByRole("button",{name:/Chapters/});
+  if (mobile) await chaptersButton.click();
+  const search = page.getByRole("searchbox",{name:"Find a chapter"});
+  const nav = page.getByRole("navigation",{name:"Documentation chapters",exact:true});
+  await expect(search).toHaveAttribute("placeholder","Find a chapter");
+  await search.fill("  ");
+  await expect(nav.getByRole("link")).toHaveCount(chapters.length);
+  await search.fill("xyzzy");
+  await expect(nav.getByRole("link")).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("No matching chapter");
+  await search.press("Tab");
+  const clear = page.getByRole("button",{name:"Clear chapter search"});
+  await expect(clear).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+  await expect(nav.getByRole("link")).toHaveCount(chapters.length);
+  for (const [term,slug] of [["  BACKUP ","updating"],["autostart","collector"]]) {
+    await search.fill(term);
+    const result = nav.getByRole("link");
+    await expect(result).toHaveCount(1);
+    await expect(result).toHaveAttribute("href","/docs/"+slug);
+    await result.press("Enter");
+    await expect(page).toHaveURL(new RegExp("/docs/"+slug+"$"));
+    if (mobile) {
+      await expect(nav).toBeHidden();
+      const title = page.getByRole("heading",{level:1});
+      await expect(title).toBeFocused();
+      await expect(title).toBeInViewport({ratio:1});
+      await chaptersButton.click();
+    }
+    await expect(search).toHaveValue("");
+    await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href","/docs/"+slug);
+  }
+  await page.goto("/docs/mac#update");
+  await expect(page.locator("#update h2")).toBeInViewport({ratio:1});
+});
+
+test("all handbook links stay reachable on a short laptop screen",async({page}) => {
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.setViewportSize({width:1024,height:580});
+  await page.goto("/docs/start");
+  await page.getByRole("searchbox").focus();
+  const sidebar = page.getByRole("complementary");
+  const links = sidebar.getByRole("link");
+  await expect(links).toHaveCount(chapters.length+1);
+  for (const link of await links.all()) {
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+    await expect(link).toBeInViewport({ratio:1});
+  }
 });

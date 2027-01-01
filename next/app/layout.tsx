@@ -11,8 +11,8 @@ const serif = localFont({ src:"../public/fonts/instrument-serif-italic.woff2",we
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: { default:"HyprTrack · Screen time for every desktop", template:"%s · HyprTrack" },
-  description:"Track app usage, focus sessions and network traffic on Linux, Mac and Windows. Your history stays on your computer.",
+  title: { default:"HyprTrack · Screen time for every desktop and Android", template:"%s · HyprTrack" },
+  description:"Track app usage, focus sessions and network traffic on Linux, Mac, Windows and Android. Your history stays on your devices.",
   applicationName:"HyprTrack",
   openGraph:{type:"website",siteName:"HyprTrack",locale:"en_US"},
   twitter:{card:"summary_large_image"},

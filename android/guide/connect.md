@@ -4,8 +4,8 @@ Skip pairing during setup if you just want to track this phone. Nothing signs in
 
 ## Pair a computer
 
-1. Build the [desktop companion](../../connect/OPERATIONS.md) from the same HyprTrack checkout. The stable desktop installer does not include it yet. Run `hyprtrack-connect open` or open Connect from Settings on desktop builds with the integration.
-2. Choose **Local network only** and **Pair a phone**. Both devices need the same trusted private IPv4 network. A guest network or firewall can block this. Do not forward a port.
+1. Install HyprTrack Desktop, then [download the companion](https://gethyprtrack.vercel.app/docs/connect#download) for your computer. Check the archive against its checksum, extract it and [open Connect](../../connect/OPERATIONS.md#open-and-pair). It runs separately from the desktop dashboard.
+2. Choose **Local network only** in Connect and in **Settings → Connection preferences** on Android. Choose **Pair a phone** on your computer. Both devices need the same trusted private IPv4 network. A guest network or firewall can block this. Do not forward a port.
 3. On Android, open **Settings → Connected devices → Scan desktop QR code**. Allow camera access, verify the computer’s name and tap **Pair**. Check the phone name before approving it on your desktop. Every attempt needs a fresh code after two minutes or a rejection.
 4. Keep HyprTrack open on your phone. Choose the laptop above a report to see its activity, or tap **Combined** to see both devices. If several computers are online, choose one first, then tap **Phone +** and its name.
 
@@ -15,7 +15,7 @@ The desktop companion can run at login. The main dashboard can close. An approve
 
 On **Today**, the big number counts each minute once. If you used a laptop for 8 hours, a phone for 3 hours and both for 1 of those hours, the total is 10 hours. The smaller device totals still show all 8 and 3 hours. Tap a bar to see how much of that hour was phone only, both or desktop only. **Reset** brings back the full breakdown. Change the date range for a longer view. Connected reports cover up to 366 days at a time. For longer ranges, select **This phone** or compare one year at a time.
 
-**Insights** splits your time into **Together**, **Phone only** and **Desktop only**. Tap a bar or drag across the chart to read an hour or a day. Each app’s percentage refers to screen time on the device named beside it. If either device lacks the intervals needed to check overlap, you’ll see device totals without a combined estimate.
+**Insights** splits your time into **Phone only**, **Both** and **Desktop only**. Tap a bar or drag across the chart to read an hour or a day. Each app’s percentage refers to screen time on the device named beside it. If either device lacks the intervals needed to check overlap, you’ll see device totals without a combined estimate.
 
 With **Focus** enabled, select one day and open **Combined → Insights → Compare sessions**. The option appears for long desktop sessions when both devices have detail. It measures phone time during stretches of at least 15 minutes in one desktop app. Only stretches covered in full by phone history count. These are activity records. The desktop timer doesn’t share its history.
 

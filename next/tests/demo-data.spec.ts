@@ -107,6 +107,10 @@ test("paging, filters and custom mapping priority preserve overall coverage and 
 test("a higher focus threshold changes focus without changing tracked time or switches", () => {
   const low = report("get_insights", { focusThresholdMinutes: 15 });
   const high = report("get_insights", { focusThresholdMinutes: 60 });
+  const off = report("get_insights", { focusThresholdMinutes: null });
+  expect(off.focusQuality.focusedMinutes).toBe(0);
+  expect(off.comparisons.trackedMinutes).toEqual(low.comparisons.trackedMinutes);
+  expect(off.rhythm.every(hour => hour.focusedMinutes === 0)).toBe(true);
   expect(high.focusQuality.focusedMinutes).toBeLessThan(low.focusQuality.focusedMinutes);
   expect(high.focusQuality.contextSwitches).toBe(low.focusQuality.contextSwitches);
   expect(high.comparisons.trackedMinutes).toEqual(low.comparisons.trackedMinutes);
