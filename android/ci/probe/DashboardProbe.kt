@@ -87,11 +87,15 @@ class DashboardProbe {
             tab("Cancel").assertIsDisplayed().performClick()
             ui.onNodeWithText("Pair with $desktop?").assertDoesNotExist()
             check(Connect.state.value.mode == "off" && Connect.state.value.devices.isEmpty())
-            ready()
+            // Scanning or canceling must not create a local identity. The
+            // desktop pins the certificate saved only after explicit opt-in.
+            val storage = PairStorage(app.noBackupFilesDir)
+            check(!storage.exists())
             scan()
             check(monitor.hits == 2)
             tab("Enable local sharing and pair").assertIsDisplayed().performClick()
-            await("local network enabled") { Connect.state.value.mode == "local" }
+            await("local network enabled") { Connect.state.value.mode == "local" && storage.exists() }
+            ready()
             await("desktop confirmation", 55_000) {
                 present(hasText("Paired. Choose the desktop above your report.")) &&
                     Connect.state.value.devices.singleOrNull()?.online == true

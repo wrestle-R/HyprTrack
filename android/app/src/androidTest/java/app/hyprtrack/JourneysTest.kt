@@ -703,6 +703,19 @@ class JourneysTest {
         check(Connect.state.value.devices.isEmpty()) { "Evidence requires an unpaired emulator" }
         val root = ui.onRoot().captureCommittedImage().asAndroidBitmap()
         try {
+            if (name.endsWith("-dark")) {
+                // A different file hash alone could just mean a clock tick or
+                // a changed ripple. Check the rendered canvas on each screen.
+                var nearBlack = 0
+                for (row in 1..20) for (column in 1..20) {
+                    val pixel = root.getPixel(column * root.width / 21, row * root.height / 21)
+                    if (android.graphics.Color.alpha(pixel) == 255 &&
+                        android.graphics.Color.red(pixel) <= 12 &&
+                        android.graphics.Color.green(pixel) <= 12 &&
+                        android.graphics.Color.blue(pixel) <= 12) nearBlack++
+                }
+                check(nearBlack >= 20) { "$name did not paint the dark background" }
+            }
             val directory = File(inst.targetContext.filesDir, "evidence")
             check(directory.isDirectory || directory.mkdirs())
             val file = File(directory, "$name.png")
