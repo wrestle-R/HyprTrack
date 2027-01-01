@@ -134,6 +134,30 @@ import App from "./App"
 import { freshPomodoro, POMODORO_KEY } from "./lib/pomodoro"
 import { DEFAULT_PREFERENCES, PREFERENCES_KEY } from "./lib/preferences"
 
+// WebKit takes a snapshot before it runs the update. Even a skipped
+// transition can still call its update after another input has arrived.
+function deferThemeChanges() {
+  const original = Object.getOwnPropertyDescriptor(document, "startViewTransition")
+  const pending: (() => void)[] = []
+  Object.defineProperty(document, "startViewTransition", {
+    configurable: true,
+    value: (apply: () => void) => ({
+      skipTransition: vi.fn(),
+      finished: new Promise<void>((resolve) => {
+        pending.push(() => { apply(); resolve() })
+      }),
+    }),
+  })
+  onTestFinished(() => {
+    if (original) Object.defineProperty(document, "startViewTransition", original)
+    else Reflect.deleteProperty(document, "startViewTransition")
+  })
+  return async () => {
+    expect(pending.length).toBeGreaterThan(0)
+    await act(async () => { pending.splice(0).forEach(finish => finish()) })
+  }
+}
+
 describe("App", () => {
   beforeEach(() => {
     invokeMock.mockClear()
@@ -222,6 +246,30 @@ describe("App", () => {
     const saved = JSON.parse(localStorage.getItem(PREFERENCES_KEY)!)
     expect(saved).not.toHaveProperty("colorTheme")
     expect(saved).toMatchObject({ sidebarWidth: "wide", defaultRange: "30d", tableDensity: "compact" })
+  })
+
+  it.each(["shortcut", "button"])("counts both theme toggles by %s when the first frame is still pending", async (input) => {
+    const finish = deferThemeChanges()
+    render(<App />)
+    const button = await screen.findByLabelText("Use dark theme")
+    for (let i = 0; i < 2; i++) {
+      if (input === "shortcut") fireEvent.keyDown(window, { key: "t", ctrlKey: true, altKey: true })
+      else fireEvent.click(button)
+    }
+    await finish()
+    expect(screen.getByLabelText("Use dark theme")).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem(PREFERENCES_KEY)!)).toMatchObject({ theme: "light" })
+  })
+
+  it("keeps other settings changed during a pending theme transition", async () => {
+    const finish = deferThemeChanges()
+    render(<App />)
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }))
+    fireEvent.click(screen.getByRole("button", { name: "Dark" }))
+    fireEvent.click(screen.getByRole("button", { name: "Large" }))
+    await finish()
+    expect(screen.getByLabelText("Use light theme")).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem(PREFERENCES_KEY)!)).toMatchObject({ theme: "dark", fontSize: "large" })
   })
 
   it("keeps keyboard focus while resizing and preserves display mode without a palette picker", async () => {

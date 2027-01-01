@@ -99,6 +99,14 @@ const KEYBINDINGS_PAGE = {
   icon: KeyboardIcon,
 }
 
+function isDarkTheme(theme: DesktopPreferences["theme"]) {
+  return theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
+}
+
+function toggleTheme(current: DesktopPreferences): DesktopPreferences {
+  return { ...current, theme: isDarkTheme(current.theme) ? "light" : "dark" }
+}
+
 function useDesktopPreferences() {
   const preferences = React.useSyncExternalStore(
     subscribePreferences,
@@ -106,20 +114,25 @@ function useDesktopPreferences() {
     getServerPreferencesSnapshot
   )
 
+  // A view transition may defer its callback until the next frame. Keep
+  // subsequent inputs in order even if a skipped transition calls back late.
+  const pending = React.useRef<DesktopPreferences | null>(null)
   const updatePreferences = React.useCallback(
     (
       update:
         | Partial<DesktopPreferences>
         | ((current: DesktopPreferences) => DesktopPreferences)
     ) => {
-      const current = getPreferencesSnapshot()
+      const current = pending.current ?? getPreferencesSnapshot()
       const next =
         typeof update === "function"
           ? update(current)
           : { ...current, ...update, version: 4 as const }
+      pending.current = next
       const save = () => {
-        const dark = next.theme === "dark" || (next.theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
-        document.documentElement.classList.toggle("dark", dark)
+        if (pending.current !== next) return
+        pending.current = null
+        document.documentElement.classList.toggle("dark", isDarkTheme(next.theme))
         writePreferences(next)
       }
       if (next.theme !== current.theme) changeAppearance(save)
@@ -600,9 +613,7 @@ function App() {
           requestRefresh()
           return
         case "theme.toggle":
-          updatePreferences({
-            theme: resolvedTheme === "dark" ? "light" : "dark",
-          })
+          updatePreferences(toggleTheme)
           return
         case "autoRefresh.toggle":
           setAutoRefreshEnabled((enabled) => !enabled)
@@ -624,7 +635,7 @@ function App() {
           })
       }
     },
-    [requestRefresh, resolvedTheme, updatePreferences]
+    [requestRefresh, updatePreferences]
   )
 
   React.useEffect(() => {
@@ -765,11 +776,7 @@ function App() {
             {preferences.focusEnabled && <PomodoroTimer />}
             <ThemeIconToggle
               isDark={resolvedTheme === "dark"}
-              onToggle={() =>
-                updatePreferences({
-                  theme: resolvedTheme === "dark" ? "light" : "dark",
-                })
-              }
+              onToggle={() => updatePreferences(toggleTheme)}
             />
           </div>
         </header>
