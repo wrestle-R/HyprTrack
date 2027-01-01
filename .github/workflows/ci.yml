@@ -106,18 +106,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
-            patchelf rpm xvfb xauth xdotool dbus-x11
+            patchelf rpm libarchive-tools xvfb xauth xdotool dbus-x11
           npm ci
           npm run release:linux
       - name: Check the packaged service and run the AppImage
         run: |
           bundle=src-tauri/target/release/bundle
-          dpkg-deb -c "$bundle"/deb/*.deb > /tmp/deb-files
-          rpm -qpl "$bundle"/rpm/*.rpm > /tmp/rpm-files
-          for listing in /tmp/deb-files /tmp/rpm-files; do
-            grep '/usr/bin/hyprtrack-connect$' "$listing"
-            grep '/licenses/connect.txt$' "$listing"
-          done
+          bash scripts/check-linux-packages.sh "$bundle"
           bash scripts/smoke-linux.sh "$bundle"/appimage/*.AppImage
       - uses: actions/upload-artifact@v4
         with:

@@ -128,6 +128,10 @@ for layout in bar rail; do
     for size in 1x 2x; do
         test -s "evidence/navigation/$layout-$size.png" || failed=1
     done
+    if cmp -s "evidence/navigation/$layout-1x.png" "evidence/navigation/$layout-2x.png"; then
+        echo "The $layout did not respond to double text size" >&2
+        failed=1
+    fi
 done
 run_test CombinedDataflowTest || failed=1
 run_test ReportInteractionTest || failed=1
