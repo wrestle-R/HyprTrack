@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.6.1",
+    "date": "2027-01-01",
+    "title": "Fix a freeze when switching themes on Linux",
+    "highlights": [
+      "When graphics acceleration is off, switching between light and dark now uses a short fade so the dashboard stays responsive.",
+      "With reduced motion enabled, the theme changes immediately."
+    ]
+  },
+  {
     "version": "2.6.0",
     "date": "2027-01-01",
     "title": "Pair your phone from desktop Settings",
