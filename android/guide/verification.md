@@ -22,6 +22,60 @@ A forced refresh imports Android’s activity events and requests the available 
 
 The signed build measurements use process CPU ticks from the Android emulator and PSS from Android’s memory report. The launcher sample measures a quiet interval between jobs. It cannot estimate energy use over a day. A physical phone with a SIM and normal charging, sleep and manufacturer power settings is needed to measure real battery impact or to compare traffic with carrier totals.
 
+## Android 1.3.0
+
+[The build](https://github.com/wrestle-R/HyprTrack/actions/runs/53130191507) and [five more Android versions](https://github.com/wrestle-R/HyprTrack/actions/runs/53130771710) ran the same APKs from [`6e1eeb184`](https://github.com/wrestle-R/HyprTrack/commit/6e1eeb18421dd7836522d3b969d1f1d5cf115f7f). All 79 JVM tests passed. Each of nine emulators ran 100 instrumentation tests, including the four-tab navigation, Settings, app labels, deletion and cancellation, widgets, reboot, Doze and the optimized upgrade. Android lint reported no errors and 92 warnings in each variant.
+
+An earlier Android 14 emulator lost dialog focus before three Back actions. Both the release run and a [second Android 14 emulator](https://github.com/wrestle-R/HyprTrack/actions/runs/53132143234) passed all 100 checks, including cancellation and deletion. The repeat used the same five APKs.
+
+[The Android tag build](https://github.com/wrestle-R/HyprTrack/actions/runs/53136665885) needed two retries. Gradle couldn’t resolve the Kotlin symbol processing plugin on the first runner. On the second attempt the Android 10 emulator’s display service stopped during an import test. A fresh emulator ran all 100 tests with the same APKs and passed the reboot and upgrade checks.
+
+In a separate [Android check on the Linux tag](https://github.com/wrestle-R/HyprTrack/actions/runs/53134590846), Android 17 stopped the test process for low memory. That job also passed all 100 tests, reboot and upgrade on a fresh emulator with the original packages from its run.
+
+### An in-place upgrade
+
+I signed the optimized APK from [run 53130191507](https://github.com/wrestle-R/HyprTrack/actions/runs/53130191507). All 1,124 original entries matched the signed APK. The tag rebuilt the same commit. Only the three Go libraries differed between builds. Their compiler, flags and dependencies matched. The builds used different temporary paths. On ARM64 and x86-64 the differences were confined to the Go line table. On 32-bit ARM the table grew by eight bytes and the code moved by eight bytes. Use the [published checksum](https://gethyprtrack.vercel.app/androidsum) to verify the download.
+
+I installed the signed APK over 1.2.0 on an Android 15 x86-64 emulator. The signing certificate matched and the installed APK had the published SHA-256. I skipped pairing and kept the existing Usage Access permission. Each row covers one quiet interval with no input.
+
+| View | Elapsed | CPU time | One core | Starting PSS | Ending PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Today visible | 66.13 s | 0.48 s | 0.726% | 39.5 MiB | 50.3 MiB |
+| Launcher visible | 66.10 s | 0.03 s | 0.045% | 43.0 MiB | 40.4 MiB |
+
+### Today with tracking on
+
+These 15-second samples use the optimized test build, generated history and Usage Access. CPU includes the test driver. Closed means the activity closed while the process stayed alive.
+
+| Android | App area | Today CPU | Today PSS | Closed CPU | Closed PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10 | 274 × 415 dp | 97 ms | 45.4 MiB | 0 ms | 44.8 MiB |
+| 11 | 411 × 842 dp | 13 ms | 33.3 MiB | 0 ms | 32.5 MiB |
+| 12 | 411 × 842 dp | 132 ms | 34.8 MiB | 19 ms | 35.9 MiB |
+| 12L | 600 × 876 dp | 88 ms | 39.4 MiB | 1 ms | 37.8 MiB |
+| 13 | 960 × 516 dp | 106 ms | 33.3 MiB | 2 ms | 30.8 MiB |
+| 14 | 411 × 842 dp | 83 ms | 31.2 MiB | 0 ms | 31.4 MiB |
+| 15 | 411 × 914 dp | 36 ms | 34.1 MiB | 1 ms | 28.5 MiB |
+| 16 | 411 × 914 dp | 34 ms | 94.7 MiB | 1 ms | 26.1 MiB |
+| 17 | 701 × 841 dp | 0 ms | 119.4 MiB | 1 ms | 32.0 MiB |
+
+### One report across two devices
+
+[The dashboard check](https://github.com/wrestle-R/HyprTrack/actions/runs/53130223764) paired from Settings and verified that 208 phone minutes and 23 desktop minutes with 18 minutes in common gave 213 minutes of combined time. It also exercised cancellation, the privacy screen, a 32-day report and removal of remote detail on disconnect. The test decoded a real invitation image at the scanner boundary.
+
+| Route | Setup | Day median | Day p95 | Combined | Unchanged |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Local network](https://github.com/wrestle-R/HyprTrack/actions/runs/53130223903) | 0.60 s | 2.62 ms | 5.40 ms | 25.86 ms | 12.32 ms |
+| [Direct WebRTC](https://github.com/wrestle-R/HyprTrack/actions/runs/53130228542) | 5.45 s | 2.54 ms | 5.51 ms | 16.03 ms | 10.75 ms |
+| [TURN relay](https://github.com/wrestle-R/HyprTrack/actions/runs/53130232419) | 12.67 s | 14.12 ms | 16.27 ms | 37.68 ms | 34.93 ms |
+| [WebSocket relay](https://github.com/wrestle-R/HyprTrack/actions/runs/53130228316) | 16.81 s | 12.53 ms | 17.20 ms | 42.16 ms | 24.98 ms |
+
+Each Android to Linux test used 21 warm requests after pairing. The daily JSON reply was 321 bytes. The last two columns show individual requests with a 532-byte reply and an 88-byte reply. Sizes exclude transport overhead. The local route stayed on the GitHub runner. Actual internet latency depends on the network and relay location.
+
+[Embedded Tailscale](https://github.com/wrestle-R/HyprTrack/actions/runs/53130228695) restored a paired identity in an isolated Android test network. The first reconnect took 356 ms. Across 21 messages in each direction, requests from the phone took 0.27 ms at the median and 0.79 ms at p95. This uses a test authority inside the emulator.
+
+A physical QR scan, real Tailscale login, manufacturer battery management, daily power use and carrier billing still need hardware or personal-account tests.
+
 ## Android 1.2.0
 
 [The build](https://github.com/wrestle-R/HyprTrack/actions/runs/53108549892) and [five additional Android versions](https://github.com/wrestle-R/HyprTrack/actions/runs/53109243794) used the same APKs from [`84a2d6323`](https://github.com/wrestle-R/HyprTrack/commit/84a2d63232cc3b5c34f34f176c0c3b30fdc76eab). All 74 JVM tests passed. Each of nine emulators passed 96 instrumentation tests. These cover Android 10 through 17, including 12L, phone and tablet layouts, reboot, migration and an upgrade to the optimized build. The runners use generated history and a disposable signing key.

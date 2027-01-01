@@ -96,9 +96,9 @@ export default function Releases() {
     </LatestRelease>
     <section className="archive" id="archive" aria-labelledby="archive-title">
       <h2 id="archive-title">Previous versions</h2>
-      {VERSION !== "2.5.0" && <Release version="v2.5.0" date="1 Jan 2027" title="Clearer charts and more room in small windows">
+      <Release version="v2.5.0" date="1 Jan 2027" title="Clearer charts and more room in small windows">
         <ul><li>Kept minute labels visible in Overview and Insights. Made the header smaller in narrow windows.</li><li>Made long names easier to read in Wrapped and highlighted the selected layout when saving a snapshot.</li></ul>
-      </Release>}
+      </Release>
       <Release version="v2.4.1" date="31 Dec 2026" title="Update alerts and a closer look at your day">
         <ul><li>Get one notification per new desktop version while HyprTrack runs. Manage alerts in Settings → Updates.</li><li>Pick an hour in Insights and search all applications, even when only the first 50 appear.</li></ul>
       </Release>

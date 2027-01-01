@@ -38,6 +38,7 @@ export function Connect() {
     <Section id="download" number="01" title="Get both devices ready">
       <p>Pairing is built into <Link href="/#download">HyprTrack Desktop</Link> on Linux, Mac and Windows. Install the <Link href="/docs/android">Android app</Link> and join the same private Wi-Fi network or hotspot on both devices. Local pairing works without internet access or a browser.</p>
       <p>Each app works on its own. Sharing is off by default. On Linux, unlock your desktop keyring before pairing.</p>
+      <p><strong>Already paired in Connect 2.5.0?</strong> Turn off its login option and quit the old app. In HyprTrack Desktop 2.6.0, open <strong>Settings → Devices</strong>. If your phone is listed, keep your pairing and skip the scan. Turn on <strong>Start sharing at login</strong> here if you want it.</p>
     </Section>
     <Section id="pair" number="02" title="Pair over Wi-Fi">
       <ol>

@@ -153,11 +153,59 @@ export function Performance() {
       <p>About 13 seconds into startup, the recorder on a macOS 15 Apple Silicon runner used 58.1 MiB of resident memory and had accumulated 0.21 seconds of CPU time.</p>
       <p>This snapshot excludes the dashboard and separate <code>nettop</code> processes. It tells you little about steady CPU use or battery drain.</p>
     </Section>
-    <Section number="03" title="What changes the cost" id="cost">
-      <p>Hyprland sends window events. Other desktops may poll for changes. The dashboard's webview and Dataflow capture process use extra memory and CPU. Closing the window can leave the dashboard in the tray. Choose Quit there to measure the recorder alone.</p>
+    <Section number="03" title="Sharing and Android" id="sharing">
+      <p>With sharing off on a fresh install, opening Devices started no connection service. Pairing a test phone started one. It could still serve reports after I quit the dashboard. To stop sharing, open <Link href="/docs/connect">Settings → Devices</Link> and choose <strong>Off</strong>.</p>
+      <table className="handbook-usage">
+        <caption>Desktop 2.6.0 on Linux and Android 1.3.0, about 66 seconds per reading</caption>
+        <thead><tr><th scope="col">Workload</th><th scope="col">PSS</th><th scope="col">CPU time</th><th scope="col">One core</th></tr></thead>
+        <tbody>
+          <tr>
+            <th scope="row">Devices before pairing</th>
+            <td><span aria-hidden="true">PSS</span>136.1 MiB</td>
+            <td><span aria-hidden="true">CPU time</span>60 ms</td>
+            <td><span aria-hidden="true">One core</span>0.091%</td>
+          </tr>
+          <tr>
+            <th scope="row">Combined dashboard</th>
+            <td><span aria-hidden="true">PSS</span>182.7 MiB</td>
+            <td><span aria-hidden="true">CPU time</span>400 ms</td>
+            <td><span aria-hidden="true">One core</span>0.606%</td>
+          </tr>
+          <tr>
+            <th scope="row">Sharing with Combined open</th>
+            <td><span aria-hidden="true">PSS</span>30.6 MiB</td>
+            <td><span aria-hidden="true">CPU time</span>10 ms</td>
+            <td><span aria-hidden="true">One core</span>0.015%</td>
+          </tr>
+          <tr>
+            <th scope="row">Sharing after login</th>
+            <td><span aria-hidden="true">PSS</span>28.3 MiB</td>
+            <td><span aria-hidden="true">CPU time</span>30 ms</td>
+            <td><span aria-hidden="true">One core</span>0.045%</td>
+          </tr>
+          <tr>
+            <th scope="row">Android with Today open</th>
+            <td><span aria-hidden="true">PSS</span>50.3 MiB</td>
+            <td><span aria-hidden="true">CPU time</span>480 ms</td>
+            <td><span aria-hidden="true">One core</span>0.726%</td>
+          </tr>
+          <tr>
+            <th scope="row">Android in background</th>
+            <td><span aria-hidden="true">PSS</span>40.4 MiB</td>
+            <td><span aria-hidden="true">CPU time</span>30 ms</td>
+            <td><span aria-hidden="true">One core</span>0.045%</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>I tested the signed AppImage on an isolated Linux desktop with software rendering and sample history. The first two rows cover the dashboard and WebKit. The next two show the sharing process on its own, first while viewing Combined and then after starting it at login without opening the dashboard. The recorder was off.</p>
+      <p>I installed the signed APK over 1.2.0 on an Android 15 emulator. Usage Access was on, pairing was off and I left the screen alone during each reading. <a href={REPO + "/blob/main/android/guide/verification.md"}>See the Android tests and connection timings</a>.</p>
+      <p>PSS counts each process’s share of memory at the end of the sample. A zero means the CPU counter didn’t move during that interval. These tests can’t predict battery life on your phone.</p>
+    </Section>
+    <Section number="04" title="What changes the cost" id="cost">
+      <p>Hyprland sends window events. Other desktops may poll for changes. The dashboard's webview and Dataflow capture process use extra memory and CPU. Closing the window can leave the dashboard in the tray. Choose Quit there to close the dashboard. If you paired a phone, check the sharing process separately.</p>
       <p>Cleanup runs in the background. <Link href="/docs/privacy#retention">Smart storage</Link> keeps three calendar months of screen time and 30 days of network detail, then saves daily summaries. SQLite reuses free pages, so the file may stay the same size.</p>
     </Section>
-    <Section number="04" title="Measure your machine" id="measure">
+    <Section number="05" title="Measure your machine" id="measure">
       <Command code={`ps -u "$USER" -o pid,comm,rss,%cpu,time | grep -Ei 'python|hyprtrack|nethogs|webkit'
 du -h ~/.local/bin/hyprtrack/collector/hyprtrack.db*`} label="Linux / Local memory and storage check">
         Read RSS in KiB, %CPU as a lifetime average and the final lines as disk usage. Other Python or WebKit processes may belong to different apps.

@@ -133,6 +133,16 @@ test("measurements keep workloads, units and Linux test duration together", asyn
   await expect(table.getByRole("rowheader")).toHaveText(["One window", "60 switches"]);
   await expect(table.getByRole("cell")).toHaveText(["24.9 MiB", "6.3 ms", "0.011%", "24.9 MiB", "37.7 ms", "0.063%"], { useInnerText: true });
   expect(await table.getByRole("cell").evaluateAll(cells => cells.every(cell => getComputedStyle(cell).textAlign === "right"))).toBe(true);
+  const paired = page.getByRole("table", { name: /Desktop 2\.6\.0 on Linux and Android 1\.3\.0.*66 seconds/ });
+  await expect(paired.getByRole("columnheader")).toHaveText(["Workload", "PSS", "CPU time", "One core"]);
+  await expect(paired.getByRole("rowheader")).toHaveText([
+    "Devices before pairing", "Combined dashboard", "Sharing with Combined open",
+    "Sharing after login", "Android with Today open", "Android in background",
+  ]);
+  for (const row of await paired.locator("tbody tr").all()) {
+    await expect(row.getByRole("cell")).toHaveText([/\d+\.\d MiB$/, /\d+ ms$/, /\d+\.\d{3}%$/], { useInnerText: true });
+  }
+  await expect(page.locator("#sharing")).toContainText(/pairing was off[\s\S]*battery life/);
   await expect(page.locator("#mac")).toContainText(/13 seconds[\s\S]*58\.1 MiB[\s\S]*0\.21 seconds/);
   await checkColumn(page);
 });
@@ -184,6 +194,7 @@ test("Android Activity and local pairing use the installed apps", async ({ page 
   await page.getByRole("link", { name: "pair your desktop" }).click();
   await expect(page).toHaveURL(/\/docs\/connect$/);
   await expect(page.locator("#download")).toContainText("without internet access or a browser");
+  await expect(page.locator("#download")).toContainText(/Already paired in Connect 2\.5\.0.*quit the old app.*Settings → Devices.*skip the scan.*Start sharing at login/);
   await expect(page.locator("#pair li")).toHaveText([
     /Settings → Devices → Pair a phone.*first click turns on local Wi-Fi sharing.*General → Connect phone/,
     /Settings → Connected devices → Scan desktop QR code/,
