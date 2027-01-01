@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { demoReport } from "./reports";
 import { version } from "../../tauri/package.json";
 
@@ -5,6 +6,8 @@ export const isWindows = false;
 export const isMac = false;
 export const hasLoginControl = false;
 export const LoginRecording = () => null;
+export const ConnectSettings = () => null;
+export const CombinedOverview = ({ children }: { children: ReactNode }) => children;
 
 let history = "summarize";
 let notifications = false;

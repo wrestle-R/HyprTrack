@@ -7,6 +7,17 @@ async function screenshot(page: Page, name: string) {
   }
 }
 
+test("the demo stays on sample data even inside a desktop webview", async ({page}) => {
+  await page.addInitScript(() => Object.defineProperty(window, "isTauri", {value:true}));
+  await page.goto("/demo");
+  await expect(page.locator(".overview-metrics")).toContainText("7h 28m");
+  await expect(page.getByRole("button", {name:"Combined", exact:true})).toHaveCount(0);
+  await page.getByRole("button", {name:"Settings", exact:true}).click();
+  const sections = page.getByRole("navigation", {name:"Settings sections"});
+  await expect(sections).toBeVisible();
+  await expect(sections.getByRole("button", {name:"Connect", exact:true})).toHaveCount(0);
+});
+
 test("the homepage opens the interactive app with isolated sample reports", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

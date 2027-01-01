@@ -16,7 +16,11 @@ const result = await build({
   target: "es2022", jsx: "automatic", format: "esm",
   entryNames: "[name]-[hash]", publicPath: "/play",
   loader: { ".woff": "file", ".woff2": "file" },
-  define: { "process.env.NODE_ENV": '"production"', "window.localStorage": "localStorage" },
+  define: {
+    "process.env.NODE_ENV": '"production"',
+    "window.localStorage": "localStorage",
+    "window.isTauri": "false",
+  },
   inject: [resolve(root, "demo/memory.js")],
   // Resolve shared packages in the web build, even on a machine with a
   // separate node_modules directory under tauri.
@@ -30,7 +34,10 @@ const result = await build({
   plugins: [{
     name: "demo-platform",
     setup(ctx) {
-      ctx.onResolve({filter: /\/login-recording$/}, () => ({ path: resolve(root, "demo/platform.ts") }));
+      // The web demo only uses sample data. Native-only views import files
+      // from Connect that are intentionally absent from web deployments.
+      ctx.onResolve({filter: /\/(login-recording|combined-overview|connect-settings)$/},
+        () => ({ path: resolve(root, "demo/platform.ts") }));
       ctx.onResolve({filter: /\/lib\/wrapped$/}, () => ({ path: resolve(root, "demo/wrapped.js") }));
     },
   }],
