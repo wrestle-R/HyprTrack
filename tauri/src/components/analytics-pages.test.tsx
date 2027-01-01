@@ -1,18 +1,26 @@
-import { render, screen } from "@testing-library/react"
+import { cloneElement, type ReactElement } from "react"
+import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { describe, expect, it, vi } from "vitest"
-import { getOverview } from "../lib/desktop-api"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
+import { getInsights, getNetworkSummary, getOverview } from "../lib/desktop-api"
 
 import type { RankedApplication, RhythmCell, TimelinePoint } from "../lib/types"
 import {
   ActivityTooltip,
+  InsightsPage,
   OverviewPage,
   TimelineTopApplicationsPanel,
   RhythmRail,
   trackedTimeComparisonLabel,
 } from "./analytics-pages"
 
-vi.mock("../lib/desktop-api", () => ({ getOverview: vi.fn() }))
+vi.mock("../lib/desktop-api", () => ({ getOverview: vi.fn(), getNetworkSummary: vi.fn(), getInsights: vi.fn() }))
+// Give Recharts a viewport in jsdom, which has no layout or ResizeObserver.
+vi.mock("recharts", async importOriginal => ({
+  ...await importOriginal<typeof import("recharts")>(),
+  ResponsiveContainer: ({ children }: { children: ReactElement<{ width: number; height: number }> }) =>
+    cloneElement(children, { width: 480, height: 240 }),
+}))
 
 it("only offers recording settings where the desktop supports them", async () => {
   const user = userEvent.setup()
@@ -61,7 +69,7 @@ describe("activity rhythm tooltip", () => {
       />
     )
 
-    expect(screen.getByText("10:00")).toBeInTheDocument()
+    expect(screen.getByText("10 AM")).toBeInTheDocument()
     expect(screen.getByText("45m")).toBeInTheDocument()
     expect(screen.getByText("15m above average")).toBeInTheDocument()
   })
@@ -106,12 +114,47 @@ describe("timeline top applications panel", () => {
     expect(screen.getByText("Top 5 applications")).toBeInTheDocument()
     expect(screen.getByText("Chrome")).toBeInTheDocument()
     expect(screen.getByText("50% of 4h")).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: /show jun 13/i }))
+    await user.click(screen.getByRole("button", { name: /show 13 jun/i }))
 
-    expect(screen.getByText("Jun 13")).toBeInTheDocument()
+    expect(screen.getByText("Showing 13 Jun")).toBeInTheDocument()
     expect(screen.getByText("Terminal")).toBeInTheDocument()
     expect(screen.getByText("100% of 30m")).toBeInTheDocument()
     expect(screen.queryByText("Chrome")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /show 14 jun/i }))
+    expect(screen.getByText("Showing 14 Jun")).toBeVisible()
+    expect(screen.getByRole("button", { pressed: true })).toHaveTextContent("14 Jun")
+    expect(screen.getByText("VS Code")).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "Range" }))
+    expect(screen.queryByRole("button", { pressed: true })).toBeNull()
+    expect(screen.getByText("Chrome")).toBeVisible()
+  })
+
+  it.each([600, 1440])("labels both ends and the %im scale, keeping the latest time in the header", async minutes => {
+    // Simulate a wide font. Give the actual SVG axis a measured text width
+    // and check where Recharts places its right-aligned tick.
+    const textWidth = 84
+    const bounds = vi.spyOn(SVGElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: SVGElement) {
+        return new DOMRect(0, 0, this.textContent === `${minutes}m` ? textWidth : 0, 24)
+      })
+    onTestFinished(() => bounds.mockRestore())
+    vi.mocked(getNetworkSummary).mockResolvedValue({ rxBytes: 300, txBytes: 50, measured: true, setupRequired: false })
+    vi.mocked(getOverview).mockResolvedValue({
+      range: { key: "7d", label: "7 days", start: "", end: "" },
+      trackedMinutes: minutes + 30, averageTrackedMinutes: (minutes + 30) / 2, streakDays: 2,
+      timeline: [timeline[0], { ...timeline[1], minutes }],
+      applications: [], applicationMinutes: minutes + 30, latestSampleAt: "2026-06-14T11:50:00+05:30",
+    })
+    render(<OverviewPage range="7d" refreshVersion={0} mappingRules={[]} onOpenDataflow={vi.fn()} />)
+    const chart = within(await screen.findByRole("img", { name: /Activity rhythm/ }))
+    expect(await chart.findByText("13 Jun")).toBeVisible()
+    expect(chart.getByText("14 Jun")).toBeVisible()
+    const tick = chart.getByText(`${minutes}m`).closest("text")!
+    expect(tick).toBeVisible()
+    expect(Number(tick.getAttribute("x")) - textWidth).toBeGreaterThanOrEqual(4)
+    expect(screen.getByText(/11:50 am/i)).toBeVisible()
+    expect(screen.queryByText(/12:00 pm/i)).toBeNull()
+    expect(screen.queryByText(/shape of your day/i)).toBeNull()
   })
 })
 
@@ -152,6 +195,52 @@ describe("weekly rhythm rail", () => {
 
     expect(screen.getByText("Peak window")).toBeInTheDocument()
     expect(screen.getByText("10–11 AM")).toBeInTheDocument()
+    expect(screen.getByRole("gridcell", { selected: true })).toHaveAccessibleName(/10 AM: 52m tracked/)
+    expect(screen.getByText("Peak")).toBeVisible()
+  })
+
+  it("does not label an unrecorded hour as the peak", () => {
+    render(<RhythmRail cells={rhythm.map(cell => ({ ...cell, trackedMinutes: 0, focusedMinutes: 0 }))} />)
+    expect(screen.queryByRole("gridcell", { selected: true })).toBeNull()
+    expect(screen.queryByText("Peak")).toBeNull()
+    expect(screen.queryByText(/0m tracked/)).toBeNull()
+  })
+
+  it("uses the reported tied peak and resets inspection on a different range", async () => {
+    const user = userEvent.setup()
+    const comparison = { current: 104, previous: 0, percentChange: null }
+    const tied = rhythm.map(cell => cell.hour === 15 ? { ...cell, trackedMinutes: 52 } : cell)
+    vi.mocked(getInsights).mockImplementation(async key => ({
+      range: { key, label: key === "today" ? "Today" : "7 days", start: "", end: "" },
+      comparisons: {
+        trackedMinutes: comparison, averageTrackedMinutesPerActiveDay: comparison,
+        focusContinuity: comparison, averageSessionMinutes: comparison, switchesPerTrackedHour: comparison,
+      },
+      focusQuality: { focusedMinutes: 40, continuityPercent: 38, longestFocusedBlockMinutes: 40,
+        averageSessionMinutes: 26, contextSwitches: 0, switchesPerTrackedHour: 0 },
+      rhythm: key === "today" ? tied : rhythm.map(cell => ({ ...cell, dayLabel: "Fri" })),
+      dailyTrend: [
+        { bucket: "2026-06-14T14", label: "2 pm", trackedMinutes: 0, focusedMinutes: 0 },
+        { bucket: "2026-06-14T15", label: "3 pm", trackedMinutes: 52, focusedMinutes: 40 },
+      ],
+      highlights: {
+        peakWorkingWindow: key === "today" ? "Today · 15:00–16:00" : "Fri · 10:00–11:00",
+        strongestFocusDay: "3 pm", mostFragmentedDay: "Jun 14", longestFocusedBlockMinutes: 40,
+      },
+    }))
+    const props = { refreshVersion: 0, focusThresholdMinutes: 25, mappingRules: [] }
+    const { rerender } = render(<InsightsPage {...props} range="today" />)
+    expect(await screen.findByRole("gridcell", { selected: true })).toHaveAccessibleName(/Today, 3 PM/)
+    expect(screen.getByText("Today · 3–4 PM")).toBeVisible()
+    const trend = within(screen.getByRole("img", { name: /time trend/ }))
+    expect(trend.getByText("3 PM")).toBeVisible()
+    expect(screen.getAllByText("3 PM")).toHaveLength(2)
+    expect(screen.getByText("14 Jun")).toBeVisible()
+    await user.click(screen.getByRole("gridcell", { name: /Today, 4 PM/ }))
+    expect(screen.getByRole("gridcell", { selected: true })).toHaveAccessibleName(/Today, 4 PM/)
+    rerender(<InsightsPage {...props} range="7d" />)
+    expect(await screen.findByRole("gridcell", { selected: true })).toHaveAccessibleName(/Fri, 10 AM/)
+    expect(screen.queryByText("Inspecting")).toBeNull()
   })
 })
 
@@ -172,6 +261,11 @@ describe("rhythm navigation", () => {
     await user.keyboard("{ArrowRight}{ArrowDown}")
     expect(screen.getByRole("gridcell", { name: /Tue, 1 AM/ })).toHaveFocus()
     expect(screen.getByText(/Tue, 1 AM: 2m tracked/)).toBeVisible()
+    await user.tab()
+    expect(screen.getByRole("gridcell", { selected: true })).toHaveAccessibleName(/Tue, 1 AM/)
+    expect(screen.getByText("Inspecting")).toBeVisible()
+    expect(screen.getByText(/Tue, 1 AM: 2m tracked/)).toBeVisible()
+    await user.tab({ shift: true })
     await user.keyboard("{ArrowUp}{End}")
     expect(screen.getByRole("gridcell", { name: /Mon, 11 PM/ })).toHaveFocus()
     await user.tab()

@@ -25,6 +25,12 @@
   font: 600 1.55rem/1.2 "Bricolage Grotesque", sans-serif;
   letter-spacing: -.04em;
 }
+.dataflow-intro h1 span {
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  font-size: .85rem;
+  letter-spacing: normal;
+}
 .dataflow-intro .button { margin-left: auto; color: var(--foreground); }
 .dataflow-intro .button[aria-pressed=true] { color: var(--primary-text); background: var(--sidebar-accent); }
 .dataflow-status { display: inline-flex; gap: .45rem; align-items: center; color: var(--foreground); }
@@ -40,6 +46,7 @@
 .dataflow-stats > div:first-child { padding-left: 0; border: 0; }
 .dataflow-stats span { display: flex; align-items: center; gap: .25rem; color: var(--muted-foreground); font-size: .78rem; }
 .dataflow-stats strong {
+  white-space: nowrap;
   display: block;
   margin-top: .2rem;
   font: 600 clamp(1.35rem, 3.1cqi, 1.95rem)/1.15 "Bricolage Grotesque", sans-serif;
@@ -65,10 +72,11 @@
   gap: .35rem;
   padding: .35rem .65rem;
 }
+.dataflow-check { font-weight: 600; line-height: 1; }
 .dataflow-dot { width: .9rem; display: inline-block; flex-shrink: 0; border-top: 2px solid var(--primary); }
 .dataflow-dot.upload { border-top: 2px dashed var(--signal); }
 .dataflow-tooltip > div { display: flex; align-items: center; gap: .45rem; font-size: .75rem; margin-top: .5rem; }
-.dataflow-tooltip strong { margin-left: auto; font-size: .8rem; }
+.dataflow-tooltip strong { margin-left: auto; font-size: .8rem; white-space: nowrap; }
 .dataflow-empty { display: grid; justify-items: center; text-align: center; gap: .35rem; padding: 1.5rem .25rem; }
 .dataflow-empty svg { color: var(--primary-text); }
 .dataflow-empty h3 { font-size: 1rem; margin: 0; }
@@ -88,7 +96,7 @@
 .dataflow-app-identity small { display: block; font-size: .72rem; }
 .dataflow-directions { display: none; }
 .dataflow-share { height: 3px; background: var(--muted); width: min(5rem, 100%); margin: .32rem 0 0 auto; border-radius: 2px; overflow: hidden; }
-.dataflow-share span { display: block; background: var(--primary); height: 100%; border-radius: inherit; }
+.dataflow-share span { display: block; margin-left: auto; background: var(--primary); height: 100%; border-radius: inherit; }
 .dataflow-table-empty { padding: 1rem 0; display: grid; justify-items: center; gap: .65rem; text-align: center; color: var(--muted-foreground); font-size: .8rem; }
 .dataflow-page .dataflow-more { display: block; margin: .65rem auto; }
 .dataflow-footnote, .dataflow-accounting { margin: .55rem 0; color: var(--muted-foreground); font-size: .75rem; }
@@ -124,4 +132,43 @@
   .dataflow-apps .data-table :is(td,th):last-child { width: 5.75rem; }
   .dataflow-chart-panel .segmented-control .dataflow-dot { width: .7rem; }
   .dataflow-chart-panel .segmented-control button { gap: .2rem; padding-inline: .15rem; }
+}
+
+@container (max-width: 15rem) {
+  .dataflow-page .panel { padding-inline: .45rem; overflow-wrap: anywhere; }
+  .dataflow-chart-panel .segmented-control { grid-auto-flow: row; grid-template-columns: 1fr; }
+  .dataflow-intro .button { margin-inline-start: 0; }
+  .dataflow-intro h1 span { white-space: normal; }
+  .dataflow-stats { grid-template-columns: 1fr; }
+  .dataflow-stats > div { border: 0; padding-left: 0; }
+}
+
+@container (max-width: 12rem) {
+  .dataflow-apps .data-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .dataflow-apps .data-table tbody, .dataflow-apps .data-table tr { display: block; }
+  .dataflow-apps .data-table td:first-child {
+    display: block;
+    padding: .65rem 0 .2rem;
+    border-bottom: 0;
+  }
+  .dataflow-apps .data-table td:last-child {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    width: 100%;
+    padding: 0 0 .65rem;
+    align-items: baseline;
+  }
+  .dataflow-apps .data-table td:last-child::before {
+    content: "Total";
+    color: var(--muted-foreground);
+    text-align: left;
+    font-size: .75rem;
+  }
+  .dataflow-apps .dataflow-share { grid-column: 1 / -1; }
 }

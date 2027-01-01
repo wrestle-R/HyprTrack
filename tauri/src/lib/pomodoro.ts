@@ -47,7 +47,7 @@ export function reconcilePomodoro(state: PomodoroState, now: number): PomodoroSt
     remainingSeconds: phaseSeconds(phase, state.focusMinutes) }
 }
 
-export function parsePomodoro(raw: string | null, now = Date.now()): PomodoroState {
+function savedPomodoro(raw: string | null): PomodoroState | null {
   try {
     const value = JSON.parse(raw ?? "null") as PomodoroState | null
     if (!value || value.version !== 1 || !["focus", "shortBreak", "longBreak"].includes(value.phase)
@@ -57,9 +57,22 @@ export function parsePomodoro(raw: string | null, now = Date.now()): PomodoroSta
       || !(value.deadline === null || (Number.isFinite(value.deadline) && value.deadline > 0))
       || !Number.isInteger(value.completed) || value.completed < 0
       || !Number.isInteger(value.completedToday) || value.completedToday < 0
-      || typeof value.day !== "string" || typeof value.sound !== "boolean") return freshPomodoro(now)
-    return reconcilePomodoro(value, now)
-  } catch { return freshPomodoro(now) }
+      || typeof value.day !== "string" || typeof value.sound !== "boolean") return null
+    return value
+  } catch { return null }
+}
+
+export function parsePomodoro(raw: string | null, now = Date.now()): PomodoroState {
+  const state = savedPomodoro(raw)
+  return state ? reconcilePomodoro(state, now) : freshPomodoro(now)
+}
+
+export function cancelSavedPomodoro() {
+  // Never reconcile a stale deadline on upgrade or count a cancelled session.
+  const state = savedPomodoro(localStorage.getItem(POMODORO_KEY))
+  if (!state || (state.deadline === null && state.phase === "focus" &&
+    state.remainingSeconds === phaseSeconds("focus", state.focusMinutes))) return
+  localStorage.setItem(POMODORO_KEY, JSON.stringify(selectPhase(state, "focus")))
 }
 
 export function togglePomodoro(state: PomodoroState, now: number): PomodoroState {

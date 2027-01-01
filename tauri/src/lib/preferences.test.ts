@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest"
 
-import { DEFAULT_PREFERENCES, parsePreferences } from "./preferences"
+import { DEFAULT_PREFERENCES, parsePreferences, serializePreferences } from "./preferences"
 
 describe("desktop preference migration", () => {
+  it("requires explicit opt-in even with saved Focus settings", () => {
+    expect(parsePreferences(null).focusEnabled).toBe(false)
+    for (const focusEnabled of [undefined, false, null, "true", 1]) {
+      const saved = JSON.stringify({ ...DEFAULT_PREFERENCES, focusThresholdMinutes: 45, focusEnabled })
+      expect(parsePreferences(saved)).toMatchObject({ focusEnabled: false, focusThresholdMinutes: 45 })
+    }
+    const saved = serializePreferences({ ...DEFAULT_PREFERENCES, focusEnabled: true })
+    expect(parsePreferences(saved).focusEnabled).toBe(true)
+  })
+
   it("migrates version 1 preferences without losing existing choices", () => {
     const migrated = parsePreferences(
       JSON.stringify({

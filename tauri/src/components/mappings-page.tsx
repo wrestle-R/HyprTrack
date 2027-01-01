@@ -12,6 +12,7 @@ import {
   validateMappingRules,
   type MappingRule,
 } from "../lib/mappings"
+import "./editor-pages.css"
 
 type MappingsPageProps = {
   rules: MappingRule[]
@@ -30,45 +31,109 @@ function createMappingRule(): MappingRule {
   }
 }
 
-export function MappingsPage({ rules, onSave }: MappingsPageProps) {
-  const [draftRules, setDraftRules] = React.useState(() =>
-    prioritizeMappingRules(rules)
+function MappingField({ label, value, hint, example, error, submitted, onChange }: {
+  label: string
+  value: string
+  hint: string
+  example: string
+  error?: string
+  submitted: boolean
+  onChange: (value: string) => void
+}) {
+  const id = React.useId()
+  const edited = React.useRef(false)
+  const [touched, setTouched] = React.useState(false)
+  const message = (submitted || touched) && error
+
+  return (
+    <div className="mapping-field">
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        className={message ? "input invalid" : "input"}
+        value={value}
+        required
+        placeholder={example}
+        aria-invalid={Boolean(message)}
+        aria-describedby={message ? `${id}-error` : !value ? `${id}-hint` : undefined}
+        onChange={(event) => {
+          edited.current = true
+          onChange(event.currentTarget.value)
+        }}
+        onBlur={() => {
+          if (edited.current) setTouched(true)
+        }}
+      />
+      {message && <span className="field-error" id={`${id}-error`}>{message}</span>}
+      {!message && !value && <span className="mapping-hint" id={`${id}-hint`}>{hint}</span>}
+    </div>
   )
-  const [saved, setSaved] = React.useState(false)
+}
+
+export function MappingsPage({ rules, onSave }: MappingsPageProps) {
+  const [draftRules, setDraftRules] = React.useState(() => prioritizeMappingRules(rules))
+  const [status, setStatus] = React.useState<"ready" | "dirty" | "saved">("ready")
+  const [submitted, setSubmitted] = React.useState(false)
+  const [focusTarget, setFocusTarget] = React.useState<"new" | "invalid" | null>(null)
+  const list = React.useRef<HTMLDivElement>(null)
   const errors = validateMappingRules(draftRules)
   const hasErrors = Object.keys(errors).length > 0
+  // The validator flags later duplicates. Also show the error beside a new
+  // custom rule when it conflicts with a built-in rule further down the list.
+  const matchErrors = new Map<string, string>()
+  for (const rule of draftRules) {
+    const message = errors[rule.id]?.matchText
+    if (message) matchErrors.set(rule.matchText.trim().toLocaleLowerCase(), message)
+  }
 
   React.useEffect(() => {
     setDraftRules(prioritizeMappingRules(rules))
+    setSubmitted(false)
   }, [rules])
 
-  const updateRule = React.useCallback(
-    (id: string, update: Partial<MappingRule>) => {
-      setSaved(false)
-      setDraftRules((current) =>
-        current.map((rule) => (rule.id === id ? { ...rule, ...update } : rule))
-      )
-    },
-    []
-  )
+  React.useLayoutEffect(() => {
+    if (!focusTarget) return
+    const selector = focusTarget === "new" ? "input" : 'input[aria-invalid="true"]'
+    const input = list.current?.querySelector<HTMLInputElement>(selector)
+    input?.focus({ preventScroll: true })
+    const target = focusTarget === "new" ? input?.closest(".mapping-row") : input
+    target?.scrollIntoView?.({ block: "nearest" })
+    setFocusTarget(null)
+  }, [focusTarget])
+
+  function updateRule(id: string, update: Partial<MappingRule>) {
+    setStatus("dirty")
+    setDraftRules((current) =>
+      current.map((rule) => (rule.id === id ? { ...rule, ...update } : rule))
+    )
+  }
+
+  function save(event: React.FormEvent) {
+    event.preventDefault()
+    if (hasErrors) {
+      setSubmitted(true)
+      setFocusTarget("invalid")
+      return
+    }
+    onSave(prioritizeMappingRules(draftRules))
+    setSubmitted(false)
+    setStatus("saved")
+  }
 
   return (
-    <div className="page-stack">
+    <div className="page-stack mappings-page">
       <section className="panel editor-intro">
-        <div>
-          <p className="section-kicker">Display rules</p>
-          <h2>Make noisy window titles useful</h2>
-          <p>
-            Rules match the untouched window title without changing your
-            collector or historical database rows. Custom mappings run first.
-          </p>
-        </div>
+        <p>
+          Custom rules match window titles before built-in rules.
+          Labels change how activity appears, leaving recorded titles intact.
+        </p>
         <div className="editor-actions">
           <button
             className="button secondary header-button"
             type="button"
             onClick={() => {
-              setSaved(false)
+              setStatus("dirty")
+              setSubmitted(false)
               setDraftRules(cloneDefaultMappingRules())
             }}
           >
@@ -79,8 +144,11 @@ export function MappingsPage({ rules, onSave }: MappingsPageProps) {
             className="button primary header-button"
             type="button"
             onClick={() => {
-              setSaved(false)
-              setDraftRules((current) => [createMappingRule(), ...current])
+              const rule = createMappingRule()
+              setStatus("dirty")
+              setSubmitted(false)
+              setDraftRules((current) => [rule, ...current])
+              setFocusTarget("new")
             }}
           >
             <HugeiconsIcon icon={Add01Icon} strokeWidth={1.8} />
@@ -89,56 +157,34 @@ export function MappingsPage({ rules, onSave }: MappingsPageProps) {
         </div>
       </section>
 
-      <section className="panel editor-panel">
+      <form className="panel editor-panel" noValidate onSubmit={save}>
         <div className="editor-table-heading mapping-grid">
           <span>Match text</span>
           <span>Display label</span>
           <span>Status</span>
           <span className="sr-only">Actions</span>
         </div>
-        <div className="editor-list">
+        <div className="editor-list" ref={list}>
           {draftRules.map((rule) => (
             <div className="mapping-row mapping-grid" key={rule.id}>
-              <label>
-                <span className="sr-only">Match text</span>
-                <input
-                  className={`input ${
-                    errors[rule.id]?.matchText ? "invalid" : ""
-                  }`}
-                  value={rule.matchText}
-                  placeholder="Text found in the raw title"
-                  onChange={(event) =>
-                    updateRule(rule.id, {
-                      matchText: event.currentTarget.value,
-                    })
-                  }
-                />
-                {errors[rule.id]?.matchText ? (
-                  <span className="field-error">
-                    {errors[rule.id]?.matchText}
-                  </span>
-                ) : null}
-              </label>
-              <label>
-                <span className="sr-only">Display label</span>
-                <input
-                  className={`input ${
-                    errors[rule.id]?.displayLabel ? "invalid" : ""
-                  }`}
-                  value={rule.displayLabel}
-                  placeholder="Friendly activity label"
-                  onChange={(event) =>
-                    updateRule(rule.id, {
-                      displayLabel: event.currentTarget.value,
-                    })
-                  }
-                />
-                {errors[rule.id]?.displayLabel ? (
-                  <span className="field-error">
-                    {errors[rule.id]?.displayLabel}
-                  </span>
-                ) : null}
-              </label>
+              <MappingField
+                label="Match text"
+                value={rule.matchText}
+                hint="Text in the original title"
+                example="e.g. Notes"
+                error={matchErrors.get(rule.matchText.trim().toLocaleLowerCase())}
+                submitted={submitted}
+                onChange={(matchText) => updateRule(rule.id, { matchText })}
+              />
+              <MappingField
+                label="Display label"
+                value={rule.displayLabel}
+                hint="Name shown in reports"
+                example="e.g. Work"
+                error={errors[rule.id]?.displayLabel}
+                submitted={submitted}
+                onChange={(displayLabel) => updateRule(rule.id, { displayLabel })}
+              />
               <div className="mapping-status">
                 <label className="switch compact">
                   <input
@@ -162,7 +208,7 @@ export function MappingsPage({ rules, onSave }: MappingsPageProps) {
                 type="button"
                 aria-label={`Delete ${rule.displayLabel || "mapping"}`}
                 onClick={() => {
-                  setSaved(false)
+                  setStatus("dirty")
                   setDraftRules((current) =>
                     current.filter((candidate) => candidate.id !== rule.id)
                   )
@@ -173,27 +219,21 @@ export function MappingsPage({ rules, onSave }: MappingsPageProps) {
             </div>
           ))}
         </div>
-        <div className="editor-footer">
+        <div className={`editor-footer${status === "ready" ? "" : " has-changes"}`}>
           <p aria-live="polite">
-            {hasErrors
-              ? "Resolve the highlighted mapping errors before saving."
-              : saved
-                ? "Mappings saved. Dashboard totals now use these labels."
-                : `${draftRules.length} mapping rules ready.`}
+            {submitted && hasErrors
+              ? "Check the highlighted fields."
+              : status === "saved"
+                ? "Mappings saved."
+                : status === "dirty"
+                  ? "Unsaved changes"
+                  : `${draftRules.length} mapping rules`}
           </p>
-          <button
-            className="button primary"
-            type="button"
-            disabled={hasErrors}
-            onClick={() => {
-              onSave(prioritizeMappingRules(draftRules))
-              setSaved(true)
-            }}
-          >
+          <button className="button primary" type="submit">
             Save mappings
           </button>
         </div>
-      </section>
+      </form>
     </div>
   )
 }

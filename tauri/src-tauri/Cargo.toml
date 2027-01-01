@@ -1,6 +1,6 @@
 [package]
 name = "hyprtrack-desktop"
-version = "2.4.1"
+version = "2.5.0"
 description = "Local screen time and network usage for Linux"
 authors = ["Russell Daniel Paul"]
 license = "MIT"

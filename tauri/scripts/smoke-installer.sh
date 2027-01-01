@@ -12,7 +12,10 @@ env -i PATH="/usr/bin:/bin" HOME="$scratch/home" XDG_RUNTIME_DIR="$scratch/runti
     LANG=C.UTF-8 XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 \
     LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 APPIMAGE_EXTRACT_AND_RUN=1 \
     xvfb-run -a dbus-run-session -- bash -euo pipefail <<'SMOKE'
-bash next/public/install.sh --autostart
+installer_log=$(mktemp "$HOME/install.XXXXXX")
+bash next/public/install.sh --autostart | tee "$installer_log"
+installed_version=$(sed -nE 's/^Verified HyprTrack (v[0-9]+\.[0-9]+\.[0-9]+) at .+$/\1/p' "$installer_log")
+[[ $installed_version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 timeout 30 xdotool search --sync --onlyvisible --name 'HyprTrack Desktop' >/dev/null
 id=$(xdotool search --onlyvisible --name 'HyprTrack Desktop' |head -1)
 xdotool windowfocus "$id"
@@ -102,5 +105,5 @@ with sqlite3.connect(sys.argv[1]) as db:
         "WHERE app_class IN ('HyprTrackInitialLaunch','HyprTrackLoginLaunch') AND ended_at IS NOT NULL"
     ).fetchone()[0] == 2, "both sessions must be saved and closed"
 PY
-echo "Installed v2.4.1, launched saved XDG entry, verified activity and removed login entry."
+echo "Installed $installed_version, launched saved XDG entry, verified activity and removed login entry."
 SMOKE

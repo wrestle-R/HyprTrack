@@ -105,8 +105,12 @@ export function PomodoroTimer() {
       <span className="sr-only" aria-live="polite" aria-atomic="true">{notice}</span>
       {notice && !open && <div className="pomodoro-notice"><span>{notice}</span><button type="button" aria-label="Dismiss timer message" onClick={() => setNotice("")}>×</button></div>}
       {open && (
-        <section className="pomodoro-popover" ref={panel} id={id} role="dialog" aria-label="Pomodoro timer">
-          <div className="popover-heading"><strong>A little time to focus.</strong><span>{state.completedToday} {state.completedToday === 1 ? "session" : "sessions"} completed today</span></div>
+        <section className="pomodoro-popover" ref={panel} id={id} role="dialog" tabIndex={-1} aria-label="Pomodoro timer">
+          <div className="popover-heading">
+            <strong>A little time to focus.</strong>
+            <span>{state.completedToday} {state.completedToday === 1 ? "session" : "sessions"} completed today</span>
+            <button className="popover-close" type="button" aria-label="Close timer" onClick={close}>×</button>
+          </div>
           <div className="pomodoro-modes" aria-label="Timer phase">
             {(["focus", "shortBreak", "longBreak"] as PomodoroPhase[]).map((phase) => (
               <button type="button" key={phase} aria-pressed={state.phase === phase}
@@ -123,7 +127,7 @@ export function PomodoroTimer() {
               onClick={() => { setState(selectPhase(state, state.phase)); setNotice("") }}>Reset</button>
           </div>
           <div className="pomodoro-preferences">
-            <label>Focus length
+            <label>Focus timer duration
               <select className="select" value={state.focusMinutes} disabled={state.deadline !== null}
                 onChange={(event) => {
                   const focusMinutes = Number(event.currentTarget.value)
@@ -134,8 +138,8 @@ export function PomodoroTimer() {
             </label>
             <label className="pomodoro-sound"><input type="checkbox" checked={state.sound}
               onChange={(event) => setState({ ...state, sound: event.currentTarget.checked })} />Gentle chime</label>
+            <p className="pomodoro-footnote">5-minute breaks. A 15-minute break every four focus sessions. Each session starts with you.</p>
           </div>
-          <p className="pomodoro-footnote">5-minute breaks. A 15-minute break every four focus sessions. Each session starts with you.</p>
         </section>
       )}
     </div>

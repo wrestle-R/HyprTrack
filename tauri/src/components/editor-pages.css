@@ -1,0 +1,208 @@
+.mappings-page,
+.keybindings-page {
+  container-type: inline-size;
+}
+
+:is(.mappings-page, .keybindings-page) .editor-intro {
+  padding: .85rem 1rem;
+  gap: .75rem;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+:is(.mappings-page, .keybindings-page) .editor-intro p {
+  flex: 1 1 20rem;
+  margin: 0;
+  font-size: .85rem;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+:is(.mappings-page, .keybindings-page) .editor-footer {
+  padding: .65rem .9rem;
+  font-size: .85rem;
+  align-items: center;
+  flex-flow: row wrap;
+  gap: .5rem;
+}
+
+:is(.mappings-page, .keybindings-page) .field-error {
+  color: color-mix(in oklab, var(--danger) 72%, var(--foreground));
+}
+
+.mappings-page .editor-actions {
+  flex-wrap: wrap;
+  flex-shrink: 1;
+}
+
+/* Keep the sticky action row flush with the scrolling edge. */
+.content-area:has(> .mappings-page) {
+  padding-bottom: 0;
+}
+
+.mappings-page .editor-panel {
+  padding: 0;
+  overflow: visible;
+}
+
+.mappings-page .editor-table-heading {
+  border-radius: .9rem .9rem 0 0;
+}
+
+.mappings-page .mapping-field {
+  min-width: 0;
+}
+
+.mappings-page .mapping-hint {
+  display: block;
+  margin-top: .3rem;
+  font-size: .78rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+}
+
+.mappings-page .mapping-field label {
+  display: block;
+  margin-bottom: .3rem;
+  font-size: .8rem;
+  font-weight: 500;
+}
+
+.mappings-page .rule-kind.custom {
+  color: var(--primary-text);
+}
+
+.mappings-page .editor-footer {
+  z-index: 1;
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 .9rem .9rem;
+}
+
+.mappings-page .editor-footer.has-changes {
+  position: sticky;
+  bottom: 0;
+}
+
+.mappings-page .editor-footer p {
+  flex: 1 1 5rem;
+  overflow-wrap: anywhere;
+}
+
+.mappings-page .mapping-row {
+  scroll-margin-block: .25rem 5.5rem;
+}
+
+.mappings-page .mapping-row :is(input, button) {
+  scroll-margin-block: 2rem 6rem;
+}
+
+@container (width > max(44rem, 720px)) {
+  .mappings-page .mapping-field label {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+}
+
+@container (width <= max(44rem, 720px)) {
+  .mappings-page .editor-table-heading {
+    display: none;
+  }
+
+  .mappings-page .mapping-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .6rem;
+    align-items: center;
+    padding: .8rem .9rem;
+  }
+
+  .mappings-page .mapping-field {
+    grid-column: 1 / -1;
+  }
+
+  .mappings-page .mapping-status {
+    flex-wrap: wrap;
+  }
+}
+
+.keybindings-page .shortcut-group {
+  padding: 0;
+}
+
+.keybindings-page .panel-header {
+  padding: .75rem 1rem;
+  margin-bottom: 0;
+}
+
+.keybindings-page .shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 11.5rem auto;
+  align-items: center;
+  min-height: 0;
+  padding: .55rem 1rem;
+  gap: .35rem .6rem;
+  border-radius: 0;
+  overflow-wrap: anywhere;
+}
+
+.keybindings-page .shortcut-copy {
+  display: block;
+  font-size: .9rem;
+}
+
+.keybindings-page .shortcut-copy strong {
+  font-weight: 500;
+}
+
+.keybindings-page .shortcut-recorder {
+  min-width: 0;
+  padding-inline: .45rem;
+  overflow-wrap: anywhere;
+}
+
+.keybindings-page .shortcut-recorder.recording {
+  color: var(--primary-text);
+  border-color: var(--ring);
+  background: var(--sidebar-accent);
+}
+
+.keybindings-page :is(.capture-hint, .field-error) {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: .8rem;
+}
+
+.keybindings-page .shortcut-copy .shortcut-demo-note {
+  display: none;
+}
+
+.demo-strip ~ #root .keybindings-page .shortcut-demo-note {
+  display: block;
+}
+
+@container (width < 25rem) {
+  .keybindings-page .shortcut-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .keybindings-page .shortcut-copy {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (width < 14rem) {
+  .mappings-page .editor-footer {
+    padding: .35rem .45rem;
+    gap: .25rem;
+  }
+
+  .mappings-page .editor-footer button {
+    width: 100%;
+    padding-inline: .2rem;
+  }
+}

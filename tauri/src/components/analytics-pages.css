@@ -1,3 +1,67 @@
+/* Share the three baselines when all five metrics sit in one row. */
+@container workspace (min-width: 56.01rem) {
+  .overview-metrics > .metric-card {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    align-items: start;
+    min-width: 0;
+  }
+}
+
+.overview-top-app {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.rhythm-panel .chart-summary span::before {
+  content: "";
+  display: inline-block;
+  width: 1rem;
+  margin-inline-end: .35rem;
+  vertical-align: middle;
+  border-top: 2px dashed var(--signal);
+}
+
+.top-applications-panel .panel-header {
+  flex-flow: row wrap;
+  align-items: center;
+}
+
+.timeline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+}
+
+.timeline-actions button[aria-label] {
+  padding: 0;
+  width: 2.5rem;
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.timeline-day-strip button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@container workspace (max-width: 17rem) {
+  .overview-layout :is(.rhythm-panel, .top-applications-panel),
+  .insights-layout :is(.heatmap-panel, .trend-panel) {
+    padding-inline: .45rem;
+    overflow-wrap: anywhere;
+  }
+
+  .insights-layout .chart-legend {
+    flex-wrap: wrap;
+    row-gap: .25rem;
+  }
+}
+
 .insights-layout,
 .analytics-table-page {
   container-type: inline-size;
@@ -101,6 +165,7 @@
 
 /* A quiet hour is still selectable across the full height of its column. */
 .rhythm-rail .rhythm-segment {
+  position: relative;
   height: 100%;
   display: flex;
   align-items: flex-end;
@@ -117,7 +182,25 @@
   background: color-mix(in oklab, var(--primary) var(--rhythm-strength), var(--muted));
 }
 
-.rhythm-rail .rhythm-segment:focus {
+.rhythm-rail .rhythm-segment[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--foreground);
+  border-radius: inherit;
+  background: linear-gradient(var(--foreground), var(--foreground)) center top / 3px 3px no-repeat;
+}
+
+.rhythm-rail .rhythm-segment:is(:hover, :focus-visible) {
+  transform: none;
+}
+
+.rhythm-rail .rhythm-segment:hover:not(:focus-visible) {
+  outline: none;
+  background: var(--muted);
+}
+
+.rhythm-rail .rhythm-segment:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
   z-index: 1;
@@ -128,6 +211,11 @@
   font-size: .78rem;
   font-variant-numeric: tabular-nums;
   color: var(--foreground);
+}
+
+.rhythm-detail strong {
+  margin-inline-end: .3rem;
+  color: var(--primary-text);
 }
 
 /* Place today's values beside their labels to match a single row of hours. */
@@ -204,6 +292,34 @@
 
   .insights-layout .rhythm-band {
     gap: 1px;
+  }
+}
+
+/* Stack weekday labels above their bands when the 24 hours need the full row. */
+@container (max-width: 15rem) {
+  .insights-layout .rhythm-rail {
+    --day-width: 0rem;
+    --day-gap: 0rem;
+    padding-inline: .3rem;
+  }
+
+  .insights-layout .rhythm-row {
+    flex-direction: column;
+    align-items: start;
+    gap: .1rem;
+  }
+
+  .insights-layout .rhythm-row > strong {
+    width: auto;
+  }
+
+  .insights-layout .rhythm-scale {
+    width: 100%;
+    gap: .25rem;
+  }
+
+  .insights-layout .rhythm-scale i {
+    flex: 1;
   }
 }
 
@@ -301,5 +417,33 @@
   .analytics-table-page .data-table.compact tr {
     gap: .35rem .75rem;
     padding-block: .5rem;
+  }
+}
+
+.insights-layout[data-focus="false"] .insights-focus-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.insights-layout[data-focus="false"] .comparison-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.insights-layout[data-focus="false"] .comparison-card:not(:last-child) {
+  border-right: 1px solid var(--border);
+  border-bottom: 0;
+}
+
+.insights-layout[data-focus="false"] .highlight-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@container workspace (max-width: 40rem) {
+  .insights-layout[data-focus="false"] :is(.comparison-grid, .highlight-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .insights-layout[data-focus="false"] .comparison-card:not(:last-child) {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
   }
 }

@@ -1679,7 +1679,7 @@ dependencies = [
 
 [[package]]
 name = "hyprtrack-desktop"
-version = "2.4.1"
+version = "2.5.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",

@@ -28,6 +28,7 @@ export type DesktopPreferences = {
   tableDensity: "compact" | "comfortable"
   fontSize: FontSizePreference
   sidebarWidth: SidebarWidthPreference
+  focusEnabled: boolean
   focusThresholdMinutes: FocusThresholdMinutes
   mappingRules: MappingRule[]
   keybindings: Keybinding[]
@@ -54,6 +55,7 @@ export const DEFAULT_PREFERENCES: DesktopPreferences = {
   tableDensity: "comfortable",
   fontSize: "default",
   sidebarWidth: "default",
+  focusEnabled: false,
   focusThresholdMinutes: 25,
   mappingRules: cloneDefaultMappingRules(),
   keybindings: cloneDefaultKeybindings(),
@@ -96,6 +98,7 @@ function parsePreferenceDocument(value: unknown): DesktopPreferences | null {
       candidate.tableDensity as DesktopPreferences["tableDensity"],
     fontSize: candidate.fontSize ?? DEFAULT_PREFERENCES.fontSize,
     sidebarWidth: candidate.sidebarWidth ?? DEFAULT_PREFERENCES.sidebarWidth,
+    focusEnabled: candidate.focusEnabled === true,
     focusThresholdMinutes: FOCUS_THRESHOLD_OPTIONS.includes(
       candidate.focusThresholdMinutes as FocusThresholdMinutes
     )

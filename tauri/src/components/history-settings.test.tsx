@@ -41,6 +41,8 @@ describe("HistorySettings", () => {
     const privacy = radioFor(/privacy mode/i)
 
     expect(smart).toBeChecked()
+    expect(smart).toHaveAccessibleName(/next cleanup.*permanently/i)
+    expect(forever).toHaveAccessibleName(/cannot restore/i)
     expect(forever).not.toBeChecked()
     expect(privacy).not.toBeChecked()
     expect(within(smart.closest("label")!).getByText("Current")).toBeInTheDocument()
@@ -73,6 +75,7 @@ describe("HistorySettings", () => {
 
     await user.click(screen.getByRole("button", { name: "Cancel" }))
     expect(forever).toBeChecked()
+    expect(forever).toHaveFocus()
     expect(smart).not.toBeChecked()
     expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument()
@@ -80,7 +83,7 @@ describe("HistorySettings", () => {
     await user.click(privacy)
     expect(privacy).toBeChecked()
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "This permanently deletes older history at cleanup. You cannot undo it.",
+      "The next cleanup permanently deletes older history. You cannot undo it.",
     )
     expect(screen.getByRole("button", { name: "Confirm permanent deletion" })).toBeInTheDocument()
 
@@ -110,12 +113,14 @@ describe("HistorySettings", () => {
     expect(within(smart.closest("label")!).getByText("Current")).toBeInTheDocument()
     expect(within(privacy.closest("label")!).queryByText("Current")).not.toBeInTheDocument()
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "This permanently deletes older history at cleanup. You cannot undo it.",
+      "The next cleanup permanently deletes older history. You cannot undo it.",
     )
     expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument()
     expect(mockedInvoke).toHaveBeenCalledTimes(1)
 
-    await user.click(screen.getByRole("button", { name: "Confirm permanent deletion" }))
+    const confirm = screen.getByRole("button", { name: "Confirm permanent deletion" })
+    expect(confirm).toHaveAccessibleDescription(/next cleanup.*cannot undo/i)
+    await user.click(confirm)
 
     await screen.findByText("Saved. The new policy applies at the next cleanup.")
     expect(mockedInvoke).toHaveBeenNthCalledWith(2, "history_policy", { mode: "delete" })

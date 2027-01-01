@@ -23,6 +23,7 @@ import "./themes.css"
 import "./redesign.css"
 import "./settings.css"
 import { PomodoroTimer } from "./components/pomodoro-timer"
+import { cancelSavedPomodoro } from "./lib/pomodoro"
 import { ThemeOptions, ThemePicker } from "./components/theme-picker"
 import { changeAppearance } from "./lib/theme-transition"
 import {
@@ -246,16 +247,17 @@ const ProductiveRow = React.memo(function ProductiveRow({
   updatePreferences: UpdatePreferences
 }) {
   const title = application.windowTitle
+  const source = getApplicationSourceLabel(application.appClass)
   return (
     <label className="toggle-row productive-app-row">
       <span className="productive-app-copy">
         <strong>{title}</strong>
-        <span>{getApplicationSourceLabel(application.appClass)}</span>
+        <span>{source}</span>
       </span>
       <span className="switch">
         <input
           type="checkbox"
-          aria-label={`Count ${title} as productive`}
+          aria-label={`Count ${title} as productive · ${source}`}
           checked={checked}
           onChange={(event) => {
             const nextChecked = event.currentTarget.checked
@@ -326,7 +328,7 @@ function ProductiveSettings({preferences, updatePreferences}: {
 
   return <section className="settings-section">
     <h2>Productive applications</h2>
-    <p>Choose which apps and sites from the last 30 days count toward productive time.</p>
+    <p>Choose which titles from the last 30 days count toward productive time. Matching titles share one setting across apps and browsers.</p>
     <div className="choice-row">
       <div className="setting-options" onKeyDown={moveNavigationFocus} role="group" aria-label="Application source">
         {(["app", "browser"] as const).map(source => <button key={source} aria-pressed={applicationSource === source}
@@ -417,12 +419,27 @@ function SettingsPage({preferences, updatePreferences, update}: {
     </>}
     {section === "Focus" && <>
       <section className="settings-section">
-        <h2>Focused time</h2>
-        <Choice label="Minimum session length" detail="Shorter sessions still count toward screen time."
+        <label className="toggle-row settings-toggle-row">
+          <span>
+            <strong id="focus-label">Enable Focus</strong>
+            <span className="setting-detail" id="focus-detail">
+              {preferences.focusEnabled
+                ? "Turning this off cancels the current timer and keeps your history."
+                : "Adds a Pomodoro timer to the toolbar and Focus stats to Insights."}
+            </span>
+          </span>
+          <span className="switch">
+            <input type="checkbox" checked={preferences.focusEnabled}
+              aria-labelledby="focus-label" aria-describedby="focus-detail"
+              onChange={event => updatePreferences({focusEnabled: event.currentTarget.checked})}/>
+            <span />
+          </span>
+        </label>
+        {preferences.focusEnabled && <Choice label="Focus threshold" detail="Sessions this long count as focused in Insights. The Pomodoro timer runs separately."
           options={FOCUS_THRESHOLD_OPTIONS.map(m => [m, m+"m"] as const)} value={preferences.focusThresholdMinutes}
-          onChange={focusThresholdMinutes => updatePreferences({focusThresholdMinutes})}/>
+          onChange={focusThresholdMinutes => updatePreferences({focusThresholdMinutes})}/>}
       </section>
-      <ProductiveSettings preferences={preferences} updatePreferences={updatePreferences}/>
+      {preferences.focusEnabled && <ProductiveSettings preferences={preferences} updatePreferences={updatePreferences}/>}
     </>}
     {historyVisited && <div hidden={section !== "History"}><HistorySettings/></div>}
     {section === "Updates" && <section className="settings-section" aria-label="Version and updates">
@@ -433,6 +450,9 @@ function SettingsPage({preferences, updatePreferences, update}: {
 
 function App() {
   const { preferences, updatePreferences } = useDesktopPreferences()
+  React.useEffect(() => {
+    if (!preferences.focusEnabled) cancelSavedPomodoro()
+  }, [preferences.focusEnabled])
   const update = useAppUpdate()
   const releaseNotice = useReleaseNotice(update.infoLoaded ? update.info.version : null, update.info.hasExistingActivity ?? false)
   const [page, setPage] = React.useState<DesktopPage>("overview")
@@ -472,6 +492,11 @@ function App() {
       document.documentElement.style.removeProperty("--desktop-sidebar-width")
     }
   }, [preferences.fontSize, preferences.sidebarWidth, preferences.colorTheme, resolvedTheme])
+
+  React.useLayoutEffect(() => {
+    const active = document.activeElement
+    if (active?.closest(".settings-page")) active.scrollIntoView?.({ block: "nearest" })
+  }, [preferences.fontSize])
 
   const requestRefresh = React.useCallback(() => {
     setRefreshRequestedAt(new Date())
@@ -679,7 +704,7 @@ function App() {
             </div>
           )}
           <div className="topbar-actions">
-            <PomodoroTimer />
+            {preferences.focusEnabled && <PomodoroTimer />}
             <ThemePicker value={preferences.colorTheme} onChange={(colorTheme) => updatePreferences({ colorTheme })} />
             <ThemeIconToggle
               isDark={resolvedTheme === "dark"}
@@ -707,7 +732,7 @@ function App() {
             <InsightsPage
               range={range}
               refreshVersion={refreshVersion}
-              focusThresholdMinutes={preferences.focusThresholdMinutes}
+              focusThresholdMinutes={preferences.focusEnabled ? preferences.focusThresholdMinutes : null}
               mappingRules={preferences.mappingRules}
             />
           ) : null}
