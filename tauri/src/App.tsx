@@ -1,6 +1,6 @@
-import { LoginRecording, hasLoginControl } from "./components/login-recording"
 import { CombinedOverview } from "./components/combined-overview"
 import { ConnectSettings } from "./components/connect-settings"
+import { LoginRecording, hasLoginControl } from "./components/login-recording"
 import { HistorySettings } from "./components/history-settings"
 import { WrappedEntry } from "./components/wrapped"
 import * as React from "react"
@@ -124,11 +124,7 @@ function useDesktopPreferences() {
     []
   )
 
-  // Preserve the embedded demo's sample timer and existing settings. Its
-  // simulated desktop API cannot launch a native companion.
-  const desktop = "isTauri" in window && window.isTauri === true
-  const focusEnabled = !desktop || preferences.focusEnabled
-  return { preferences, updatePreferences, desktop, focusEnabled }
+  return { preferences, updatePreferences }
 }
 
 function useResolvedTheme(theme: DesktopPreferences["theme"]) {
@@ -253,16 +249,17 @@ const ProductiveRow = React.memo(function ProductiveRow({
   updatePreferences: UpdatePreferences
 }) {
   const title = application.windowTitle
+  const source = getApplicationSourceLabel(application.appClass)
   return (
     <label className="toggle-row productive-app-row">
       <span className="productive-app-copy">
         <strong>{title}</strong>
-        <span>{getApplicationSourceLabel(application.appClass)}</span>
+        <span>{source}</span>
       </span>
       <span className="switch">
         <input
           type="checkbox"
-          aria-label={`Count ${title} as productive`}
+          aria-label={`Count ${title} as productive · ${source}`}
           checked={checked}
           onChange={(event) => {
             const nextChecked = event.currentTarget.checked
@@ -333,7 +330,7 @@ function ProductiveSettings({preferences, updatePreferences}: {
 
   return <section className="settings-section">
     <h2>Productive applications</h2>
-    <p>Choose which apps and sites from the last 30 days count toward productive time.</p>
+    <p>Choose which titles from the last 30 days count toward productive time. Matching titles share one setting across apps and browsers.</p>
     <div className="choice-row">
       <div className="setting-options" onKeyDown={moveNavigationFocus} role="group" aria-label="Application source">
         {(["app", "browser"] as const).map(source => <button key={source} aria-pressed={applicationSource === source}
@@ -379,8 +376,15 @@ function Choice<T extends string | number>({label, detail, options, value, onCha
   </div>
 }
 
-function SettingsPage({preferences, updatePreferences, update, desktop, focusEnabled}:
-  ReturnType<typeof useDesktopPreferences> & { update: AppUpdateState }) {
+function nativeShell() {
+  return "isTauri" in window && window.isTauri === true
+}
+
+function SettingsPage({preferences, updatePreferences, update}: {
+  preferences: DesktopPreferences
+  update: AppUpdateState
+  updatePreferences: UpdatePreferences
+}) {
   const sections = ["General", "Focus", "Connect", "History", "Updates"] as const
   const [section, setSection] = React.useState<typeof sections[number]>("General")
   const [historyVisited, setHistoryVisited] = React.useState(false)
@@ -392,7 +396,7 @@ function SettingsPage({preferences, updatePreferences, update, desktop, focusEna
 
   return <div className="settings-page" ref={settingsRef}>
     <nav aria-label="Settings sections" className="settings-nav" onKeyDown={moveNavigationFocus}>
-      {sections.filter(name => desktop || name !== "Connect").map(name => <button key={name} aria-current={name === section ? "page" : undefined}
+      {sections.filter(name => nativeShell() || name !== "Connect").map(name => <button key={name} aria-current={name === section ? "page" : undefined}
         onClick={() => {setSection(name); if(name === "History") setHistoryVisited(true)}}>{name}</button>)}
     </nav>
     {section === "General" && <>
@@ -421,29 +425,27 @@ function SettingsPage({preferences, updatePreferences, update, desktop, focusEna
     </>}
     {section === "Focus" && <>
       <section className="settings-section">
-        {desktop ? (
-          <label className="toggle-row settings-toggle-row">
-            <span>
-              <strong id="focus-label">Enable Focus</strong>
-              <span className="setting-detail" id="focus-detail">
-                {focusEnabled
-                  ? "Turning this off cancels the current timer and keeps your history."
-                  : "Adds a Pomodoro timer to the toolbar and Focus stats to Insights."}
-              </span>
+        <label className="toggle-row settings-toggle-row">
+          <span>
+            <strong id="focus-label">Enable Focus</strong>
+            <span className="setting-detail" id="focus-detail">
+              {preferences.focusEnabled
+                ? "Turning this off cancels the current timer and keeps your history."
+                : "Adds a Pomodoro timer to the toolbar and Focus stats to Insights."}
             </span>
-            <span className="switch">
-              <input type="checkbox" checked={focusEnabled}
-                aria-labelledby="focus-label" aria-describedby="focus-detail"
-                onChange={event => updatePreferences({focusEnabled: event.currentTarget.checked})}/>
-              <span />
-            </span>
-          </label>
-        ) : <h2>Focused time</h2>}
-        {focusEnabled && <Choice label="Minimum session length" detail="Shorter sessions still count toward screen time."
+          </span>
+          <span className="switch">
+            <input type="checkbox" checked={preferences.focusEnabled}
+              aria-labelledby="focus-label" aria-describedby="focus-detail"
+              onChange={event => updatePreferences({focusEnabled: event.currentTarget.checked})}/>
+            <span />
+          </span>
+        </label>
+        {preferences.focusEnabled && <Choice label="Focus threshold" detail="Sessions this long count as focused in Insights. The Pomodoro timer runs separately."
           options={FOCUS_THRESHOLD_OPTIONS.map(m => [m, m+"m"] as const)} value={preferences.focusThresholdMinutes}
           onChange={focusThresholdMinutes => updatePreferences({focusThresholdMinutes})}/>}
       </section>
-      {focusEnabled && <ProductiveSettings preferences={preferences} updatePreferences={updatePreferences}/>}
+      {preferences.focusEnabled && <ProductiveSettings preferences={preferences} updatePreferences={updatePreferences}/>}
     </>}
     {section === "Connect" && <ConnectSettings/>}
     {historyVisited && <div hidden={section !== "History"}><HistorySettings/></div>}
@@ -454,11 +456,10 @@ function SettingsPage({preferences, updatePreferences, update, desktop, focusEna
 }
 
 function App() {
-  const settings = useDesktopPreferences()
-  const { preferences, updatePreferences, focusEnabled } = settings
+  const { preferences, updatePreferences } = useDesktopPreferences()
   React.useEffect(() => {
-    if (!focusEnabled) cancelSavedPomodoro()
-  }, [focusEnabled])
+    if (!preferences.focusEnabled) cancelSavedPomodoro()
+  }, [preferences.focusEnabled])
   const update = useAppUpdate()
   const releaseNotice = useReleaseNotice(update.infoLoaded ? update.info.version : null, update.info.hasExistingActivity ?? false)
   const [page, setPage] = React.useState<DesktopPage>("overview")
@@ -498,6 +499,11 @@ function App() {
       document.documentElement.style.removeProperty("--desktop-sidebar-width")
     }
   }, [preferences.fontSize, preferences.sidebarWidth, preferences.colorTheme, resolvedTheme])
+
+  React.useLayoutEffect(() => {
+    const active = document.activeElement
+    if (active?.closest(".settings-page")) active.scrollIntoView?.({ block: "nearest" })
+  }, [preferences.fontSize])
 
   const requestRefresh = React.useCallback(() => {
     setRefreshRequestedAt(new Date())
@@ -705,7 +711,7 @@ function App() {
             </div>
           )}
           <div className="topbar-actions">
-            {focusEnabled && <PomodoroTimer />}
+            {preferences.focusEnabled && <PomodoroTimer />}
             <ThemePicker value={preferences.colorTheme} onChange={(colorTheme) => updatePreferences({ colorTheme })} />
             <ThemeIconToggle
               isDark={resolvedTheme === "dark"}
@@ -721,7 +727,7 @@ function App() {
         <section className="content-area" id="main-content" aria-label={pageTitle} tabIndex={-1} ref={contentAreaRef}>
           {page === "dataflow" ? <DataflowPage range={range} refreshVersion={refreshVersion} /> : null}
           {page === "overview" ? (
-            <CombinedOverview enabled={settings.desktop} range={range} refreshVersion={refreshVersion}>
+            <CombinedOverview enabled={nativeShell()} range={range} refreshVersion={refreshVersion}>
               <OverviewPage
                 range={range}
                 refreshVersion={refreshVersion}
@@ -735,7 +741,7 @@ function App() {
             <InsightsPage
               range={range}
               refreshVersion={refreshVersion}
-              focusThresholdMinutes={focusEnabled ? preferences.focusThresholdMinutes : null}
+              focusThresholdMinutes={preferences.focusEnabled ? preferences.focusThresholdMinutes : null}
               mappingRules={preferences.mappingRules}
             />
           ) : null}
@@ -760,7 +766,13 @@ function App() {
               onSave={(mappingRules) => updatePreferences({ mappingRules })}
             />
           ) : null}
-          {page === "settings" ? <SettingsPage {...settings} update={update} /> : null}
+          {page === "settings" ? (
+            <SettingsPage
+              preferences={preferences}
+              updatePreferences={updatePreferences}
+              update={update}
+            />
+          ) : null}
           {page === "keybindings" ? (
             <KeybindingsPage
               bindings={preferences.keybindings}

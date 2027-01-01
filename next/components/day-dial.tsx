@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const segments = [
   { start: 0, end: 60, color: "var(--accent)", app: "VS Code", kind: "One more idea" },
@@ -36,6 +36,7 @@ function currentISTMinute() {
 }
 
 export function DayDial() {
+  const slider = useRef<HTMLInputElement>(null);
   const [liveMinute, setLiveMinute] = useState<number | null>(null);
   const [previewMinute, setPreviewMinute] = useState<number | null>(null);
   useEffect(() => {
@@ -73,9 +74,16 @@ export function DayDial() {
       <div className="dial-center"><span className="mono">A day in motion</span><span className="dial-time">{liveMinute === null && previewMinute === null ? "--:--" : time}</span><span className="dial-zone mono">IST · UTC+05:30</span><span className="dial-app">{selected.app}</span><span className="dial-description">{selected.kind}</span></div>
     </div>
     <div className="day-scrubber">
-      <div className="scrubber-caption"><label htmlFor="day-minute">Drag through a day <span>→</span></label><div className="scrubber-status">{previewMinute !== null && <button type="button" onClick={() => setPreviewMinute(null)}>Back to now</button>}<span className="mono">Illustrative data · IST</span></div></div>
+      <div className="scrubber-caption">
+        <label htmlFor="day-minute">Drag through a day</label>
+        <span id="sample-day" className="mono">Illustrative data</span>
+        {previewMinute !== null && <button type="button" onClick={() => {
+          setPreviewMinute(null);
+          slider.current?.focus({preventScroll:true});
+        }}>Back to now</button>}
+      </div>
       <div className="scrubber-track"><div className="time-rail" aria-hidden="true">{segments.map(s => <span key={s.start} style={{ width: `${(s.end - s.start) / 14.4}%`, background: s.color }} />)}</div>
-      <input id="day-minute" type="range" min="0" max="1439" value={minute} onChange={e => setPreviewMinute(Number(e.target.value))} aria-valuetext={`${time} IST, ${selected.app}, ${selected.kind}`} /></div>
+      <input ref={slider} aria-describedby="sample-day" id="day-minute" type="range" min="0" max="1439" value={minute} onChange={e => setPreviewMinute(Number(e.target.value))} aria-valuetext={`${time} IST, ${selected.app}, ${selected.kind}`} /></div>
       <div className="rail-labels mono"><span>00:00</span><span>12:00</span><span>24:00</span></div>
     </div>
   </div>;

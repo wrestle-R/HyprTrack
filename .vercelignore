@@ -3,6 +3,9 @@ tauri/node_modules/
 tauri/dist/
 tauri/public/
 local-docs/
+android/
+connect/
+/assets/
 next/public/play/
 collector/
 .git/

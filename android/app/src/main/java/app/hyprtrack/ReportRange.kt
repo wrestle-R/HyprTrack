@@ -12,6 +12,11 @@ internal val rangeOptions = listOf(
 
 internal data class ReportRange(val from: LocalDate, val through: LocalDate) {
     val count = ChronoUnit.DAYS.between(from, through).toInt() + 1
+    val firstCalendarMonth: LocalDate get() {
+        val month = from.withDayOfMonth(1)
+        return if (from == through && from.dayOfMonth <= 7 && month > LocalDate.of(1970, 1, 1))
+            month.minusMonths(1) else month
+    }
     val previous get() = ReportRange(from.minusDays(count.toLong()), from.minusDays(1))
     val label: String get() {
         val date = DateTimeFormatter.ofPattern("d MMM yyyy")
@@ -20,6 +25,12 @@ internal data class ReportRange(val from: LocalDate, val through: LocalDate) {
     }
 
     companion object {
+        fun custom(from: String, through: String, today: LocalDate): ReportRange? {
+            val start = from.reportDate() ?: return null
+            val end = through.reportDate() ?: return null
+            return if (start.year >= 1970 && start <= end && end <= today) ReportRange(start, end) else null
+        }
+
         fun selected(key: String, today: LocalDate): ReportRange {
             val yesterday = today.minusDays(1)
             return when (key) {
@@ -29,13 +40,9 @@ internal data class ReportRange(val from: LocalDate, val through: LocalDate) {
                 "Last 30 days" -> ReportRange(today.minusDays(29), today)
                 "This month" -> ReportRange(today.withDayOfMonth(1), today)
                 "This year" -> ReportRange(today.withDayOfYear(1), today)
-                else -> runCatching {
-                    require('/' in key)
-                    val start = LocalDate.parse(key.substringBefore('/'))
-                    val end = LocalDate.parse(key.substringAfter('/'))
-                    require(start.year >= 1970 && start <= end && end <= today)
-                    ReportRange(start, end)
-                }.getOrElse { ReportRange(today, today) }
+                else -> key.indexOf('/').takeIf { it >= 0 }?.let { separator ->
+                    custom(key.substring(0, separator), key.substring(separator + 1), today)
+                } ?: ReportRange(today, today)
             }
         }
 
@@ -45,6 +52,9 @@ internal data class ReportRange(val from: LocalDate, val through: LocalDate) {
         }
     }
 }
+
+internal fun String.reportDate(): LocalDate? =
+    if (length == 10) runCatching { LocalDate.parse(this) }.getOrNull() else null
 
 internal val Day.hasUsageReading get() = coverageThrough != null || sessions != null || total > 0 ||
     pickups != null || unlocks != null

@@ -3,7 +3,7 @@ import { isMac, isWindows } from "./login-recording"
 import { memo, useDeferredValue, useEffect, useId, useMemo, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowDown01Icon, ArrowUp01Icon, InternetIcon } from "@hugeicons/core-free-icons"
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, type DotItemDotProps } from "recharts"
 import { useDesktopQuery } from "../hooks/use-desktop-query"
 import { getNetwork } from "../lib/desktop-api"
 import { formatTimestamp } from "../lib/format"
@@ -18,20 +18,22 @@ const STATUS_LABELS: Record<string, string> = {
   error: "Needs attention", not_running: "Waiting for collector",
 }
 
-function TransferTooltip({ active, payload }: {
+function TransferTooltip({ active, payload, series }: {
   active?: boolean
   payload?: Array<{ payload?: NetworkPoint }>
+  series: Series
 }) {
   const point = payload?.[0]?.payload
   if (!active || !point) return null
   return <div className="chart-tooltip dataflow-tooltip">
     <span>{point.label} · IST</span>
-    <div><i className="dataflow-dot download" />Downloaded<strong>{point.rxBytes === null ? "No observation" : formatBytes(point.rxBytes)}</strong></div>
-    <div><i className="dataflow-dot upload" />Uploaded<strong>{point.txBytes === null ? "No observation" : formatBytes(point.txBytes)}</strong></div>
+    {series !== "upload" && <div><i className="dataflow-dot download" />Downloaded<strong>{point.rxBytes === null ? "No samples" : formatBytes(point.rxBytes)}</strong></div>}
+    {series !== "download" && <div><i className="dataflow-dot upload" />Uploaded<strong>{point.txBytes === null ? "No samples" : formatBytes(point.txBytes)}</strong></div>}
   </div>
 }
 
 type Series = "both" | "download" | "upload"
+const rangeLabels = { today: "Today", "7d": "7 days", "30d": "30 days" }
 
 type Health = NetworkData["health"]
 type Scope = "all" | NetworkApplication["scope"]
@@ -143,11 +145,11 @@ export const DataflowPage = memo(function DataflowPage({ range, refreshVersion }
   return <div className="page-stack dataflow-page" aria-busy={query.refreshing}>
     <RefreshStatus refreshing={query.refreshing} error={query.error} />
     <header className="dataflow-intro">
-      <h1>Internet usage</h1>
+      <h1>Internet usage{allHistory && <span> · {data.rangeLabel}</span>}</h1>
       <span className={`dataflow-status ${data.health.state}`} role="status"><i />{recordingStatus(data.health)}</span>
       {data.health.updatedAt && <span>Last report {formatTimestamp(data.health.updatedAt, true)}</span>}
       <button type="button" className="button secondary" aria-pressed={allHistory} onClick={() => setAllHistory(value => !value)}>
-        {allHistory ? "Selected range" : "All history"}
+        {allHistory ? `Back to ${rangeLabels[range]}` : "All history"}
       </button>
     </header>
     <section className="dataflow-stats" aria-label="Internet usage totals">
@@ -285,6 +287,12 @@ const ApplicationTable = memo(function ApplicationTable({ apps, limit, rangeLabe
     </table>
 })
 
+// A sample between two gaps has no line segment. Keep it visible, including at 0 B.
+function isolatedSample({ cx, cy, stroke, index, points }: DotItemDotProps) {
+  if (cy == null || points[index - 1]?.y != null || points[index + 1]?.y != null) return null
+  return <circle cx={cx} cy={cy} r={3} fill={stroke} />
+}
+
 const TransferChart = memo(function TransferChart({
   data, series, setSeries, measured,
 }: {
@@ -294,26 +302,34 @@ const TransferChart = memo(function TransferChart({
   measured: boolean
 }) {
   const gradientId = useId().replace(/:/g, "")
+  const totals = [
+    series !== "upload" && `${formatBytes(data.rxBytes)} downloaded`,
+    series !== "download" && `${formatBytes(data.txBytes)} uploaded`,
+  ].filter(Boolean).join(" and ")
   return <section className="panel dataflow-chart-panel">
       <div className="panel-header">
-        <div><h2>Transfers over time</h2><p>{data.rangeLabel} · IST{measured && " · Gaps mean no samples."}</p></div>
+        <div>
+          <h2>Transfers over time</h2>
+          <p>{data.rangeLabel} · IST{measured && ` · ${data.coveragePercent}% recorded. Gaps mean no samples.`}</p>
+        </div>
         {measured && <div className="segmented-control" role="group" aria-label="Graph series">
           {(["both", "download", "upload"] as const).map(value => <button type="button" key={value} className={series === value ? "active" : ""} aria-pressed={series === value} onClick={() => setSeries(value)}>
-            {value !== "both" && <i className={`dataflow-dot ${value}`} />}
+            {value === series ? <span aria-hidden="true" className="dataflow-check">✓</span>
+              : value !== "both" && <i className={`dataflow-dot ${value}`} />}
             {value === "both" ? "Both" : value === "download" ? "Download" : "Upload"}
           </button>)}
         </div>}
       </div>
-      {measured ? <div className="dataflow-chart" role="img" aria-label={`Internet usage: ${formatBytes(data.rxBytes)} downloaded and ${formatBytes(data.txBytes)} uploaded.`}>
+      {measured ? <div className="dataflow-chart" role="img" aria-label={`Internet usage for ${data.rangeLabel}, ${totals}.`}>
           <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <AreaChart data={data.timeline} margin={{ top: 16, right: 12, bottom: 0, left: 0 }} accessibilityLayer>
               <defs><linearGradient id={`${gradientId}-rx`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--primary)" stopOpacity={0.2} /><stop offset="100%" stopColor="var(--primary)" stopOpacity={0} /></linearGradient><linearGradient id={`${gradientId}-tx`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--signal)" stopOpacity={0.12} /><stop offset="100%" stopColor="var(--signal)" stopOpacity={0} /></linearGradient></defs>
               <CartesianGrid stroke="var(--border)" strokeDasharray="3 6" vertical={false} />
               <XAxis dataKey="label" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickLine={false} axisLine={false} minTickGap={32} tickMargin={12} />
-              <YAxis tickFormatter={formatBytes} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} width={65} />
-              <Tooltip content={<TransferTooltip />} cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 4" }} />
-              {series !== "upload" ? <Area type="monotone" dataKey="rxBytes" name="Downloaded" stroke="var(--primary)" fill={`url(#${gradientId}-rx)`} strokeWidth={2.4} connectNulls={false} isAnimationActive={false} dot={false} activeDot={{ r: 4, strokeWidth: 3, stroke: "var(--card)" }} /> : null}
-              {series !== "download" ? <Area type="monotone" dataKey="txBytes" name="Uploaded" stroke="var(--signal)" fill={`url(#${gradientId}-tx)`} strokeWidth={2} strokeDasharray="5 4" connectNulls={false} isAnimationActive={false} dot={false} activeDot={{ r: 4, strokeWidth: 3, stroke: "var(--card)" }} /> : null}
+              <YAxis tickFormatter={formatBytes} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} width={65} />
+              <Tooltip filterNull={false} content={<TransferTooltip series={series} />} cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 4" }} />
+              {series !== "upload" ? <Area type="monotone" dataKey="rxBytes" name="Downloaded" stroke="var(--primary)" fill={`url(#${gradientId}-rx)`} strokeWidth={2.4} connectNulls={false} isAnimationActive={false} dot={isolatedSample} activeDot={{ r: 4, strokeWidth: 3, stroke: "var(--card)" }} /> : null}
+              {series !== "download" ? <Area type="monotone" dataKey="txBytes" name="Uploaded" stroke="var(--signal)" fill={`url(#${gradientId}-tx)`} strokeWidth={2} strokeDasharray="5 4" connectNulls={false} isAnimationActive={false} dot={isolatedSample} activeDot={{ r: 4, strokeWidth: 3, stroke: "var(--card)" }} /> : null}
             </AreaChart>
           </ResponsiveContainer>
         </div>

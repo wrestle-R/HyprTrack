@@ -21,7 +21,7 @@ function mockConnect(devices = [phone], mode = "local") {
   const watchers = new Map<string, (next: typeof status) => void>()
   const held = new Map<string, () => void>()
   const reports: (Request & { op: string; id: string })[] = []
-  const data = { phoneMinutes: 45, missingDay: false, holdIntervals: false }
+  const data = { phoneMinutes: 45, missingDay: false, holdIntervals: false, fail: false }
   const today = new Date()
   const dates = Array.from({ length: 30 }, (_, i) => {
     const ago = 29 - i
@@ -45,6 +45,7 @@ function mockConnect(devices = [phone], mode = "local") {
     const { id, op } = payload
     const request: Request = JSON.parse(payload.request)
     reports.push({ ...request, op, id })
+    if (data.fail) throw new Error("Synthetic network failure")
     const mobile = op === "query"
     const intervals: number[][] = []
     // Index by days ago. Yesterday's sessions overlap for 15 minutes.
@@ -195,12 +196,39 @@ it.each(["phone removal", "window hide"])("clears visible phone data immediately
   expect(screen.queryByText("Phone total")).toBeNull()
 })
 
+it("clears old names and reserves the new report grid across failures and retries", async () => {
+  const { data, held } = mockConnect()
+  const view = render(overview())
+  await selectCombined()
+  expect(await screen.findByText("Pocket Reader")).toBeVisible()
+  data.fail = true
+  view.rerender(overview("30d"))
+  expect(await screen.findByRole("button", { name: "Try again" })).toBeVisible()
+  expect(screen.queryByText("Pocket Reader")).toBeNull()
+  data.fail = false
+  data.holdIntervals = true
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+  await waitFor(() => expect(held.size).toBe(2))
+  const region = screen.getByRole("region", { name: "Combined report" })
+  expect(within(region).getByRole("status")).toHaveTextContent("Reading both devices")
+  expect(region.querySelector(".ht-pair")).toHaveAttribute("aria-busy", "true")
+  expect(region.querySelectorAll(".placeholder-stat")).toHaveLength(4)
+  expect(region.querySelector(".placeholder-plot")).not.toBeNull()
+  expect(region.querySelectorAll(".placeholder-list")).toHaveLength(2)
+  expect(region).not.toHaveTextContent(/Pocket Reader|Editor|0 min/)
+  await act(async () => { held.forEach(resolve => resolve()) })
+  expect(await screen.findByText("Pocket Reader")).toBeVisible()
+  expect(region.querySelector(".placeholder")).toBeNull()
+  expect(region.querySelector(".ht-pair")).toHaveAttribute("aria-busy", "false")
+})
+
 it.each(["remove", "hide", "switch", "unmount", "range change"])("cancels pending reads and ignores late replies on %s", async action => {
   const { data, held, removePhone } = mockConnect()
   data.holdIntervals = true
   const view = render(overview())
   await selectCombined()
   await waitFor(() => expect(held.size).toBe(2))
+  expect(document.querySelector(".ht-pair .placeholder")).toHaveAttribute("aria-hidden", "true")
   if (action === "remove") await act(async () => { removePhone() })
   if (action === "hide") hideWindow()
   if (action === "switch") fireEvent.click(screen.getByRole("button", { name: "This desktop" }))

@@ -6,10 +6,64 @@ import android.graphics.Color
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.time.LocalDate
 
 class WrappedPosterTest {
+    @Test fun calendarSeparatesTheCountAndLabelAtExportAndPreviewSize() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val art = StoryArt(context)
+        val evidence = if (InstrumentationRegistry.getArguments().getString("disposable") == "true")
+            File(context.filesDir,"story").apply { check(isDirectory || mkdirs()) } else null
+        val measurements = StringBuilder("days,landscape,light,gap_px,clear_columns_at_25_percent\n")
+        val first = LocalDate.of(2024, 1, 1)
+        val days = List(366) { Day(first.plusDays(it.toLong()), mapOf("notes" to MINUTE)) }
+        for (count in listOf(1, 9, 99, 120, 365, 366)) {
+            val story = YearStory(Report(days.take(count)), first.year, mapOf("notes" to "Field Notes"))
+            val label = if (count == 1) "1 active day." else "$count active days."
+            assertTrue(story.describe(Chapter.POSTER).contains(label))
+            for (wide in listOf(false, true)) for (light in listOf(false, true)) {
+                val image = art.poster(story, light, wide, hideApps = light)
+                try {
+                    val row = if (wide) 380 else 700
+                    val right = if (wide) 398 else 558
+                    val case = "$count days, landscape=$wide, light=$light"
+                    // Project the ink in the mint tile, above the calendar dots.
+                    // The tall digits extend above the lowercase label. Start at
+                    // the rightmost tall stroke, then find the next word break.
+                    fun ink(x: Int, top: Int, bottom: Int) =
+                        (top until bottom).any { Color.green(image.getPixel(x, row + it)) < 100 }
+                    val tall = (36 until right - 8).last { ink(it, 24, 57) }
+                    val end = (tall until right - 8).first { !ink(it, 24, 119) }
+                    val start = (end until right - 8).first { ink(it, 24, 119) }
+                    val gap = start - end
+                    assertTrue("$case, word gap $gap px", gap in 14..40)
+                    val last = (start until right - 8).last { ink(it, 24, 119) }
+                    assertTrue("$case, clipped label", last < right - 16 && last - start >= 120)
+                    val small = Bitmap.createScaledBitmap(image, image.width / 4, image.height / 4, true)
+                    try {
+                        val clear = (end / 4 until start / 4).count { x ->
+                            ((row + 24) / 4 until (row + 119) / 4).all { y ->
+                                Color.green(small.getPixel(x, y)) > 190
+                            }
+                        }
+                        assertTrue("$case, only $clear clear columns at 25%", clear >= 2)
+                        measurements.appendLine("$count,$wide,$light,$gap,$clear")
+                    } finally { small.recycle() }
+                    if (evidence != null && count == 365 && wide == light) {
+                        val shape = if (wide) "landscape" else "portrait"
+                        File(evidence,"365-$shape.png").outputStream().buffered().use {
+                            check(image.compress(Bitmap.CompressFormat.PNG,100,it))
+                        }
+                    }
+                } finally { image.recycle() }
+            }
+        }
+        if (evidence != null) File(evidence,"calendar.csv").writeText(measurements.toString())
+    }
+
     @Test fun sixDigitTotalsKeepTheLastDigitInBothPosterShapes() {
         val art = StoryArt(InstrumentationRegistry.getInstrumentation().targetContext)
         val first = LocalDate.of(2026, 1, 1)
@@ -83,12 +137,12 @@ class WrappedPosterTest {
         )
         val a = story("Mail", 0)
         val b = story("Private activity", 70*MINUTE)
-        for (wide in listOf(false, true)) for (hidden in listOf(true, false)) {
-            val first = art.poster(a, light=wide, landscape=wide, hideApps=hidden)
+        for (wide in listOf(false, true)) for (light in listOf(false, true)) for (hidden in listOf(true, false)) {
+            val first = art.poster(a, light=light, landscape=wide, hideApps=hidden)
             try {
-                val second = art.poster(b, light=wide, landscape=wide, hideApps=hidden)
+                val second = art.poster(b, light=light, landscape=wide, hideApps=hidden)
                 try {
-                    assertEquals("Landscape $wide, hidden $hidden", hidden, first.sameAs(second))
+                    assertEquals("Landscape $wide, light $light, hidden $hidden", hidden, first.sameAs(second))
                 } finally { second.recycle() }
             } finally { first.recycle() }
         }

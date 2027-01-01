@@ -10,7 +10,6 @@ import android.provider.MediaStore
 import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -26,6 +25,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clipToBounds
@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,6 +43,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
 import java.io.File
@@ -78,6 +80,9 @@ internal suspend fun saveImage(context: Context, image:Bitmap, year:Int) = withC
     val uri=checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values))
     try {
         checkNotNull(resolver.openOutputStream(uri)).use { check(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
+        // PNG compression is blocking. A closed or replaced preview must
+        // discard its pending row instead of publishing it on completion.
+        ensureActive()
         values.clear()
         values.put(MediaStore.Images.Media.IS_PENDING,0)
         check(resolver.update(uri,values,null,null)==1)
@@ -94,6 +99,7 @@ internal suspend fun snapshotIntent(context:Context, image:Bitmap): Intent {
         val file=File(folder,"HyprTrack-${java.util.UUID.randomUUID()}.png")
         try {
             file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
+            ensureActive()
             FileProvider.getUriForFile(context,"${context.packageName}.snapshot",file)
         } catch (e:Exception) {
             file.delete()
@@ -129,6 +135,35 @@ internal suspend fun snapshotIntent(context:Context, image:Bitmap): Intent {
     }
 }
 
+// Only the content inside the insets changes palette. HyprTheme still owns
+// the status and navigation bars and their matching icon contrast.
+@Composable internal fun WrappedSurface(content: @Composable ColumnScope.() -> Unit) {
+    val bars = base
+    val colors = remember {
+        darkColorScheme(
+            background = Color(plum), surfaceContainerHigh = Color(plum),
+            // DeviceTabs uses surface for the selected tab, including the
+            // desktop chooser when more than one peer is online.
+            surface = Color(0xff7954c0), primary = Color(cream),
+            onSurface = Color(cream), onSurfaceVariant = Color(0xffe4def5)
+        )
+    }
+    MaterialTheme(colorScheme = colors) {
+        Column(Modifier.fillMaxSize().background(bars).safeDrawingPadding().background(base),content=content)
+    }
+}
+
+internal data class PosterOptions(
+    val light: Boolean = false, val landscape: Boolean = false, val hideApps: Boolean = false
+) {
+    companion object {
+        val saver = listSaver<PosterOptions,Boolean>(
+            save = { listOf(it.light,it.landscape,it.hideApps) },
+            restore = { PosterOptions(it[0],it[1],it[2]) }
+        )
+    }
+}
+
 @Composable fun WrappedPage(s: State, close: () -> Unit) {
     val app = LocalContext.current.tracker
     val version = prefVersion()
@@ -144,7 +179,10 @@ internal suspend fun snapshotIntent(context:Context, image:Bitmap): Intent {
         } catch (e: CancellationException) { throw e }
           catch (_: Exception) { years = listOf(year) }
     }
-    Column(Modifier.fillMaxSize().background(base).safeDrawingPadding()) {
+    // Retain the privacy choice across source and year changes, never the
+    // report, an expanded dialog or the bitmap itself.
+    val poster = rememberSaveable(stateSaver=PosterOptions.saver) { mutableStateOf(PosterOptions()) }
+    WrappedSurface {
         DeviceYear(s,year) { effective,report,remote ->
             val overlap = LocalOverlap.current.takeIf { remote }
             val series = LocalCombinedSeries.current.takeIf { overlap != null }
@@ -160,24 +198,27 @@ internal suspend fun snapshotIntent(context:Context, image:Bitmap): Intent {
             // Changing device or losing the connection disposes every chart and
             // bitmap. Only control state is saveable, never the annual report.
             key(year,remote,overlap != null,effective.focusEnabled) {
-                StoryPlayer(story,years,{ year=it },close)
+                StoryPlayer(story,years,{ year=it },close,poster)
             }
         }
     }
 }
 
-@Composable private fun StoryPlayer(story: YearStory, years: List<Int>, choose: (Int) -> Unit, close: () -> Unit) {
-    val activity = LocalActivity.current as MainActivity
-    val art = remember(activity) { StoryArt(activity) }
+@Composable internal fun StoryPlayer(
+    story: YearStory, years: List<Int>, choose: (Int) -> Unit, close: () -> Unit,
+    poster: MutableState<PosterOptions>, reduced: Boolean = reduceWrappedMotion(),
+    render: suspend (Context, YearStory, PosterOptions) -> Bitmap = ::renderPoster,
+    export: suspend (Context, Bitmap, Int, Boolean) -> Unit = ::exportPoster
+) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val art = remember(context) { StoryArt(context) }
     val chapters = story.chapters
-    val reduced = reduceWrappedMotion()
-    val reader = activity.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
+    val reader = context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
     var paused by rememberSaveable { mutableStateOf(reduced || reader) }
     var selected by rememberSaveable { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
-    var hideApps by rememberSaveable { mutableStateOf(false) }
-    var light by rememberSaveable { mutableStateOf(false) }
-    var landscape by rememberSaveable { mutableStateOf(false) }
+    val hideApps = poster.value.hideApps
     val index = selected.coerceIn(chapters.indices)
     val chapter = chapters[index]
     val fg = Color(chapter.ink)
@@ -201,19 +242,22 @@ internal suspend fun snapshotIntent(context:Context, image:Bitmap): Intent {
         showComplete = true
     }
     BackHandler(index>0) { go(index-1) }
-    LaunchedEffect(clock,paused,menu,reading,reduced,playable) {
+    LaunchedEffect(clock,paused,menu,reading,reduced,playable,lifecycle) {
         if (paused || menu || reading || reduced || !playable) return@LaunchedEffect
-        activity.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val length = when (chapter) {
                 Chapter.TICKET, Chapter.APPS, Chapter.DEVICES, Chapter.MIX -> 8500
                 Chapter.MONTHS, Chapter.CLOCK -> 9300
                 else -> 6500
             }
             clock.animateTo(1f,tween(((1-clock.value)*length).toInt(),easing=LinearEasing))
-            if (selected==index) go(index+1)
+            if (selected==index && !paused && !menu && !reading) go(index+1)
         }
     }
-    val paper by animateColorAsState(Color(chapter.paper),tween(if (reduced) 0 else 240),label="Story paper")
+    // The poster has no outgoing chapter on top of it. Switch its whole
+    // background on the same frame as the empty print, even with motion on.
+    val paper = if (last || reduced) Color(chapter.paper)
+        else animateColorAsState(Color(chapter.paper),tween(240),label="Story paper").value
     val fontScale = LocalDensity.current.fontScale
     if (reading) AlertDialog(
         onDismissRequest={reading=false},
@@ -287,8 +331,7 @@ internal suspend fun snapshotIntent(context:Context, image:Bitmap): Intent {
                 IconButton(onClick=close) { Icon(Icons.Default.Close,"Close Wrapped",tint=fg) }
             }
             if (last) {
-                PosterPage(story,light,landscape,hideApps,{light=!light},{landscape=!landscape},{hideApps=!hideApps},
-                    {go(index-1)},{paused=reduced || reader;go(0)})
+                PosterPage(story,poster,{go(index-1)},{paused=reduced || reader;go(0)},render,export)
             } else {
                 val gestures = if (!playable) Modifier else Modifier
                     .pointerInput(index,chapter) {
@@ -335,7 +378,7 @@ internal suspend fun snapshotIntent(context:Context, image:Bitmap): Intent {
                         }
                     }
                 }) {
-                    key(chapters) {
+                    key(story) {
                         AnimatedContent(chapter,modifier=Modifier.fillMaxSize(),label="Chapter",transitionSpec={
                             val direction=if(targetState.ordinal>initialState.ordinal) 1 else -1
                             if (reduced) EnterTransition.None togetherWith ExitTransition.None
@@ -364,42 +407,71 @@ internal suspend fun snapshotIntent(context:Context, image:Bitmap): Intent {
     }
 }
 
-@Composable private fun ColumnScope.PosterPage(
-    story:YearStory, light:Boolean, landscape:Boolean, hideApps:Boolean,
-    theme:()->Unit, orientation:()->Unit, privacy:()->Unit, back:()->Unit, replay:()->Unit
-) {
-    val ctx=LocalContext.current
-    val scope=rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(false) }
-    var attempt by remember { mutableIntStateOf(0) }
-    // A change of privacy or device drops the previous bitmap immediately.
-    // Never leave an earlier print on screen or exportable while redrawing.
-    val result = key(story,light,landscape,hideApps,attempt) {
-        produceState<Result<Bitmap>?>(null) {
-            value=withContext(Dispatchers.Default) {
-                try { Result.success(StoryArt(ctx).poster(story,light,landscape,hideApps)) }
-                catch (e:CancellationException) { throw e }
-                catch (e:Exception) { Result.failure(e) }
-            }
-        }.value
+// Changes can arrive faster than a 6.6 MiB print can be painted. Queue
+// only live requests, without running several bitmap allocations in parallel.
+private val posterDispatcher = Dispatchers.Default.limitedParallelism(1)
+
+private suspend fun renderPoster(context: Context, story: YearStory, options: PosterOptions) =
+    withContext(posterDispatcher) {
+        StoryArt(context).poster(story,options.light,options.landscape,options.hideApps)
     }
-    val image=result?.getOrNull()
-    val fg=Color(cream)
-    val description=remember(story,hideApps) { story.describe(Chapter.POSTER,hideApps=hideApps) }
-    val reduced=reduceWrappedMotion()
-    fun output(save:Boolean) {
-        if(image==null || busy) return
-        busy=true
+
+private suspend fun exportPoster(context: Context, image: Bitmap, year: Int, save: Boolean) {
+    if (save) {
+        saveImage(context,image,year)
+        Toast.makeText(context,"Saved to Pictures / HyprTrack",Toast.LENGTH_SHORT).show()
+    } else {
+        val intent = snapshotIntent(context,image)
+        currentCoroutineContext().ensureActive()
+        context.launchSafely(Intent.createChooser(intent,"Share Wrapped"))
+    }
+}
+
+@Composable private fun ColumnScope.PosterPage(
+    story: YearStory, options: MutableState<PosterOptions>, back: () -> Unit, replay: () -> Unit,
+    render: suspend (Context, YearStory, PosterOptions) -> Bitmap,
+    export: suspend (Context, Bitmap, Int, Boolean) -> Unit
+) {
+    val ctx = LocalContext.current
+    val style = options.value
+    val (light,landscape,hideApps) = style
+    var generation by remember { mutableIntStateOf(0) }
+    val request = generation
+    // Key the entire lifetime of a print, including dialogs and output jobs.
+    // A new request starts empty even when an old renderer returns late.
+    val scope = key(story,style,request) { rememberCoroutineScope() }
+    var busy by remember(scope) { mutableStateOf(false) }
+    var expanded by remember(scope) { mutableStateOf(false) }
+    // Keep the result with its exact inputs. A producer restart alone can
+    // leave its old value visible until the replacement bitmap is ready.
+    val print = remember(story,style,request) { mutableStateOf<Result<Bitmap>?>(null) }
+    LaunchedEffect(print) {
+        val rendered = try { Result.success(render(ctx,story,style)) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Result.failure(e) }
+        ensureActive()
+        print.value = rendered
+    }
+    val result = print.value
+    val image = result?.getOrNull()
+    val fg = Color(cream)
+    val description = remember(story,hideApps) { story.describe(Chapter.POSTER,hideApps=hideApps) }
+    fun change(update: PosterOptions.() -> PosterOptions) {
+        if (busy || !scope.isActive) return
+        // Cancel a stale tap immediately, before the next composition.
+        print.value = null
+        options.value = options.value.update()
+        generation++
+    }
+    fun output(save: Boolean) {
+        // A second tap can arrive before Compose has disabled the buttons.
+        if (image == null || print.value?.getOrNull() !== image || busy || request != generation || !scope.isActive) return
+        busy = true
         scope.launch {
-            try {
-                if(save) {
-                    saveImage(ctx,image,story.year)
-                    Toast.makeText(ctx,"Saved to Pictures / HyprTrack",Toast.LENGTH_SHORT).show()
-                } else ctx.launchSafely(Intent.createChooser(snapshotIntent(ctx,image),"Share Wrapped"))
-            } catch (e:CancellationException) { throw e }
-              catch (_: Exception) { Toast.makeText(ctx,"Couldn't export your snapshot.",Toast.LENGTH_LONG).show() }
-            finally { busy=false }
+            try { export(ctx,image,story.year,save) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { Toast.makeText(ctx,"Couldn't export your snapshot.",Toast.LENGTH_LONG).show() }
+            finally { busy = false }
         }
     }
     if (expanded && image != null) Dialog(onDismissRequest={expanded=false},
@@ -411,15 +483,38 @@ internal suspend fun snapshotIntent(context:Context, image:Bitmap): Intent {
             }
         }
     }
+    val ratio = POSTER_LONG_SIDE.toFloat() / POSTER_SHORT_SIDE
     val preview: @Composable (Modifier) -> Unit = { modifier ->
-        Box(modifier.padding(horizontal=10.dp,vertical=4.dp),contentAlignment=Alignment.Center) {
-            when {
-                image!=null -> Image(image.asImageBitmap(),description,
-                    Modifier.fillMaxSize().clickable(onClickLabel="Enlarge snapshot") { expanded=true })
-                result?.isFailure==true -> TextButton(onClick={attempt++}) { Text("Retry preview",color=fg) }
-                reduced -> Text("Preparing snapshot…",color=fg)
-                else -> CircularProgressIndicator(color=fg)
+        val printColor = Color(if (light) cream else plum)
+        val ink = Color(if (light) plum else cream)
+        val failed = result?.isFailure == true
+        val enlarge = if (image == null) Modifier else Modifier.clickable(onClickLabel="Enlarge snapshot") {
+            if (request == generation) expanded = true
+        }
+        Column(modifier.padding(horizontal=10.dp,vertical=4.dp).then(enlarge),
+            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+            Box(Modifier.weight(1f,fill=false).aspectRatio(if (landscape) ratio else 1f/ratio)
+                .testTag("wrapped-print").background(printColor),contentAlignment=Alignment.Center) {
+                if (image != null) Image(image.asImageBitmap(),description,Modifier.fillMaxSize())
+                else {
+                    Box(Modifier.fillMaxSize().border(1.dp,ink.copy(alpha=.36f)),contentAlignment=Alignment.Center) {
+                        if (failed) TextButton(onClick={ generation++ }) { Text("Retry preview",color=ink) }
+                        else {
+                            // Static, non-personal artwork also works with motion disabled.
+                            val art = remember(ctx) { StoryArt(ctx) }
+                            Canvas(Modifier.fillMaxSize()) {
+                                art.record(drawContext.canvas.nativeCanvas,center.x,center.y,size.minDimension*.16f)
+                            }
+                        }
+                    }
+                }
             }
+            Text(when {
+                image != null -> "Tap to enlarge"
+                failed -> "Preview unavailable"
+                else -> "Preparing snapshot…"
+            },Modifier.padding(top=4.dp).semantics { liveRegion=LiveRegionMode.Polite },
+                color=fg,style=MaterialTheme.typography.bodyMedium)
         }
     }
     val actions: @Composable () -> Unit = {
@@ -429,35 +524,39 @@ internal suspend fun snapshotIntent(context:Context, image:Bitmap): Intent {
                 TextButton(onClick=replay,modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)) {
                     Text("Replay",color=fg)
                 }
-                TextButton(onClick=theme,enabled=!busy,modifier=Modifier.weight(1.15f),contentPadding=PaddingValues(4.dp)) {
-                    Text(if(light) "Use dark" else "Use light",color=fg)
+                TextButton(onClick={change { copy(light=!this.light) }},enabled=!busy,
+                    modifier=Modifier.weight(1.15f),contentPadding=PaddingValues(4.dp)) {
+                    Text(if(light) "Use dark" else "Use light")
                 }
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                TextButton(onClick=orientation,enabled=!busy,modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)) {
-                    Text(if(landscape) "Portrait" else "Landscape",color=fg)
+                TextButton(onClick={change { copy(landscape=!this.landscape) }},enabled=!busy,
+                    modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)) {
+                    Text(if(landscape) "Portrait" else "Landscape")
                 }
-                if (story.apps.isNotEmpty()) TextButton(onClick=privacy,enabled=!busy,
+                if (story.apps.isNotEmpty()) TextButton(onClick={change { copy(hideApps=!this.hideApps) }},enabled=!busy,
                     modifier=Modifier.weight(1.3f),contentPadding=PaddingValues(4.dp)) {
-                    Text(if(hideApps) "Show app names" else "Hide app names",color=fg)
+                    Text(if(hideApps) "Show app names" else "Hide app names")
                 }
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 Button(onClick={output(true)},enabled=image!=null && !busy,
                     modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(6.dp),
-                    colors=ButtonDefaults.buttonColors(containerColor=Color(cream),contentColor=Color(plum))) {
+                    colors=ButtonDefaults.buttonColors(containerColor=Color(cream),contentColor=Color(plum),
+                        disabledContainerColor=Color(0xff373341),disabledContentColor=Color(0xffc5bfd0))) {
                     Text("Save PNG")
                 }
                 Button(onClick={output(false)},enabled=image!=null && !busy,
                     modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(6.dp),
-                    colors=ButtonDefaults.buttonColors(containerColor=Color(orange),contentColor=Color(plum))) {
+                    colors=ButtonDefaults.buttonColors(containerColor=Color(orange),contentColor=Color(plum),
+                        disabledContainerColor=Color(0xff373341),disabledContentColor=Color(0xffc5bfd0))) {
                     Text("Share")
                 }
             }
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center) {
-        if (maxWidth > maxHeight && maxWidth >= 380.dp) {
+        if (maxWidth > maxHeight && maxWidth >= 380.dp && maxHeight >= 136.dp) {
             val actionWidth=(maxWidth*.45f).coerceIn(235.dp,345.dp)
             Row(Modifier.fillMaxSize(),verticalAlignment=Alignment.CenterVertically) {
                 preview(Modifier.weight(1f).fillMaxHeight())
@@ -465,7 +564,7 @@ internal suspend fun snapshotIntent(context:Context, image:Bitmap): Intent {
                     .verticalScroll(rememberScrollState())) { actions() }
             }
         } else {
-            val previewHeight=(maxHeight-152.dp).coerceAtLeast(104.dp)
+            val previewHeight=(maxHeight-152.dp).coerceAtLeast(136.dp)
             Column(Modifier.widthIn(max=550.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
                 preview(Modifier.fillMaxWidth().height(previewHeight))
                 actions()

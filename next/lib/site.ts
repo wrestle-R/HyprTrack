@@ -1,8 +1,23 @@
 export const VERSION = "2.4.1";
 export const WINDOWS_VERSION = "2.4.1";
 export const MAC_VERSION = "2.4.1";
+export const ANDROID_VERSION = "1.2.0";
+export const CONNECT_VERSION = "2.5.0";
 export const REPO = "https://github.com/wrestle-R/HyprTrack";
 export const RELEASE = `${REPO}/releases/tag/v${VERSION}`;
+export const ANDROID_RELEASE = `${REPO}/releases/tag/android-v${ANDROID_VERSION}`;
+export const ANDROID_SHA256 = "";
+export const ANDROID_FILES = [
+  { label: "Android APK", path: "/android", file: `HyprTrack-${ANDROID_VERSION}.apk` },
+  { label: "APK checksum", path: "/androidsum", file: `HyprTrack-${ANDROID_VERSION}.apk.sha256` },
+] as const;
+export const CONNECT_FILES = [
+  { label: "Linux x86-64", path: "/connect/linux", file: "HyprTrack-Connect-Linux-x64.tar.gz" },
+  { label: "Mac with Apple Silicon", path: "/connect/mac", file: "HyprTrack-Connect-Mac-Apple-Silicon.tar.gz" },
+  { label: "Mac with Intel", path: "/connect/intel", file: "HyprTrack-Connect-Mac-Intel.tar.gz" },
+  { label: "Windows x64", path: "/connect/windows", file: "HyprTrack-Connect-Windows-x64.zip" },
+  { label: "Checksums", path: "/connect/checksums", file: "SHA256SUMS" },
+] as const;
 export const LINUX_FILES = [
   { label: "AppImage", path: "/appimage", file: `HyprTrack.Desktop_${VERSION}_amd64.AppImage` },
   { label: "DEB", path: "/deb", file: `HyprTrack.Desktop_${VERSION}_amd64.deb` },
@@ -51,6 +66,8 @@ export const DOCS = [
   { slug: "performance", title: "Background usage", description: "Measured memory and CPU costs, and how to check your own machine." },
   { slug: "mac", title: "Mac setup", description: "Choose the right build for your Mac, check the download and set up recording at login." },
   { slug: "windows", title: "Windows setup", description: "Install HyprTrack for your Windows account and choose whether to record at sign-in." },
+  { slug: "android", title: "Android setup", description: "Install the signed app, choose what your phone records and add a home screen widget." },
+  { slug: "connect", title: "Pair your devices", description: "See phone and desktop time together. You can use either device on its own." },
   { slug: "troubleshooting", title: "Troubleshooting", description: "Resolve startup, recording and launcher issues." },
 ] as const;
 

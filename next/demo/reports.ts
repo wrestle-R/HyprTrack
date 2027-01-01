@@ -339,7 +339,7 @@ export function demoReport(command: string, args: Record<string, unknown>): unkn
       return { range, items: applications(rows).filter(row => matches(row, search)) } satisfies ApplicationsData;
     case "get_insights":
       return insights(range, days, rows, sessions(calendar.slice(-2 * count, -count), rules),
-        Number(args.focusThresholdMinutes ?? 25));
+        args.focusThresholdMinutes === null ? Infinity : Number(args.focusThresholdMinutes ?? 25));
     default: throw new Error(`Unknown demo report: ${command}`);
   }
 }

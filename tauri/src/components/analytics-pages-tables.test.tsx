@@ -45,6 +45,7 @@ describe("Applications", () => {
     const user = userEvent.setup()
     render(<ApplicationsPage {...props} />)
     const input = await screen.findByLabelText("Search applications")
+    expect(input).toHaveAccessibleDescription("Search by application class or title")
     await user.type(input, " RÉSU ")
     expect(screen.queryByText("Inbox")).toBeNull()
     expect(screen.getByText("Résumé")).toBeVisible()
@@ -92,6 +93,7 @@ describe("Activity", () => {
     vi.mocked(getActivity).mockResolvedValueOnce(activity).mockReturnValueOnce(pending)
     render(<ActivityPage {...props} compact={false} />)
     const input = await screen.findByLabelText("Search activity")
+    expect(input).toHaveAccessibleDescription("Search by application class or title")
     await user.type(input, "code")
     await waitFor(() => expect(getActivity).toHaveBeenLastCalledWith(expect.objectContaining({ search: "code" })))
     expect(getActivity).toHaveBeenCalledTimes(2)
@@ -135,4 +137,48 @@ describe("Activity", () => {
     expect(getActivity).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }))
     expect(screen.getByText("Résumé")).toBeVisible()
   })
+})
+
+it("shows the IST date once within a day and both dates across midnight", async () => {
+  const startAt = "2026-06-01T18:20:00Z"
+  const endAt = "2026-06-01T18:35:00Z"
+  vi.mocked(getActivity).mockResolvedValue({
+    ...activity,
+    sessions: [
+      { ...activity.sessions[0], startAt, endAt: "2026-06-01T18:25:00Z" },
+      { ...activity.sessions[0], startAt, endAt },
+    ],
+    lastHourCoverage: {
+      ...activity.lastHourCoverage, windowStart: startAt, windowEnd: "2026-06-01T19:20:00Z",
+    },
+  })
+  render(<ActivityPage {...props} compact />)
+  const [, sameDay, overnight] = await screen.findAllByRole("row")
+  expect(sameDay).toHaveTextContent(/1 Jun 2026.*11:50 pm.*11:55 pm/i)
+  expect(sameDay.textContent?.match(/1 Jun 2026/g)).toHaveLength(1)
+  expect(overnight).toHaveTextContent(/1 Jun 2026.*11:50 pm.*2 Jun 2026.*12:05 am/i)
+  expect(screen.getByText("Last 60 minutes").closest("section")).toHaveTextContent(/1 Jun 2026.*2 Jun 2026.*12:50 am/i)
+})
+
+it("explains missing coverage and reaches the last page of a filtered search", async () => {
+  const user = userEvent.setup()
+  vi.mocked(getActivity).mockImplementation(async ({ page }) => ({
+    ...activity,
+    sessions: [{ ...activity.sessions[0], windowTitle: page === 2 ? "Final result" : "First result" }],
+    pagination: { ...activity.pagination, page },
+    lastHourCoverage: { ...activity.lastHourCoverage, trackedMinutes: 0, untrackedMinutes: 60, coveragePercent: 0 },
+  }))
+  render(<ActivityPage {...props} compact={false} />)
+  const search = await screen.findByLabelText("Search activity")
+  const details = screen.getByText(/60 min untracked/).closest("summary")!
+  await user.click(details)
+  expect(screen.getByText(/unknown/i, { selector: "details p" })).toBeVisible()
+  await user.type(search, "result")
+  await screen.findByText("First result")
+  expect(search).toHaveFocus()
+  await user.click(screen.getByRole("button", { name: "Next" }))
+  expect(await screen.findByText("Final result")).toBeVisible()
+  expect(screen.getByRole("region", { name: /Activity results, page 2/ })).toHaveFocus()
+  expect(screen.getByRole("button", { name: "Next" })).toBeDisabled()
+  expect(getActivity).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, search: "result" }))
 })

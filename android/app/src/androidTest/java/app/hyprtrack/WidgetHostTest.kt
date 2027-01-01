@@ -25,9 +25,20 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RemoteViews
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -57,10 +68,69 @@ class WidgetHostTest {
     private val readings = MutableStateFlow(sample(17))
     private val providerChanges = mutableSetOf<Int>() // Accessed on the host's main thread.
     private val resets = mutableMapOf<Int, String>()
+    private var redactedCopy: Int? = null
+    private var exposedDuringReset = false
 
     @Before fun disposableOnly() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposable") == "true")
         assumeTrue(BuildConfig.DEBUG && app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
+    }
+
+    @Test fun allEditorPresetsAreReachableAndAnnouncedAtDoubleTextSize() {
+        val saved = mutableListOf<WidgetLook>()
+        ui.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                HyprTheme {
+                    Box(Modifier.size(320.dp, 410.dp)) {
+                        WidgetEditor(WidgetKind.Screen, WidgetLook(), false, false, null,
+                            onCancel = {}, onSave = { saved.add(it) })
+                    }
+                }
+            }
+        }
+        val stage = ui.onNodeWithTag("widget-preview")
+        val initial = stage.fetchSemanticsNode().size
+        fun select(tag: String) {
+            val item = ui.onNodeWithTag("widget-$tag").performScrollTo().assertIsDisplayed()
+            item.performClick().assertIsSelected()
+        }
+        val choices = listOf("small" to "1 by 1", "square" to "2 by 2", "standard" to "3 by 2",
+            "wide" to "4 by 2", "slim" to "4 by 1", "tall" to "2 by 3")
+        for ((key, size) in choices) {
+            select("size-$key")
+            ui.onNodeWithTag("widget-preview-size").assertContentDescriptionEquals("Preview, $size cells")
+            assertEquals(initial, stage.fetchSemanticsNode().size)
+        }
+        select("theme-light")
+        select("theme-app")
+        select("style-simple")
+        select("style-detailed")
+        ui.onNodeWithTag("widget-opacity").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(75f) }
+        ui.onNodeWithText("75%").assertExists()
+        val save = ui.onNodeWithTag("widget-save").performScrollTo().assertIsDisplayed()
+        val cancel = ui.onNodeWithTag("widget-cancel").assertIsDisplayed()
+        assertEquals(cancel.fetchSemanticsNode().boundsInRoot.center.y, save.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        save.performClick()
+        ui.runOnIdle { assertEquals(listOf(WidgetLook(opacity = 75)), saved) }
+    }
+
+    @Test fun galleryUsesOneOrTwoColumnsAsSpacePermits() {
+        val wide = mutableStateOf(false)
+        ui.setContent {
+            // Keep both test widths inside a compact emulator's window.
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density * .4f, 1f)) {
+                HyprTheme {
+                    Column(Modifier.size(if (wide.value) 660.dp else 320.dp, 500.dp)
+                        .verticalScroll(rememberScrollState())) { WidgetOptions(sample(17)) }
+                }
+            }
+        }
+        fun position(kind: String) = ui.onNodeWithTag("widget-gallery-$kind").fetchSemanticsNode().positionInRoot
+        assertTrue(position("Goal").y > position("Screen").y)
+        ui.runOnIdle { wide.value = true }
+        assertEquals(position("Goal").y, position("Screen").y, 1f)
+        assertNotEquals(position("Goal").x, position("Screen").x)
     }
 
     private fun usageAccess(allow: Boolean) {
@@ -94,28 +164,163 @@ class WidgetHostTest {
         }
     }
 
-    private fun AppWidgetHost.withCopy(test: (AppWidgetHostView) -> Unit) {
+    private fun AppWidgetHost.withCopy(providerKind: WidgetKind = kind, test: (AppWidgetHostView) -> Unit) {
         val id = allocateAppWidgetId()
         check(id != AppWidgetManager.INVALID_APPWIDGET_ID)
         try {
             val automation = inst.uiAutomation
             automation.adoptShellPermissionIdentity(Manifest.permission.BIND_APPWIDGET)
             try {
-                assertTrue("Could not bind the disposable Top apps widget",
-                    manager.bindAppWidgetIdIfAllowed(id, kind.component(app), options(272, 120)))
+                assertTrue("Could not bind the disposable ${providerKind.label} widget",
+                    manager.bindAppWidgetIdIfAllowed(id, providerKind.component(app), options(272, 120)))
             } finally {
                 automation.dropShellPermissionIdentity()
             }
             val info = requireNotNull(manager.getAppWidgetInfo(id))
-            assertEquals(kind.component(app), info.provider)
+            assertEquals(providerKind.component(app), info.provider)
             test(ui.runOnUiThread { createView(app, id, info) })
         } finally {
             deleteAppWidgetId(id)
         }
     }
 
+    private fun withPanel(host: AppWidgetHost, vararg copies: AppWidgetHostView, test: () -> Unit) {
+        val activity = ui.activity
+        val panel = ui.runOnUiThread {
+            LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                val scale = resources.displayMetrics.density
+                for (copy in copies) addView(copy, (272 * scale).toInt(), (120 * scale).toInt())
+                activity.setContentView(this)
+                host.startListening()
+            }
+        }
+        try {
+            test()
+        } finally {
+            ui.runOnUiThread {
+                host.stopListening()
+                panel.removeAllViews()
+            }
+        }
+    }
+
+    @Test fun changingTheGoalUpdatesBothDialsWithoutChangingEitherLook() {
+        val host = AppWidgetHost(app, 0x485458)
+        val old = app.prefs.all["goalMinutes"] as? Int
+        fun setGoal(minutes: Int) {
+            app.prefs.edit().putInt("goalMinutes", minutes).apply()
+            updateWidgets(app, readings.value)
+        }
+        fun AppWidgetHostView.goalFace(percent: String, look: WidgetLook): Bitmap {
+            var frame: Bitmap? = null
+            ui.waitUntil(15_000) {
+                frame = ui.runOnUiThread {
+                    val view = findViewById<ImageView>(R.id.widget_face)
+                    val bitmap = (view?.drawable as? BitmapDrawable)?.bitmap ?: return@runOnUiThread null
+                    val paper = bitmap.getPixel(bitmap.width / 2, 2)
+                    val text = view?.contentDescription.toString()
+                    bitmap.takeIf { "$percent used" in text && Color.alpha(paper) == 255 * look.opacity / 100 &&
+                        (if (look == light) Color.red(paper) > 220 else Color.red(paper) < 30) }
+                }
+                frame != null
+            }
+            return requireNotNull(frame)
+        }
+        try {
+            val fixture = sample(17)
+            readings.value = fixture.copy(days = listOf(Day(fixture.today, mapOf(SyntheticHistory.NOTES to 17 * MINUTE))))
+            withWidgetTestState(readings) {
+                host.withCopy(WidgetKind.Goal) { first ->
+                    host.withCopy(WidgetKind.Goal) { second ->
+                        withPanel(host, first, second) {
+                            runBlocking {
+                                app.saveWidgetLook(WidgetKind.Goal, first.appWidgetId, light)
+                                app.saveWidgetLook(WidgetKind.Goal, second.appWidgetId, dark)
+                            }
+                            setGoal(34)
+                            val before = first.goalFace("50%", light)
+                            val other = second.goalFace("50%", dark)
+                            setGoal(17)
+                            assertFalse(before.sameAs(first.goalFace("100%", light)))
+                            assertFalse(other.sameAs(second.goalFace("100%", dark)))
+                            runBlocking {
+                                assertEquals(light, app.widgetLook(first.appWidgetId))
+                                assertEquals(dark, app.widgetLook(second.appWidgetId))
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            if (old == null) app.prefs.edit().remove("goalMinutes").apply()
+            else app.prefs.edit().putInt("goalMinutes", old).apply()
+            updateWidgets(app, app.state.value)
+        }
+    }
+
+    @Test fun focusBodyOpensFocusAndTwoQuickTapsStartOneSession() {
+        val host = AppWidgetHost(app, 0x485459)
+        val enabled = app.prefs.getBoolean("focusEnabled", false)
+        val previous = app.prefs.all["focusMinutes"] as? Int
+        check(app.timer() == null && app.breakRemaining() == 0L)
+        try {
+            app.prefs.edit().putInt("focusMinutes", 25).apply()
+            runBlocking { app.setFocusEnabled(true).join() }
+            // Android batches the package change that enables this optional provider.
+            val focus = WidgetKind.Focus.component(app)
+            val deadline = android.os.SystemClock.elapsedRealtime() + 40_000
+            while (manager.installedProviders.none { it.provider == focus } &&
+                android.os.SystemClock.elapsedRealtime() < deadline) android.os.SystemClock.sleep(250)
+            host.withCopy(WidgetKind.Focus) { copy ->
+                withPanel(host, copy) {
+                    fun play() = copy.findViewById<View>(R.id.widget_play)
+                    fun face() = copy.findViewById<ImageView>(R.id.widget_face)
+                    ui.waitUntil(15_000) {
+                        ui.runOnUiThread { play()?.isShown == true && face()?.isShown == true }
+                    }
+                    val monitor = inst.addMonitor(MainActivity::class.java.name, null, false)
+                    try {
+                        ui.runOnUiThread { assertTrue(face().performClick()) }
+                        val opened = requireNotNull(inst.waitForMonitorWithTimeout(monitor, 10_000))
+                        try {
+                            assertEquals(FOCUS, opened.intent.getStringExtra("page"))
+                            assertEquals("Focus", opened.intent.getStringExtra("fromWidget"))
+                            assertNull(app.timer())
+                        } finally {
+                            ui.runOnUiThread { opened.finish() }
+                        }
+                    } finally { inst.removeMonitor(monitor) }
+                    ui.waitUntil(15_000) { ui.runOnUiThread { play()?.isShown == true } }
+                    ui.runOnUiThread {
+                        val start = play()
+                        assertEquals("Start 25 minute focus session", start.contentDescription)
+                        repeat(2) { assertTrue(start.performClick()) }
+                    }
+                    ui.waitUntil(10_000) { app.timer() != null }
+                    val timer = requireNotNull(app.timer())
+                    assertEquals(25 * MINUTE, timer.duration)
+                    ui.waitUntil(15_000) {
+                        ui.runOnUiThread {
+                            play()?.visibility == View.GONE && play()?.contentDescription.isNullOrEmpty() &&
+                                face()?.contentDescription?.contains("Focus ends at") == true
+                        }
+                    }
+                    assertEquals(timer, app.timer())
+                }
+            }
+        } finally {
+            runBlocking {
+                app.cancelFocus().join()
+                app.setFocusEnabled(enabled).join()
+            }
+            if (previous == null) app.prefs.edit().remove("focusMinutes").apply()
+            else app.prefs.edit().putInt("focusMinutes", previous).apply()
+        }
+    }
+
     // Launch the editor registered in the provider XML, with the same ID a launcher would send.
-    private fun configure(id: Int, save: Boolean) {
+    private fun configure(id: Int, save: Boolean, draft: WidgetLook = dark) {
         val editor = requireNotNull(manager.getAppWidgetInfo(id)?.configure)
         assertEquals(app.packageName, editor.packageName)
         val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).setComponent(editor)
@@ -133,10 +338,10 @@ class WidgetHostTest {
             if (save) {
                 tap("size-tall")
                 ui.onNodeWithTag("widget-size-tall").assertIsSelected()
-                tap("theme-amoled")
-                tap("style-simple")
+                tap("theme-${draft.theme}")
+                tap(if (draft.plain) "style-simple" else "style-detailed")
                 ui.onNodeWithTag("widget-opacity")
-                    .performSemanticsAction(SemanticsActions.SetProgress) { it(80f) }
+                    .performSemanticsAction(SemanticsActions.SetProgress) { it(draft.opacity.toFloat()) }
                 tap("save")
             } else {
                 ui.onNodeWithTag("widget-theme-amoled").assertIsSelected()
@@ -178,7 +383,7 @@ class WidgetHostTest {
                     return@runOnUiThread null
                 }
                 val text = image.contentDescription?.toString().orEmpty()
-                val ready = if (minutes == null) text.trim(' ', '.') == "HyprTrack"
+                val ready = if (minutes == null) text == "HyprTrack"
                     else text.contains("Field Notes ${minutes}m")
                 val paper = bitmap.getPixel(bitmap.width / 2, bitmap.height / 25)
                 val state = app.widgetState.value
@@ -190,6 +395,8 @@ class WidgetHostTest {
                 if (abs(Color.alpha(paper) - 255 * look.opacity / 100) > 1 ||
                     (if (look == light) Color.red(paper) < 220 else Color.red(paper) > 30))
                     return@runOnUiThread null
+                val expected = readWidget(kind, state, app.widgetSettings(), hidden = minutes == null)
+                assertEquals(expected.description, text)
                 assertFalse(text.contains("desktop:") || text.contains("org.example.excluded"))
                 assertTrue(image.hasOnClickListeners())
                 bitmap
@@ -225,11 +432,15 @@ class WidgetHostTest {
             ): AppWidgetHostView = object : AppWidgetHostView(context) {
                 override fun updateAppWidget(views: RemoteViews?) {
                     super.updateAppWidget(views)
+                    if (appWidgetId == redactedCopy) {
+                        val face = findViewById<ImageView>(R.id.widget_face)
+                        if (face != null && face.contentDescription?.toString() != "HyprTrack") exposedDuringReset = true
+                    }
                     // Observe each applied layout on the host thread. A refresh
                     // can restore one copy before the other receives its reset.
                     val title = findViewById<View>(R.id.widget_title) ?: return
                     val marker = title.contentDescription?.toString() ?: return
-                    if (marker in listOf("reset-0", "reset-1", "reset-2") && findViewById<ImageView>(R.id.widget_face) == null) {
+                    if (marker.startsWith("reset-") && findViewById<ImageView>(R.id.widget_face) == null) {
                         resets[appWidgetId] = marker
                         Log.i("HTWidgetHost", "Cleared id=$appWidgetId marker=$marker")
                     }
@@ -248,6 +459,10 @@ class WidgetHostTest {
             if (allowed) usageAccess(false)
             runBlocking { app.refresh() }
             assertFalse(app.state.value.allowed)
+            // An OS revocation can precede the next import. Check the live gate
+            // before installing the separate, synthetic widget flow below.
+            val stale = app.widgetSnapshot(kind, sample(17))
+            assertTrue("Allow Usage Access" in readWidget(kind, stale, app.widgetSettings()).description)
             assertNull(app.getSystemService(android.app.job.JobScheduler::class.java).getPendingJob(104))
             withWidgetTestState(readings) {
                 host.withCopy { first ->
@@ -331,7 +546,7 @@ class WidgetHostTest {
         val copies = intArrayOf(one, two)
         // Consecutive refreshes exercise an existing session. Every request
         // must restore both faces before the next replacement starts.
-        repeat(3) { cycle ->
+        fun reset(cycle: Int) {
             val marker = "reset-$cycle"
             manager.updateAppWidget(copies, RemoteViews(app.packageName, R.layout.summary).apply {
                 setContentDescription(R.id.widget_title, marker)
@@ -354,6 +569,9 @@ class WidgetHostTest {
             }, null, Activity.RESULT_OK, null, null)
             assertTrue("Launcher request still pending in cycle $cycle", delivered.await(10, TimeUnit.SECONDS))
             Log.i("HTWidgetHost", "Delivered cycle=$cycle")
+        }
+        repeat(3) { cycle ->
+            reset(cycle)
             assertTrue(wide.sameAs(first.face(272, 120, light, 17)))
             assertTrue(simple.sameAs(second.face(272, 120, dark, 17)))
         }
@@ -374,6 +592,12 @@ class WidgetHostTest {
         resize(240, locked = true)
         val hidden = first.face(120, 240, light, null)
         assertFalse(tall.sameAs(hidden))
+        // Android can clear the views while the usage, appearance and lock state
+        // are all unchanged. The locked copy must stay redacted on every API.
+        ui.runOnUiThread { redactedCopy = one }
+        reset(3)
+        assertTrue(hidden.sameAs(first.face(120, 240, light, null)))
+        assertTrue(simple.sameAs(second.face(272, 120, dark, 17)))
 
         readings.value = sample(23)
         runBlocking {
@@ -401,7 +625,41 @@ class WidgetHostTest {
             assertTrue(updated.sameAs(second.face(272, 120, dark, 23)))
             Log.i("HTMetrics", "widget_provider_reset=2 hidden=1")
         }
+        ui.runOnUiThread {
+            redactedCopy = null
+            assertFalse("A locked copy received a private reading", exposedDuringReset)
+        }
         resize(240)
-        assertFalse(tall.sameAs(first.face(120, 240, light, 23)))
+        val restored = first.face(120, 240, light, 23)
+        assertFalse(tall.sameAs(restored))
+        val changed = WidgetLook("dark", opacity = 95)
+        configure(two, save = true, draft = changed)
+        val saved = second.face(272, 120, changed, 23)
+        assertFalse(updated.sameAs(saved))
+        assertTrue(restored.sameAs(first.face(120, 240, light, 23)))
+        runBlocking {
+            assertEquals(light, app.widgetLook(one))
+            assertEquals(changed, app.widgetLook(two))
+        }
+        readings.value = sample(23).copy(allowed = false)
+        reset(4)
+        for ((copy, look) in listOf(first to light, second to changed)) {
+            val denied = readWidget(kind, readings.value, app.widgetSettings())
+            assertTrue("Allow Usage Access" in denied.description)
+            ui.waitUntil(15_000) {
+                ui.runOnUiThread {
+                    val image = copy.findViewById<ImageView>(R.id.widget_face)
+                    val bitmap = (image?.drawable as? BitmapDrawable)?.bitmap
+                    if (image?.contentDescription != denied.description || bitmap == null) return@runOnUiThread false
+                    val width = if (copy === first) 120f else 272f
+                    val height = if (copy === first) 240f else 120f
+                    val alternatives = if (Build.VERSION.SDK_INT >= 31) 1 else 2
+                    val expected = WidgetArt(app, denied, look, app.widgetSettings())
+                        .bitmap(width, height, app.resources.displayMetrics.density, alternatives)
+                    try { assertTrue(expected.sameAs(bitmap)) } finally { expected.recycle() }
+                    true
+                }
+            }
+        }
     }
 }

@@ -356,7 +356,7 @@ func (d *dashboard) run(ctx context.Context, c command) string {
 		if c.Mode != "off" && d.prepare() != nil {
 			return problem(errStorage.Error())
 		}
-	case "invite", "accept", "reject", "rename", "revoke", "disconnect", "reconnect":
+	case "invite", "cancelPair", "accept", "reject", "rename", "revoke", "disconnect", "reconnect":
 	default:
 		return problem("Unknown action.")
 	}

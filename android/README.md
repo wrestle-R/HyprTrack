@@ -1,21 +1,23 @@
 # HyprTrack for Android
 
-I built [HyprTrack](https://github.com/wrestle-R/HyprTrack) because I wanted to know where my time went on my laptop. Then I wanted to know how much of that time I also spent on my phone.
+I built [HyprTrack](../README.md) because I wanted to know where my time went on my laptop. Then I wanted to know how much of that time I also spent on my phone.
 
-<img src="guide/dashboard.png" width="286" alt="HyprTrack on Android showing an hourly chart and the apps used most today, with synthetic activity">
+[Download the Android APK](https://gethyprtrack.vercel.app/android) · [SHA-256 checksum](https://gethyprtrack.vercel.app/androidsum) · [Setup guide](https://gethyprtrack.vercel.app/docs/android)
 
-HyprTrack works offline. Your phone keeps its history, your laptop keeps its own, and neither needs a HyprTrack account. Pair them if you want to see both. An hour spent using the two together counts once when both have detailed records.
+<img src="guide/dashboard.png" width="286" alt="An earlier Android build showing 3 hours and 14 minutes of sample activity on Today">
 
-## Get started
+## Track this phone
 
-There’s no public Android release yet. Use a signed test APK or [build from source](guide/build.md). Verify the checksum, then open the APK on Android 10 or newer. Android may ask you to allow installation from that app.
+1. On Android 10 or newer, [check the APK](guide/build.md#check-the-download) and open it. If Android asks, allow installation from the app you used to open the file.
+2. Tap **Get started → Allow Usage Access**, select HyprTrack in Android Settings and turn it on. Return and tap **Continue**. Notifications are optional.
+3. Tap **Skip for now** on the pairing screen, review your preferences and choose **Finish setup**. Use another app for a few minutes, then tap an hour on **Today**.
 
-Choose **Allow Usage Access**, enable HyprTrack in Android Settings and come back. Tap **Skip for now** on the pairing screen to use just your phone. You can also skip Usage Access and try the focus timer from **Settings → Focus and wellbeing**.
+Your phone works offline without a HyprTrack account. **Dataflow** shows the Wi-Fi and mobile totals Android reports, which can arrive late. Open an app in **Activity** to set a daily reminder. You can keep using it after the alert.
 
-Tap a bar to inspect an hour. Open **Activity** to set an app reminder. **Dataflow** shows the Wi-Fi and mobile totals Android reports, which can arrive late. Limits remind you. They don’t block apps.
+Focus starts off. Turn on **Settings → Focus and wellbeing → Enable Focus** to use the timer, even without Usage Access. You can also [add a home screen widget](guide/design.md#home-screen-widgets).
 
-Open **Settings → Widgets** to preview a [home screen widget](guide/design.md#home-screen-widgets). You can give two copies different layouts and colors.
+## See both screens
 
-To add a laptop later, open **Settings → Connected devices** and scan the QR code from the [desktop companion](guide/connect.md). The regular desktop installer doesn’t include it yet. When the laptop is online, tap **Combined** above the report to see [where your time overlaps](guide/connect.md#read-a-combined-day).
+[Set up the optional Connect companion](https://gethyprtrack.vercel.app/docs/connect) on your computer. Each device keeps its own history. If you spent an hour on both at once, [Combined](guide/connect.md#read-a-combined-day) counts that hour once when both devices have detailed records.
 
-[Permissions and storage](guide/design.md) · [Pairing and privacy](guide/connect.md) · [Tests and performance](guide/verification.md) · [Build and signing](guide/build.md)
+[Permissions and storage](guide/design.md) · [Pairing and privacy](guide/connect.md) · [Tests and measurements](guide/verification.md) · [Build and signing](guide/build.md)

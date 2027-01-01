@@ -25,6 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -35,15 +39,55 @@ fun Context.askUsage() {
         Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
 }
 
-@Composable fun AccessCard() {
+@Composable internal fun AccessCard(range: ReportRange, saved: Boolean) {
     val context = LocalContext.current
     Panel {
         Title("Tracking is off", 20)
-        Gap(6)
-        Note("Allow Usage Access to see new screen time and data usage. Select HyprTrack in Android settings, then turn on usage access.")
-        Gap()
+        Gap(4)
+        Note("Turn on Usage Access for HyprTrack in Android settings to record new activity and data usage.")
+        Gap(8)
         Button(onClick = { context.askUsage() }) { Text("Allow Usage Access") }
+        Gap(6)
+        Note(if (saved) "Saved readings · ${range.label}" else "No saved readings · ${range.label}")
     }
+}
+
+// Keep the app, scope and actions in one scrollable dialog even with a long
+// package name in landscape. Neither dismiss nor Back runs the action.
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable internal fun HistoryConfirmation(
+    title: String, message: String, label: String, close: () -> Unit, action: () -> Unit
+) {
+    Dialog(onDismissRequest = close) {
+        Surface(shape = AlertDialogDefaults.shape, color = AlertDialogDefaults.containerColor) {
+            Column(Modifier.widthIn(max = 512.dp).verticalScroll(rememberScrollState()).padding(24.dp)) {
+                Title(title, 22, modifier = Modifier.semantics { heading() })
+                Gap()
+                Text(message, color = ink)
+                Gap(16)
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    TextButton(onClick = close) { Text("Cancel") }
+                    Button(onClick = { close(); action() }, colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError
+                    )) { Text(label) }
+                }
+            }
+        }
+    }
+}
+
+@Composable internal fun RemovalAction(label: String, action: () -> Unit) {
+    Text(label, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = action).padding(vertical = 14.dp))
+}
+
+@Composable internal fun ConfirmExclusion(name: String, id: String, close: () -> Unit, action: () -> Unit) {
+    val identity = if (name == id) name else "$name ($id)"
+    HistoryConfirmation("Exclude $name?",
+        "This permanently deletes saved activity and data usage for all dates, plus the daily limit, goal and notification count for " +
+            "$identity on this phone. Exported copies are unchanged.\n\n" +
+            "Tracking stops. If you include the app again, screen time resumes immediately and data usage resumes the next day.",
+        "Delete and exclude", close, action)
 }
 
 @Composable fun Confirmation(title: String, message: String, label: String, close: () -> Unit, action: () -> Unit) {
@@ -139,36 +183,45 @@ fun Context.askUsage() {
 
 @Composable internal fun ExclusionPicker(s: State, close: () -> Unit) {
     val app = LocalContext.current.tracker
+    ExclusionList(s, close) { id, exclude -> app.setExcluded(id, exclude) }
+}
+
+@Composable internal fun ExclusionList(s: State, close: () -> Unit, change: (String, Boolean) -> Unit) {
     var search by rememberSaveable { mutableStateOf("") }
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
     val ids = remember(s.labels, s.days, s.excluded) {
         val known = s.labels.keys + s.excluded + s.days.flatMap { it.apps.keys + it.traffic.keys }
-        known.filterNot { it.startsWith("#") }.sortedWith(
+        known.filterNot { it.startsWith("#") || it.startsWith("desktop:") }.sortedWith(
             compareByDescending<String> { it in s.excluded }.thenBy { s.label(it).lowercase() })
     }
     val matches = remember(ids, search, s.labels) {
         val term = search.trim()
         ids.filter { it.contains(term, true) || s.label(it).contains(term, true) }
     }
-    AlertDialog(onDismissRequest = close, title = { Title("Application exclusions", 22) },
+    AlertDialog(onDismissRequest = close,
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 450.dp)) {
                 item {
-                    Note("Checked apps are excluded. Excluding an app deletes its saved activity and data usage.")
+                    Title("Application exclusions", 22, modifier = Modifier.semantics { heading() })
+                    Gap(8)
+                    Note("Checked apps are excluded. Excluding an app permanently deletes its history, limit, goal and notification count on this phone.")
                     Gap(8)
                     SettingsSearch("Search apps", search) { search = it }
                 }
                 if (matches.isEmpty()) item { Gap(); Note("No matching apps") }
                 items(matches, key = { it }) { id ->
                     val excluded = id in s.excluded
-                    Row(Modifier.fillMaxWidth().toggleable(excluded, role = Role.Checkbox) {
-                        if (it) pending = id else app.setExcluded(id, false)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                        stateDescription = if (excluded) "Excluded" else "Included"
+                    }.toggleable(excluded, role = Role.Checkbox) {
+                        if (it) pending = id else change(id, false)
                     }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Badge(id, s.label(id))
                         Column(Modifier.weight(1f)) {
                             Text(s.label(id), color = ink)
                             if (s.label(id) != id) Note(id)
+                            if (!excluded) Note("Exclude and delete local history…")
                         }
                         Checkbox(excluded, onCheckedChange = null)
                     }
@@ -176,9 +229,6 @@ fun Context.askUsage() {
             }
         }, confirmButton = { TextButton(onClick = close) { Text("Done") } })
     pending?.let { id ->
-        Confirmation("Exclude ${s.label(id)}?",
-            "HyprTrack will permanently delete this app's activity, data usage, daily limit, goal and notification count on this device. Tracking stops. " +
-                "If you include it again, screen time resumes immediately and data usage resumes the next day. Exported copies stay where you saved them.",
-            "Delete and exclude", { pending = null }) { app.setExcluded(id, true) }
+        ConfirmExclusion(s.label(id), id, { pending = null }) { change(id, true) }
     }
 }

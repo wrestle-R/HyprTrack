@@ -2,22 +2,66 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
-import { DOCS, VERSION } from "@/lib/site";
+import { useEffect, useRef, useState } from "react";
+import { ANDROID_VERSION, CONNECT_VERSION, DOCS, VERSION } from "@/lib/site";
+
+const aliases: Partial<Record<typeof DOCS[number]["slug"],string>> = {
+  collector: "autostart auto start auto-start",
+  appearance: "pomodoro timer palettes",
+  shortcuts: "keybindings hotkeys",
+  updating: "backup upgrade restore",
+  privacy: "privacy retention storage export",
+  performance: "benchmark ram",
+  android: "apk phone widgets",
+  connect: "connect pairing combined tailscale",
+};
 
 export function DocsSidebar() {
   const pathname = usePathname();
   const [query,setQuery] = useState("");
   const [open,setOpen] = useState(false);
-  const filtered = DOCS.filter(doc => `${doc.title} ${doc.description}`.toLowerCase().includes(query.toLowerCase()));
+  const input = useRef<HTMLInputElement>(null);
+  const destination = useRef<string | null>(null);
+  const search = query.trim().toLowerCase();
+  const filtered = DOCS.filter(doc =>
+    `${doc.title} ${doc.description} ${aliases[doc.slug] ?? ""}`.toLowerCase().includes(search));
   const current = DOCS.find(doc => pathname === `/docs/${doc.slug}`);
+  const version = current?.slug === "android" ? ANDROID_VERSION : current?.slug === "connect" ? CONNECT_VERSION : VERSION;
+
+  useEffect(() => {
+    if (open || destination.current !== pathname) return;
+    destination.current = null;
+    const heading = document.getElementById("chapter-title");
+    heading?.focus({preventScroll:true});
+    heading?.scrollIntoView({block:"start",behavior:"instant"});
+  }, [open,pathname]);
+
   return <aside className="docs-sidebar"><div className="docs-sidebar-inner">
     <p className="eyebrow">The handbook</p>
-    <button className="docs-menu-button" aria-expanded={open} aria-controls="docs-navigation" onClick={() => setOpen(!open)}><span>{current?.title ?? "The handbook"}</span><span>{open ? "Close −" : "Chapters +"}</span></button>
+    <button className="docs-menu-button" aria-expanded={open} aria-controls="docs-navigation" onClick={() => setOpen(!open)}>
+      <span>{current?.title ?? "The handbook"}</span><span>{open ? "Close −" : "Chapters +"}</span>
+    </button>
     <div id="docs-navigation" className={`docs-sidebar-content ${open ? "is-open" : ""}`}>
-      <label className="sr-only" htmlFor="docs-search">Find a chapter</label><input id="docs-search" type="search" className="docs-search" placeholder="Find a chapter…" value={query} onChange={e => setQuery(e.target.value)} />
-      <nav className="docs-links" aria-label="Documentation chapters">{filtered.map(doc => <Link key={doc.slug} href={`/docs/${doc.slug}`} aria-current={pathname === `/docs/${doc.slug}` ? "page" : undefined} onClick={() => { setOpen(false); setQuery(""); }}>{doc.title}</Link>)}</nav>
+      <div className="chapter-filter">
+        <label className="sr-only" htmlFor="docs-search">Find a chapter</label>
+        <input ref={input} id="docs-search" type="search" className="docs-search" placeholder="Find a chapter"
+          value={query} onChange={e => setQuery(e.target.value)} />
+        {query && <button type="button" aria-label="Clear chapter search" onClick={() => {
+          setQuery("");
+          input.current?.focus();
+        }}>×</button>}
+      </div>
+      <nav className="docs-links" aria-label="Documentation chapters">
+        {filtered.map(doc => <Link key={doc.slug} href={`/docs/${doc.slug}`}
+          aria-current={doc === current ? "page" : undefined}
+          onNavigate={() => {
+            if (open) destination.current = `/docs/${doc.slug}`;
+            setOpen(false);
+            setQuery("");
+          }}>{doc.title}</Link>)}
+      </nav>
       {!filtered.length && <p className="docs-no-results" role="status">No matching chapter. Try “collector” or “focus”.</p>}
-    </div><Link href="/releases" className="mono docs-sidebar-version">Handbook for v{VERSION}</Link>
+    </div>
+    <Link href="/releases" className="mono docs-sidebar-version">Handbook for v{version}</Link>
   </div></aside>;
 }

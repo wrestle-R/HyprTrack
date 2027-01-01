@@ -1,5 +1,5 @@
 .settings-page {
-  max-width: 58rem;
+  max-width: min(50rem, 840px);
   margin-inline: auto;
   container-type: inline-size;
   --settings-subtle: color-mix(in oklab, var(--muted-foreground) 75%, var(--foreground));
@@ -54,7 +54,7 @@
   letter-spacing: -.035em;
   margin: 0 0 .45rem;
 }
-.settings-section p, .setting-detail, .policy-list label > span > span {
+.settings-section p, .settings-section .setting-detail, .policy-list label > span > span {
   display: block;
   font-size: .84rem;
   color: var(--settings-subtle);
@@ -63,8 +63,6 @@
 }
 .settings-section > p { max-width: 68ch; margin-bottom: 1rem; }
 .settings-section strong { font-size: .94rem; font-weight: 550; }
-.settings-toggle-row { cursor: pointer; }
-.settings-toggle-row .switch { flex: none; }
 .choice-row {
   display: flex;
   align-items: center;
@@ -73,7 +71,17 @@
   gap: .8rem 1.5rem;
   padding: .95rem 0;
 }
-.choice-row + .choice-row { border-top: 1px solid var(--border); }
+.settings-toggle-row { padding-block: .75rem; cursor: pointer; }
+.settings-toggle-row .switch { flex: none; }
+.settings-toggle-row:is(:hover, :focus-within),
+.choice-row:not(:has(.input)):is(:hover, :focus-within),
+.app-update-notifications:is(:hover, :focus-within),
+.productive-app-row:is(:hover, :focus-within) {
+  --row-highlight: color-mix(in oklab, var(--primary) 6%, var(--card));
+  background: var(--row-highlight);
+  box-shadow: .5rem 0 var(--row-highlight), -.5rem 0 var(--row-highlight);
+}
+.choice-row + .choice-row, .settings-toggle-row + .choice-row { border-top: 1px solid var(--border); }
 .choice-row .input { flex: 0 1 21rem; min-width: 0; }
 .setting-options {
   display: inline-flex;
@@ -114,19 +122,20 @@
 }
 .policy-list input { accent-color: var(--primary); margin: .2rem 0; width: 1.12rem; height: 1.12rem; flex: none; }
 .policy-list small { display: inline-block; margin-left: .7rem; font-weight: 500; font-size: .72rem; padding: .12rem .5rem; background: var(--foreground); color: var(--background); border-radius: 1rem; }
-.storage-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-bottom: 1.1rem; }
+.storage-feedback { scroll-margin-block: .65rem; }
+.storage-feedback p:empty { margin: 0; }
+.storage-feedback p:not(:empty) { margin-top: .65rem; }
+.storage-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: .75rem; }
 .settings-page .button.confirm-delete { background: #aa271c; color: white; }
 .settings-page .storage-warning { font-weight: 600; color: color-mix(in oklab,var(--danger) 63%,var(--foreground)); }
-.settings-section .productive-app-list { margin-top: 0; }
-.settings-section .productive-app-row { min-height: 3.9rem; cursor: pointer; }
-.productive-app-row:hover, .productive-app-row:focus-within {
-  background: color-mix(in oklab, var(--primary) 5%, var(--card));
-}
 .settings-section .productive-app-copy > span {
   display: block;
   overflow-wrap: anywhere;
   color: var(--settings-subtle);
   font-size: .8rem;
+}
+@container (min-width: 44.01rem) {
+  .choice-row > div:has(> p) { flex: 1 1 15rem; }
 }
 @container (max-width: 44rem) {
   .settings-section .theme-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -140,4 +149,31 @@
   .settings-nav button { font-size: .8rem; }
   .policy-list label { padding: .9rem; gap: .65rem; }
   .settings-section .theme-option-name { font-size: .75rem; }
+}
+@container (max-width: 20rem) {
+  .setting-options:has(> button:nth-child(6)) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container workspace (max-width: 17rem) {
+  .content-area:has(> .settings-page) { scroll-padding-top: .35rem; }
+}
+@container (max-width: 15rem) {
+  .settings-nav { position: static; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-nav button { padding: .2rem 0; }
+  .settings-section { overflow-wrap: anywhere; }
+  .settings-section .theme-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; }
+  .settings-section .theme-option { padding: .15rem; }
+  .settings-section .theme-preview { height: 1.7rem; padding: .18rem; }
+  .settings-section .theme-option-name { gap: .05rem; padding-inline: 0; }
+  .settings-toggle-row, .app-update-settings .app-update-notifications { flex-wrap: wrap; gap: .45rem; }
+  .setting-options:not(:has(> button:nth-child(6))) button { flex-basis: 100%; }
+  .setting-options button { padding: .3rem .1rem; }
+  .policy-list { grid-template-columns: minmax(0, 1fr); }
+  .storage-actions { gap: .3rem; margin-top: .35rem; }
+  .storage-feedback { scroll-margin-block: .25rem; }
+  .storage-feedback p:not(:empty) { margin-top: .3rem; }
+  .policy-list label { padding: .45rem; gap: .35rem; }
+  .app-update-settings .button, .storage-actions .button { padding: .35rem; min-height: 1.7rem; }
 }

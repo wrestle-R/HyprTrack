@@ -1,5 +1,5 @@
 import { HyprTrackMark } from "./hyprtrack-mark"
-import { activityPrint, dayLabel, duration, screenTime } from "../lib/activity-print"
+import { activityPrint, dayLabel, duration, screenTime, wrappedNumber } from "../lib/activity-print"
 import { WrappedSnapshot } from "./wrapped-snapshot"
 import { useEffect, useRef, useState, useMemo } from "react"
 import { invoke } from "@tauri-apps/api/core"
@@ -7,8 +7,6 @@ import { formatBytes } from "../lib/network"
 import { wrappedLive, yearStats, type YearData } from "../lib/wrapped"
 import { glints, grooves, smile, sunburst } from "../lib/wrapped-art"
 import "./wrapped.css"
-
-const number = (n: number) => Math.round(n).toLocaleString("en-US")
 
 export function WrappedEntry() {
   const [live,setLive] = useState(() => wrappedLive(new Date()))
@@ -32,7 +30,13 @@ export function WrappedEntry() {
   },[])
   if (!live) return null
   return <>
-    <button className="wrap-launch" title="HyprTrack Wrapped" aria-label="HyprTrack Wrapped" onClick={() => setOpen(true)}><HyprTrackMark/><span>HyprTrack Wrapped</span></button>
+    <button className="wrap-launch" title="HyprTrack Wrapped" aria-label="HyprTrack Wrapped" onClick={() => setOpen(true)}>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
+        <path d="M4 4h16a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3a3 3 0 0 0 0-6V6a2 2 0 0 1 2-2Z"/>
+        <path fill="currentColor" stroke="none" d="m12 6.5 1.6 3.6 3.9.4-3 2.6.9 3.9-3.4-2-3.4 2 .9-3.9-3-2.6 3.9-.4Z"/>
+      </svg>
+      <span>HyprTrack Wrapped</span>
+    </button>
     {open && <WrappedDialog close={() => setOpen(false)}/>}
   </>
 }
@@ -88,9 +92,9 @@ function Cover({year, status, data}: {year: number; status?: string; data?: Year
 // A fixed-width reel keeps the final value in the accessibility tree and
 // lets CSS drive the roll, pause and reduced-motion version without timers.
 function Reel({value}: {value: number}) {
-  return <strong className="wp-reel" aria-label={number(value)}>
+  return <strong className="wp-reel" aria-label={wrappedNumber(value)}>
     <span aria-hidden="true">
-      {Array.from({length: 15}, (_,i) => <span key={i}>{number(value * (1 - (1-i/14)**2))}</span>)}
+      {Array.from({length: 15}, (_,i) => <span key={i}>{wrappedNumber(value * (1 - (1-i/14)**2))}</span>)}
     </span>
   </strong>
 }
@@ -126,7 +130,8 @@ function storySlides(data: YearData) {
     {id:"ranks",body:<>
       <div className="wp-copy"><em>By foreground time</em><strong>Your <br/>top {apps.length===5?"five":"apps"}</strong></div>
       <ol>{apps.map(([name,t],i)=><li key={name} style={{animationDelay:350+i*260+"ms"}}>
-        <i style={{width:t/seconds*100+"%"}}/><span>0{i+1}</span><b title={name}>{name}</b><small>{duration(t)}</small>
+        <span>0{i+1}</span><b title={name}>{name}</b><small>{duration(t)}</small>
+        <i aria-hidden="true" style={{width:t/seconds*100+"%"}}/>
       </li>)}</ol>
     </>},
     {id:"run",body:<>

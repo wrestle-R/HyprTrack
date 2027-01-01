@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
@@ -133,8 +133,6 @@ import { DEFAULT_PREFERENCES, PREFERENCES_KEY } from "./lib/preferences"
 
 describe("App", () => {
   beforeEach(() => {
-    vi.stubGlobal("isTauri", true)
-    onTestFinished(() => { vi.unstubAllGlobals() })
     invokeMock.mockClear()
     localStorage.clear()
   })
@@ -208,6 +206,53 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Compact" })).toHaveAttribute("aria-pressed", "true")
   })
 
+  it("keeps General and text size focused while resizing and returns focus after palette changes", async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole("button", { name: "Settings" }))
+    const large = screen.getByRole("button", { name: "Large" })
+    large.focus()
+    await user.keyboard("{Enter}")
+    expect(large).toHaveFocus()
+    expect(large).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page")
+    const palette = screen.getByRole("button", { name: "Color theme: Orange" })
+    await user.click(palette)
+    await user.keyboard("{ArrowLeft}{Enter}")
+    expect(palette).toHaveAccessibleName("Color theme: Plum")
+    expect(palette).toHaveFocus()
+    await user.keyboard("{Enter}")
+    await user.click(within(screen.getByRole("dialog")).getByText("Color theme"))
+    expect(screen.getByRole("dialog")).toBeVisible()
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(palette).toHaveFocus()
+  })
+
+  it("identifies the source of matching productive titles and keeps the search focused", async () => {
+    const user = userEvent.setup()
+    const original = invokeMock.getMockImplementation()!
+    const title = "Design".repeat(32)
+    await invokeMock.withImplementation(async (command, args) => command === "get_applications"
+      ? { items: ["editor", "sketch", "zen"].map(appClass => ({ appClass, windowTitle: title })) }
+      : original(command, args), async () => {
+      render(<App />)
+      await user.click(await screen.findByRole("button", { name: "Settings" }))
+      await user.click(screen.getByRole("button", { name: "Focus" }))
+      await user.click(screen.getByRole("checkbox", { name: "Enable Focus" }))
+      expect(await screen.findByRole("checkbox", { name: /Application · editor$/ })).toBeVisible()
+      await user.click(screen.getByRole("checkbox", { name: /Application · sketch$/ }))
+      await user.click(screen.getByRole("button", { name: "Browser" }))
+      expect(screen.getByRole("checkbox", { name: /Browser window · Zen$/ })).toBeChecked()
+      const search = screen.getByRole("searchbox", { name: "Search productive applications" })
+      await user.type(search, "other")
+      expect(search).toHaveFocus()
+      expect(screen.getByRole("status")).toHaveTextContent("No matches")
+      await user.clear(search)
+      expect(screen.getByRole("checkbox", { name: /Browser window · Zen$/ })).toBeChecked()
+    })
+  })
+
   it("can retry a failed productive app list and toggle a whole row", async () => {
     const user = userEvent.setup()
     const original = invokeMock.getMockImplementation()!
@@ -225,7 +270,7 @@ describe("App", () => {
       await user.click(screen.getByRole("button", { name: "Focus" }))
       await user.click(screen.getByRole("checkbox", { name: "Enable Focus" }))
       await user.click(await screen.findByRole("button", { name: "Retry" }))
-      const toggle = await screen.findByRole("checkbox", { name: "Count Text editor as productive" })
+      const toggle = await screen.findByRole("checkbox", { name: "Count Text editor as productive · Application · editor" })
       expect(toggle).not.toBeChecked()
       await user.click(screen.getByText("Text editor"))
       expect(toggle).toBeChecked()
@@ -260,7 +305,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Settings" }))
     await user.click(screen.getByRole("button", { name: "Focus" }))
     expect(screen.getByRole("checkbox", { name: "Enable Focus" })).not.toBeChecked()
-    expect(screen.queryByText("Minimum session length")).toBeNull()
+    expect(screen.queryByText("Focus threshold")).toBeNull()
     expect(screen.queryByText("Productive applications")).toBeNull()
     expect(invokeMock.mock.calls.some(([command]) => command === "get_applications")).toBe(false)
   })
@@ -286,6 +331,7 @@ describe("App", () => {
     onTestFinished(() => { vi.useRealTimers() })
     const chime = vi.fn()
     vi.stubGlobal("AudioContext", chime)
+    onTestFinished(() => { vi.unstubAllGlobals() })
     // A pre-opt-in installation may have saved a timer and completed sessions.
     localStorage.setItem(POMODORO_KEY, JSON.stringify({
       ...freshPomodoro(), deadline: Date.now() - 1000, completed: 7, completedToday: 2, sound: true,
@@ -333,6 +379,8 @@ describe("App", () => {
 
   it("opens Connect only on request and allows retry if the companion is missing", async () => {
     const user = userEvent.setup()
+    vi.stubGlobal("isTauri", true)
+    onTestFinished(() => { vi.unstubAllGlobals() })
     render(<App />)
     await user.click(await screen.findByRole("button", { name: "Settings" }))
     await user.click(screen.getByRole("button", { name: "Connect" }))
@@ -348,16 +396,12 @@ describe("App", () => {
     ])
   })
 
-  it("leaves the embedded demo's sample timer and Focus settings available without Connect", async () => {
-    vi.stubGlobal("isTauri", undefined)
+  it("does not attempt native pairing from a browser", async () => {
     const user = userEvent.setup()
     render(<App />)
-    expect(await screen.findByRole("button", { name: /Pomodoro timer/ })).toBeVisible()
-    await user.click(screen.getByRole("button", { name: "Settings" }))
+    await user.click(await screen.findByRole("button", { name: "Settings" }))
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull()
-    await user.click(screen.getByRole("button", { name: "Focus" }))
-    expect(screen.getByText("Minimum session length")).toBeVisible()
-    expect(screen.queryByRole("checkbox", { name: "Enable Focus" })).toBeNull()
+    expect(invokeMock.mock.calls.some(([command]) => command === "connect_read")).toBe(false)
   })
 
   it("loads only internet totals on Overview and opens full Dataflow on demand", async () => {
@@ -374,8 +418,8 @@ describe("App", () => {
 
   it("loads the Insights page with the configured focus threshold", async () => {
     const user = userEvent.setup()
-    localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ ...DEFAULT_PREFERENCES, focusEnabled: true }))
 
+    localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ ...DEFAULT_PREFERENCES, focusEnabled: true }))
     render(<App />)
     await user.click(await screen.findByRole("button", { name: "Insights" }))
 
@@ -424,7 +468,7 @@ describe("App", () => {
     }, async () => {
       render(<App />)
       await user.click(await screen.findByRole("button", { name: "7 days" }))
-      await user.click(await screen.findByRole("button", { name: "Show Jun 14 top applications" }))
+      await user.click(await screen.findByRole("button", { name: "Show 14 Jun top applications" }))
       expect(screen.getByText("Before refresh")).toBeInTheDocument()
 
       windowTitle = "After refresh"
@@ -435,7 +479,7 @@ describe("App", () => {
       await user.click(screen.getByRole("button", { name: "Today" }))
       await screen.findByText("Across the selected range")
       await user.click(screen.getByRole("button", { name: "7 days" }))
-      await screen.findByRole("button", { name: "Show Jun 14 top applications" })
+      await screen.findByRole("button", { name: "Show 14 Jun top applications" })
       expect(screen.getByText("Across the selected range")).toBeInTheDocument()
     })
   })
@@ -472,7 +516,11 @@ describe("App", () => {
     await user.click(await screen.findByRole("button", { name: "Settings" }))
     await user.click(screen.getByRole("button", { name: "Focus" }))
     await user.click(screen.getByRole("checkbox", { name: "Enable Focus" }))
+    expect(screen.getByRole("group", { name: "Focus threshold" })).toBeVisible()
     await user.click(screen.getByRole("button", { name: "45m" }))
+    await user.click(screen.getByRole("button", { name: /Pomodoro timer/ }))
+    expect(screen.getByRole("combobox", { name: "Focus timer duration" })).toHaveValue("25")
+    await user.keyboard("{Escape}")
     await user.click(screen.getByRole("button", { name: "Insights" }))
 
     expect(invokeMock).toHaveBeenCalledWith(
@@ -554,11 +602,13 @@ describe("App", () => {
       })
     )
 
-    expect(screen.getByText("Match text is required.")).toBeInTheDocument()
+    const match = screen.getAllByRole("textbox", { name: "Match text" })[0]
+    expect(match).toHaveFocus()
+    expect(screen.queryByText(/is required/)).toBeNull()
+    await user.click(screen.getByRole("button", { name: "Save mappings" }))
+    expect(match).toHaveFocus()
+    expect(match).toHaveAccessibleDescription("Match text is required.")
     expect(screen.getByText("Display label is required.")).toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Save mappings" })
-    ).toBeDisabled()
   })
 
   it("leaves dashboard shortcuts inactive while a modal is open", async () => {

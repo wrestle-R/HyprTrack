@@ -52,3 +52,32 @@ it.each([
   expect(vi.mocked(openUrl).mock.calls).toEqual(Array(2).fill([`https://gethyprtrack.vercel.app${path}`]))
   expect(update.install).not.toHaveBeenCalled()
 })
+
+it("replaces an earlier success with the pending check, error and retry result", async () => {
+  const user = userEvent.setup()
+  const update = state(null)
+  const { rerender } = render(<UpdateControl update={update} />)
+  expect(screen.getByRole("status")).toHaveTextContent(/latest published version/)
+  rerender(<UpdateControl update={{ ...update, checking: true }} />)
+  expect(screen.getByRole("status")).toHaveTextContent("Checking for updates")
+  expect(screen.queryByText(/latest published version/)).toBeNull()
+  expect(screen.getByRole("button", { name: /Checking/ })).toBeDisabled()
+
+  rerender(<UpdateControl update={{ ...update, error: "Unable to check right now." }} />)
+  expect(screen.getByRole("alert")).toHaveTextContent("Unable to check right now.")
+  expect(screen.queryByText(/latest published version/)).toBeNull()
+  await user.click(screen.getByRole("button", { name: /Retry/ }))
+  expect(update.check).toHaveBeenCalledOnce()
+
+  rerender(<UpdateControl update={{ ...update, checking: true, error: "Unable to check right now." }} />)
+  expect(screen.queryByRole("alert")).toBeNull()
+  expect(screen.getByRole("status")).toHaveTextContent("Checking for updates")
+  rerender(<UpdateControl update={{ ...update, availableVersion: "2.4.1" }} />)
+  expect(screen.getByRole("status")).toHaveTextContent("Version 2.4.1 is available.")
+  await user.click(screen.getByRole("button", { name: "Install & restart" }))
+  expect(update.install).toHaveBeenCalledOnce()
+  rerender(<UpdateControl update={{ ...update, availableVersion: "2.4.1", busy: true,
+    progress: { phase: "downloading", downloaded: 20, total: 40, version: "2.4.1" } }} />)
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50")
+  expect(screen.getByRole("status")).toHaveTextContent("Downloading 50%")
+})

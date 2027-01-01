@@ -21,6 +21,8 @@ private val trafficSorts = listOf("Total", "Downloaded", "Uploaded", "Name")
 internal class FlowFilters(private val prefs: SharedPreferences) {
     var query by mutableStateOf("")
     var source by mutableStateOf("All")
+    var direction by mutableStateOf("Total")
+    val grouping = mutableStateOf<Interval?>(null)
     var order by mutableStateOf(prefs.getString("flowSort", null)?.takeIf { it in trafficSorts } ?: "Total")
     fun sortBy(value: String) {
         order = value
@@ -37,6 +39,7 @@ internal class FlowFilters(private val prefs: SharedPreferences) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.dataflow(
     s: State, report: Report, range: ReportRange, past: List<Day>?, filter: FlowFilters,
     remote: Boolean, wide: Boolean, inspect: (String) -> Unit
@@ -77,8 +80,8 @@ internal fun LazyListScope.dataflow(
                     }
                     if (report.wifi != null || report.mobile != null || !remote) {
                         Gap(14)
-                        PairOfMetrics("Wi-Fi", report.wifi?.let { formatBytes(it.total) } ?: "Unknown",
-                            "Mobile", report.mobile?.let { formatBytes(it.total) } ?: "Unknown")
+                        PairOfMetrics("Wi-Fi", report.wifi?.let { formatBytes(it.total) } ?: "No reading",
+                            "Mobile", report.mobile?.let { formatBytes(it.total) } ?: "No reading")
                     }
                     Gap(14)
                     val earlier = past?.let { range.networkComparison(report.days, it, s.today) }
@@ -95,11 +98,11 @@ internal fun LazyListScope.dataflow(
                     Gap(8)
                     Note(if (combined) "Neither device reported data usage for these dates."
                         else if (remote) "The selected device did not supply data usage for these dates."
-                        else "Android has no traffic counters for these dates. Check Usage Access or select a different range.")
+                        else "Android has no traffic counters for these dates.")
                 }
             }
         }, {
-            if (showTrend && recorded.isNotEmpty()) NetworkTrend(report, range, combined && fewerDays < recorded.size)
+            if (showTrend && recorded.isNotEmpty()) NetworkTrend(report, range, combined && fewerDays < recorded.size, filter)
             else if (!remote) NetworkGoal()
         })
     }
@@ -126,9 +129,9 @@ internal fun LazyListScope.dataflow(
 
     item {
         Column {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Title("Apps & services", 20, modifier = Modifier.weight(1f))
-                ChooseValue("Sort transfers by", filter.order, trafficSorts, "Sort · ${filter.order}", filter::sortBy)
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Title("Apps & services", 20, modifier = Modifier.padding(vertical = 12.dp))
+                ChooseValue("Sort transfers by", filter.order, trafficSorts, "Sort · ${filter.order}", select = filter::sortBy)
             }
             SettingsSearch("Search transfers", filter.query) { filter.query = it }
             if (sources.size > 1) Options(sources, source) { filter.source = it }
@@ -149,8 +152,10 @@ internal fun LazyListScope.dataflow(
     item { Note("Shared app identities and unidentified traffic are grouped separately.") }
 }
 
-@Composable private fun NetworkTrend(report: Report, range: ReportRange, hasSingleDeviceDays: Boolean) {
-    var direction by remember { mutableStateOf("Total") }
+@Composable internal fun NetworkTrend(
+    report: Report, range: ReportRange, hasSingleDeviceDays: Boolean, filter: FlowFilters
+) {
+    val direction = filter.direction
     fun amount(transfer: Transfer) = when (direction) {
         "Down" -> transfer.rx
         "Up" -> transfer.tx
@@ -158,22 +163,26 @@ internal fun LazyListScope.dataflow(
     }
     Panel {
         Title("Transfer history", 20)
+        Gap(4)
+        Note(range.label)
         if (hasSingleDeviceDays) Note("Some days include readings from only one device.")
-        Options(listOf("Total", "Down", "Up"), direction) { direction = it }
+        Gap(8)
+        ReportOptions("Direction", listOf("Total", "Down", "Up"), direction) { filter.direction = it }
         if (range.count == 1) {
             val day = report.days.first()
             val intervals = day.networkHistory.orEmpty()
             if (intervals.isEmpty()) Note("This date has totals only. Choose a longer range to compare days.")
             else {
                 val points = intervals.map { sample ->
-                    val bytes = listOfNotNull(sample.wifi, sample.mobile).sumOf { map -> map.values.sumOf { amount(it) } }
+                    val networks = listOfNotNull(sample.wifi, sample.mobile)
+                    val bytes = networks.takeIf { it.isNotEmpty() }?.sumOf { map -> map.values.sumOf { amount(it) } }
                     Reading("${day.stamp(sample.start)} to ${day.stamp(sample.end)}", day.stamp(sample.start), bytes)
                 }
                 SeriesChart(points, "Transfer readings", ::formatBytes)
                 Note("Each bar covers one measurement interval. Intervals can differ in length.")
             }
         } else CalendarTrend(range, report.days, listOf(Interval.DAY, Interval.MONTH),
-            "Transfer history", ::formatBytes) { day ->
+            "Transfer history", ::formatBytes, filter.grouping) { day ->
             if (day.hasTraffic) day.traffic.values.sumOf { amount(it) } else null
         }
     }
@@ -188,7 +197,7 @@ internal fun LazyListScope.dataflow(
     val readings = if (goal > 0) observedDays(cycle)?.mapNotNull { it.mobile } else null
     var edit by remember { mutableStateOf(false) }
     Panel {
-        Header("Mobile data goal", if (goal > 0) "Edit" else "Set goal") { edit = true }
+        ReportHeader("Mobile data goal", if (goal > 0) "Edit" else "Set goal") { edit = true }
         if (goal == 0L) Note("Choose a billing day and a monthly mobile data limit for this phone.")
         else {
             Note("Current cycle · ${cycle.label}")

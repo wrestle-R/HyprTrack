@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
@@ -32,38 +34,44 @@ import androidx.compose.ui.unit.dp
 @Composable fun SetupPage(s: State, go: (String) -> Unit, finish: () -> Unit) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     BackHandler(step > 0) { step-- }
+    val steps = rememberSaveableStateHolder()
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
-        val short = maxHeight < 390.dp * LocalDensity.current.fontScale
         val pad = if (maxWidth < 360.dp) 16.dp else 24.dp
-        val compactScroll = key(step) { rememberScrollState() }
-        // Pin the primary action within thumb reach, unless landscape or large text needs the whole viewport.
-        Column(Modifier.widthIn(max = 568.dp).fillMaxSize()
-            .then(if (short) Modifier.verticalScroll(compactScroll) else Modifier)
-            .padding(horizontal = pad, vertical = 10.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (step > 0) IconButton(onClick = { step-- }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous step")
-                } else Mark(36)
-                Title("HyprTrack", 23, modifier = Modifier.weight(1f))
-                Note("${step + 1} / 4", Modifier.clearAndSetSemantics { contentDescription = "Step ${step + 1} of 4" })
-            }
-            key(step) {
-                val scroll = rememberScrollState()
-                Column(if (short) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().weight(1f)
-                    .verticalScroll(scroll), verticalArrangement = Arrangement.Center) {
-                    Gap(if (short) 8 else 22)
+        val viewport = maxHeight
+        val stacked = maxWidth - pad * 2 < 230.dp * LocalDensity.current.fontScale
+        steps.SaveableStateProvider(step) {
+            // One scroll range, including Back and both pairing actions. On a tall screen
+            // the extra space centers the instructions and places the actions at the foot.
+            Layout(modifier = Modifier.widthIn(max = 568.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                .heightIn(min = viewport).padding(horizontal = pad, vertical = 10.dp), content = {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (step > 0) IconButton(onClick = { step-- }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous step")
+                    } else Mark(36)
+                    if (stacked) {
+                        Column(Modifier.weight(1f)) {
+                            Title("HyprTrack", 21)
+                            Note("Step ${step + 1} of 4")
+                        }
+                    } else {
+                        Title("HyprTrack", 23, modifier = Modifier.weight(1f))
+                        Note("${step + 1} / 4", Modifier.clearAndSetSemantics { contentDescription = "Step ${step + 1} of 4" })
+                    }
+                }
+                Box { if (step == 0) WelcomeArt() }
+                Column(Modifier.fillMaxWidth()) {
                     when (step) {
                         0 -> Welcome()
                         1 -> {
-                            Title("Choose what to allow", 30)
+                            SetupTitle("Choose what to allow")
                             Gap(8)
-                            Text("You can change these permissions later in Settings.", color = hint)
-                            Gap(24)
-                            UsagePermission(s)
+                            Text("Both permissions are optional. You can change them later in Settings.", color = hint)
                             Gap(20)
+                            UsagePermission(s)
+                            Gap(16)
                             HorizontalDivider(color = divider)
-                            Gap(19)
+                            Gap(16)
                             NotificationPermission()
                             Gap(12)
                             Note("Android schedules updates in the background. You can keep battery optimization on.")
@@ -71,40 +79,61 @@ import androidx.compose.ui.unit.dp
                         2 -> PairingIntro()
                         else -> SetupPreferences(s)
                     }
-                    Gap(18)
                 }
-            }
-            Gap(8)
-            val action = Modifier.fillMaxWidth().heightIn(min = 54.dp)
-            Button(onClick = {
-                when (step) {
-                    2 -> {
-                        // The dashboard preserves this step while Connect handles camera access and pairing.
-                        step = 3
-                        go("Scan")
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val action = Modifier.fillMaxWidth().heightIn(min = 54.dp)
+                    Button(onClick = {
+                        when (step) {
+                            2 -> {
+                                // Preserve the preferences step while Connect handles camera access.
+                                step = 3
+                                go("Scan")
+                            }
+                            3 -> {
+                                for (page in 0..3) steps.removeState(page)
+                                step = 0
+                                finish()
+                            }
+                            else -> step++
+                        }
+                    }, modifier = action, shape = RoundedCornerShape(16.dp)) {
+                        Text(when (step) {
+                            0 -> "Get started"
+                            1 -> "Continue"
+                            2 -> "Scan desktop QR code"
+                            else -> "Finish setup"
+                        })
                     }
-                    3 -> { step = 0; finish() }
-                    else -> step++
+                    if (step == 2) OutlinedButton(onClick = { step++ }, modifier = action,
+                        shape = RoundedCornerShape(16.dp)) { Text("Skip for now") }
                 }
-            }, modifier = action, shape = RoundedCornerShape(16.dp)) {
-                Text(when (step) {
-                    0 -> "Get started"
-                    1 -> "Continue"
-                    2 -> "Scan desktop QR code"
-                    else -> "Finish setup"
-                })
-            }
-            if (step == 2) {
-                Gap(6)
-                OutlinedButton(onClick = { step++ }, modifier = action, shape = RoundedCornerShape(16.dp)) {
-                    Text("Skip for now")
+            }) { parts, constraints ->
+                val natural = constraints.copy(minHeight = 0)
+                val header = parts[0].measure(natural)
+                val body = parts[2].measure(natural)
+                val actions = parts[3].measure(natural)
+                val gap = 18.dp.roundToPx()
+                val artGap = if (step == 0) 12.dp.roundToPx() else 0
+                val fixed = header.height + body.height + actions.height + 2 * gap + artGap
+                val artHeight = (constraints.minHeight - fixed).coerceIn(44.dp.roundToPx(), 108.dp.roundToPx())
+                val art = parts[1].measure(natural.copy(maxHeight = artHeight))
+                val height = maxOf(constraints.minHeight, fixed + art.height)
+                val y = header.height + gap + (height - fixed - art.height) / 2
+                layout(constraints.maxWidth, height) {
+                    header.placeRelative(0, 0)
+                    art.placeRelative(0, y)
+                    body.placeRelative(0, y + art.height + artGap)
+                    actions.placeRelative(0, height - actions.height)
                 }
             }
         }
     }
 }
 
-@Composable private fun Welcome() {
+@Composable private fun SetupTitle(label: String, size: Int = 30) =
+    Title(label, size, modifier = Modifier.semantics { heading() })
+
+@Composable private fun WelcomeArt() {
     val prefs = LocalContext.current.tracker.prefs
     val animate = !prefs.getBoolean("reduceMotion", false) && ValueAnimator.areAnimatorsEnabled()
     val trace = remember { Animatable(if (animate) 0f else 1f) }
@@ -141,8 +170,10 @@ import androidx.compose.ui.unit.dp
         length.getSegment(0f, length.length * trace.value, drawn, true)
         drawPath(drawn, signal, style = Stroke(5*u, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
-    Gap(24)
-    Title("Where did the day go?", 36)
+}
+
+@Composable private fun Welcome() {
+    SetupTitle("Where did the day go?", 36)
     Gap(10)
     Text("See how much time you spend in each app, when you pick up your phone and how much data you use.", color = hint)
     Gap(30)
@@ -157,7 +188,7 @@ import androidx.compose.ui.unit.dp
 }
 
 @Composable private fun PairingIntro() {
-    Title("Connect your desktop", 30)
+    SetupTitle("Connect your desktop")
     Gap(10)
     Text("See your laptop's activity alongside this device. Each device keeps its own history.", color = hint)
     Gap(22)
@@ -180,7 +211,7 @@ import androidx.compose.ui.unit.dp
     val app = LocalContext.current.tracker
     prefVersion()
     var open by rememberSaveable { mutableStateOf<String?>(null) }
-    Title("Make it yours", 30)
+    SetupTitle("Make it yours")
     Gap(6)
     Note("These choices apply to this device. You can change them in Settings.")
     Gap(18)
@@ -212,7 +243,7 @@ import androidx.compose.ui.unit.dp
 }
 
 internal fun exclusionSummary(s: State) = when (s.excluded.size) {
-    0 -> "Choose apps to leave out of your reports"
-    1 -> "1 app excluded"
-    else -> "${s.excluded.size} apps excluded"
+    0 -> "Excluding an app deletes its local history."
+    1 -> "1 app excluded. New exclusions delete local history."
+    else -> "${s.excluded.size} apps excluded. New exclusions delete local history."
 }

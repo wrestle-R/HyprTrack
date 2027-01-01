@@ -16,6 +16,40 @@ class CombinedIntervalsTest {
     private fun day(date: LocalDate, zone: ZoneId, vararg spans: Span) =
         Day(date, zoneId = zone.id).withSessions(spans.map { AppSession("app", it.start, it.end) })
 
+    @Test fun matchedDayAndNineAmSplitCountSharedTimeOnce() {
+        fun span(hourOfDay: Int, startMinute: Int, minutes: Long): Span {
+            val start = midnight + hourOfDay * hour + startMinute * MINUTE
+            return Span(start, start + minutes * MINUTE)
+        }
+        val local = listOf(span(9, 0, 37), span(11, 0, 99), span(19, 0, 58))
+        val other = listOf(span(9, 10, 45), span(11, 0, 439))
+        val phone = day(date, zone, *local.toTypedArray())
+        val desktop = day(date, zone, *other.toTypedArray())
+        val bins = requireNotNull(combinedSeries(listOf(phone), listOf(desktop), local, other, zone, date, date))
+        val shared = bins.sumOf { requireNotNull(it.simultaneous) }
+        val total = bins.sumOf { requireNotNull(it.combined) }
+        val report = Overlap(phone.total, desktop.total, shared, total)
+        assertEquals(Overlap(194 * MINUTE, 484 * MINUTE, 126 * MINUTE, 552 * MINUTE), report)
+        assertEquals(DeviceSplit(68 * MINUTE, 126 * MINUTE, 358 * MINUTE), report.verifiedSplit(1, bins))
+        val selected = requireNotNull(bins[9].deviceSplit())
+        assertEquals(DeviceSplit(10 * MINUTE, 27 * MINUTE, 18 * MINUTE), selected)
+        assertEquals(55 * MINUTE, selected.total)
+    }
+
+    @Test fun onlyVerifiedOverlapCanBeDividedIntoThreeSegments() {
+        assertNull(Overlap(30, 40, null, null).deviceSplit())
+        assertNull(Overlap(30, 40, 10, null).deviceSplit())
+        assertNull(Overlap(30, 40, 10, 70).deviceSplit())
+        assertNull(Overlap(30, 40, 35, 35).deviceSplit())
+        assertEquals(DeviceSplit(0, 0, 0), zero.deviceSplit())
+        val period = Overlap(30, 40, 10, 60)
+        assertNull(period.verifiedSplit(1, null))
+        assertNull(period.verifiedSplit(1, listOf(period)))
+        assertNull(period.verifiedSplit(2, listOf(period, zero.copy(simultaneous = null))))
+        assertNull(period.verifiedSplit(2, listOf(Overlap(40, 30, 10, 60), zero)))
+        assertEquals(DeviceSplit(20, 10, 30), period.verifiedSplit(2, listOf(period, zero)))
+    }
+
     @Test fun duplicateUnorderedAndTouchingIntervalsCountEachMillisecondOnce() {
         val h = midnight + hour
         val phone = day(date, zone, Span(h - 20, h + 10)).copy(detailed = false)

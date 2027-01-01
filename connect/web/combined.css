@@ -25,10 +25,16 @@
 .ht-pair .scale{display:flex;flex-direction:column;justify-content:space-between;text-align:right;color:var(--sub);font-size:.82rem;line-height:1;margin-block:-.41rem}
 .ht-pair .buckets{position:relative;flex:1;display:flex;min-width:0;isolation:isolate;border-block:1px solid var(--line)}
 .ht-pair .buckets::before{content:"";position:absolute;inset:50% 0 auto;z-index:-1;border-top:1px dashed var(--line)}
-.ht-pair .bucket{flex:1;position:relative;min-height:0;display:block;padding:0;border:0;border-radius:.35rem .35rem 0 0;background:none}
+.ht-pair .bucket{flex:1;min-width:0;position:relative;min-height:0;display:block;padding:0;border:0;border-radius:.35rem .35rem 0 0;background:none}
 .ht-pair .bucket[aria-pressed=true]{background:var(--highlight);box-shadow:0 2px var(--ink)}
 .ht-pair .bucket:hover{background:var(--highlight)}
 .ht-pair .bucket:disabled{background:var(--muted)}
+.ht-pair .bucket:disabled svg{display:none}
+.ht-pair .bucket:focus-visible{outline:2px solid var(--signal);outline-offset:2px;z-index:1}
+.ht-pair .bucket.missing{background:repeating-linear-gradient(135deg,var(--line) 0 1px,transparent 1px 5px)}
+.ht-pair .chart .buckets{align-items:stretch;height:auto;margin-top:0;gap:0}
+.ht-pair .chart .bucket svg{width:70%;fill:var(--accent)}
+.ht-pair .chart .bucket:is(:hover,[aria-pressed=true]) svg{fill:var(--signal)}
 .ht-pair .bucket svg{position:absolute;inset:0;display:block;margin:auto;width:70%;height:100%;max-width:3rem}
 .ht-pair .tick{position:absolute;white-space:nowrap;left:50%;top:calc(100% + .5rem);transform:translateX(-50%);font:.82rem Outfit,system-ui;color:var(--sub)}
 .ht-pair .bucket[aria-pressed=true] .tick{font-weight:bold;color:var(--ink)}
@@ -46,12 +52,13 @@
 .ht-pair .leaders details[open] summary{margin-bottom:.5rem}
 .ht-pair .network-total{display:flex;align-items:baseline;flex-wrap:wrap;gap:.2rem .8rem;color:var(--sub);padding-block:.3rem .85rem}
 .ht-pair .network-total strong{font-size:1.9rem}
-.ht-pair .network table{width:100%;border-collapse:collapse;text-align:right}
+.ht-pair .network table{width:100%;border-collapse:collapse;table-layout:fixed}
 .ht-pair .network th{font-weight:400;color:var(--sub)}
 .ht-pair .network th:first-child{text-align:left}
 .ht-pair .network small{display:block;line-height:1.2;margin-left:1.1rem}
-.ht-pair .network :is(th,.ht-pair td){border-bottom:1px solid var(--line);padding:.65rem 0}
-.ht-pair .network td{font:600 1rem var(--pair-display,Bricolage),system-ui}
+.ht-pair .network :is(th,td){text-align:right;vertical-align:top;border-bottom:1px solid var(--line);padding:.65rem 0}
+.ht-pair .network td span{display:none}
+.ht-pair .network td{white-space:nowrap;font:600 1rem var(--pair-display,Bricolage),system-ui}
 .ht-pair .caption{padding-top:.85rem}
 @container pair (max-width:900px){
   .ht-pair .activity{grid-template-columns:minmax(0,1fr) 13rem}
@@ -95,9 +102,55 @@
   .ht-pair .metric .marked::before,.ht-pair .legend .marked::before{width:.42rem;height:.42rem}
   .ht-pair .metric,.ht-pair .comparison .row{font-size:.77rem}
   .ht-pair .metric:not(:first-child) small{font-size:.73rem;letter-spacing:-.015em}
-  .ht-pair .metric small .marked{gap:.2rem}
+  .ht-pair .metric small .marked{gap:.2rem;word-spacing:-.07em}
+  .ht-pair .overview-totals{grid-template-columns:repeat(2,minmax(0,1.05fr)) minmax(0,.9fr)}
   .ht-pair .comparison{padding:.65rem}
   .ht-pair .metric strong{font-size:1rem}
   .ht-pair .legend{column-gap:.5rem}
   .ht-pair .app-row{grid-template-columns:minmax(0,1fr) 4.3rem 5.85rem}
+}
+
+@container pair (max-width:17rem){
+  .ht-pair .overview-totals,.ht-pair .comparison{grid-template-columns:minmax(0,1fr)}
+  .ht-pair .comparison h3{grid-column:auto}
+  .ht-pair .selected-time{text-align:left}
+  .ht-pair .app-row{grid-template-columns:minmax(0,1fr) auto}
+  .ht-pair .app-row bdi{grid-column:1/-1}
+  .ht-pair .network table{table-layout:auto;font-size:.8rem}
+  .ht-pair .network td{font-size:.8rem;white-space:normal}
+  .ht-pair .tick{display:none}
+  .ht-pair .bucket[aria-pressed=true] .tick{display:block}
+}
+
+@container pair (max-width:12rem){
+  .ht-pair .app-row{grid-template-columns:minmax(0,1fr)}
+  .ht-pair .app-row strong{text-align:left}
+  .ht-pair .network thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .ht-pair .network :is(table,tbody,tr){display:block}
+  .ht-pair .network :is(th,td){display:block;padding:.4rem 0}
+  .ht-pair .network td span{display:block;text-align:left;color:var(--sub);font:400 .8rem Outfit,system-ui}
+}
+
+.ht-pair {
+  /* Static placeholders keep the real report grid and do not flash on fast reads. */
+  .placeholder-stat,.placeholder-list{display:grid;align-content:start;gap:.8rem}
+  .placeholder-stat{min-height:5.5rem}
+  .placeholder .overview-totals .placeholder-stat{min-height:6.6rem}
+  .placeholder-stat::before,.placeholder-stat::after,.placeholder-list::before,.placeholder-list>div::before,
+  .placeholder-list>div::after,.placeholder-plot::before,.placeholder-plot::after{
+    content:"";display:block;background:var(--muted);border-radius:.35rem;height:.9rem;width:62%
+  }
+  .placeholder .totals .placeholder-stat::before,.placeholder .totals .placeholder-stat::after{background:var(--line)}
+  .placeholder-stat::after,.placeholder-list::before,.placeholder-plot::before{width:48%;height:1.65rem}
+  .placeholder-plot::before{width:36%}
+  .placeholder-plot::after{margin-top:1.65rem;width:100%;height:9rem;margin-bottom:1.6rem}
+  .placeholder-list>div{display:flex;justify-content:space-between;padding-block:.65rem;border-bottom:1px solid var(--line)}
+  .placeholder-list>div::before{width:35%}
+  .placeholder-list>div::after{width:19%}
+  @container pair (max-width:760px){
+    .placeholder .overview-totals .placeholder-stat{min-height:4rem}
+    .placeholder .overview-totals .placeholder-stat:first-child{grid-column:1/-1;min-height:5.8rem}
+    .placeholder .comparison{min-height:6.5rem}
+    .placeholder-plot::after{height:8rem}
+  }
 }

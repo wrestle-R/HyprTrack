@@ -3,11 +3,13 @@
 .app-update-popover p, .app-update-settings p { color: var(--muted-foreground); font-size: .78rem; line-height: 1.7; }
 .app-update-popover strong, .app-update-status strong { font-size: .8rem; }
 .app-update-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
-.app-update-notifications { display: flex; align-items: center; justify-content: space-between; gap: .8rem; margin-top: 1rem; font-size: .8rem; }
+.app-update-notifications { display: flex; align-items: center; justify-content: space-between; gap: .8rem; margin-top: 1rem; padding-block: .85rem; border-top: 1px solid var(--border); font-size: .85rem; cursor: pointer; }
 .app-update-notifications input:disabled + span { opacity: .55; cursor: default; }
-.app-version-line { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
+.app-version-line { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; }
 .app-version-line > strong { font-family: "Bricolage Grotesque", sans-serif; font-size: 1.15rem; letter-spacing: -.025em; }
-.app-update-status { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.app-update-status { min-height: 1.5rem; margin-top: .35rem; }
+.app-update-status, .app-update-popover { overflow-wrap: anywhere; }
+.app-update-status[role="alert"] p { color: color-mix(in oklab, var(--danger) 63%, var(--foreground)); }
 .app-update-track { margin-top: .8rem; height: .3rem; background: var(--muted); border-radius: .2rem; overflow: hidden; }
 .app-update-track span { display: block; height: 100%; background: var(--primary); transition: width 150ms ease; }
 .app-update-track.indeterminate span { animation: update-slide 1.2s ease-in-out infinite alternate; }
@@ -22,12 +24,20 @@
 @media (max-width: 650px) { .release-entry { padding: 1.2rem; } }
 @media (prefers-reduced-motion: reduce) { .app-update-track.indeterminate span { animation: none; } }
 
-.release-notice { width: min(42rem, calc(100vw - 2rem)); max-height: min(85vh, 48rem); padding: 0; border: 1px solid var(--border); border-radius: 1rem; background: var(--card); color: var(--foreground); box-shadow: var(--shadow); }
+.release-notice { width: min(42rem, calc(100vw - 32px)); max-width: 100%; overflow-wrap: anywhere; max-height: min(85vh, 48rem); padding: 0; border: 1px solid var(--border); border-radius: 1rem; background: var(--card); color: var(--foreground); box-shadow: var(--shadow); }
 .release-notice::backdrop { background: rgb(0 0 0 / .46); backdrop-filter: blur(4px); }
 .release-notice-header { padding: 1.8rem 2rem 1rem; }
-.release-notice-header h1 { font-family: "Bricolage Grotesque", sans-serif; font-size: 1.8rem; letter-spacing: -.04em; margin: .5rem 0; }
+.release-notice-header:focus-visible { outline: 2px solid var(--ring); outline-offset: -3px; border-radius: .9rem; }
+.release-notice-header h1 { font-family: "Bricolage Grotesque", sans-serif; font-size: clamp(1.25rem, 8vw, 1.8rem); letter-spacing: -.04em; margin: .5rem 0; }
 .release-notice-header > p:last-child { color: var(--muted-foreground); font-size: .8rem; }
 .release-notice-content .release-entry { padding: 1rem 2rem; border-top: 1px solid var(--border); }
 .release-notice-footer { padding: 1rem 2rem 1.5rem; display: flex; align-items: center; gap: 1rem; justify-content: space-between; }
+.release-notice-footer:has(> button:only-child) {
+  position: sticky;
+  bottom: 0;
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  padding-block: min(.8rem, 14px);
+}
 .release-notice-footer > span { color: var(--muted-foreground); font-size: .7rem; max-width: 13rem; line-height: 1.6; }
-@media (max-width: 650px) { .release-notice-header, .release-notice-content .release-entry, .release-notice-footer { padding-left: 1.2rem; padding-right: 1.2rem; } .release-notice-footer { flex-direction: column; align-items: flex-start; } }
+@media (max-width: 650px) { .release-notice-header, .release-notice-content .release-entry, .release-notice-footer { padding-inline: min(1.2rem, 20px); } .release-notice-footer { flex-direction: column; align-items: flex-start; } }

@@ -3,11 +3,13 @@ import type { YearData } from "./wrapped"
 export const dayLabel = (date: number | string) =>
   new Date(date).toLocaleDateString("en-GB", {day: "numeric", month: "short", timeZone: "UTC"})
 
+export const wrappedNumber = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format
+
 export function duration(seconds: number) {
   if (seconds < 60) return "<1m"
   const minutes = Math.round(seconds / 60)
   const h = Math.floor(minutes / 60)
-  return h ? h + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "") : minutes + "m"
+  return h ? wrappedNumber(h) + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "") : minutes + "m"
 }
 
 export function screenTime(total: number) {

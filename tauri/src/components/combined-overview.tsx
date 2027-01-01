@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { invoke } from "@tauri-apps/api/core"
 import { fetchReport, today, type Pages, type ReportPayload } from "../../../connect/web/data.js"
 import { renderCombined } from "../../../connect/web/combined.js"
-import { renderPhone } from "../../../connect/web/report.js"
+import { loadingReport, renderPhone } from "../../../connect/web/report.js"
 import type { RangeKey } from "../lib/types"
 import "../../../connect/web/combined.css"
 import "./combined-overview.css"
@@ -98,6 +98,11 @@ function LiveReport({ id, range, through, refresh, both }: LiveProps) {
   const pages = useRef<Pages>(new Map())
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading")
   const [retry, setRetry] = useState(0)
+  // Reserve the same grid as the companion before painting a new scope.
+  // A refresh of the same scope leaves its unchanged content in place.
+  useLayoutEffect(() => {
+    if (state === "loading") target.current!.replaceChildren(loadingReport(both))
+  }, [state, both])
   // This subtree has a fresh key for each peer, connection, range and mode.
   useLayoutEffect(() => {
     const root = target.current!
@@ -114,12 +119,12 @@ function LiveReport({ id, range, through, refresh, both }: LiveProps) {
       try {
         const result = await fetchReport(read, id, count, through, abort.signal, pages.current, both)
         if (abort.signal.aborted || document.hidden) return
-        if (result.changed || !root.hasChildNodes()) {
+        if (result.changed || !root.hasChildNodes() || root.querySelector(".placeholder")) {
           const previous = root.querySelector<HTMLButtonElement>('.bucket[aria-pressed="true"]')
           const focused = previous && previous === document.activeElement
           const expanded = root.querySelector("details[open]") !== null
           root.replaceChildren(both ? renderCombined(result, previous?.dataset.start)
-            : renderPhone(result.phone.days, result.phone.labels))
+            : renderPhone(result.phone.days, result.phone.labels, previous?.dataset.start))
           const details = root.querySelector("details")
           if (details && expanded) details.open = true
           if (focused) root.querySelector<HTMLButtonElement>('.bucket[aria-pressed="true"]')?.focus({ preventScroll: true })
@@ -143,7 +148,7 @@ function LiveReport({ id, range, through, refresh, both }: LiveProps) {
       Couldn’t read this period. Check the connection and the time on both devices.
       <button className="button secondary" onClick={() => { setState("loading"); setRetry(n => n + 1) }}>Try again</button>
     </div>}
-    <div className="ht-pair" ref={target} />
+    <div className="ht-pair" aria-busy={state === "loading"} ref={target} />
   </section>
 }
 

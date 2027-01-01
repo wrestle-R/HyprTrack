@@ -107,7 +107,7 @@ class NotificationCounter : NotificationListenerService() {
             }
             val total = counts.sumOf { it.second }
             Gap()
-            Header("$total notifications today")
+            Header(if (total == 1) "1 notification today" else "$total notifications today")
             Note("New dismissible notifications since you turned this on. Updates and ongoing notifications are skipped.")
             val visible = if (showAll) counts else counts.take(5)
             for ((id, count) in visible) {

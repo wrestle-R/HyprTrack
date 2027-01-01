@@ -1,0 +1,319 @@
+/* Keep chapter controls on the same line of sight as the handbook text. */
+.handbook-section,
+.handbook-links {
+  max-width: 770px;
+  overflow-wrap: anywhere;
+}
+
+.handbook-section {
+  container-type: inline-size;
+}
+
+.handbook-section h2 > span {
+  flex: none;
+  white-space: nowrap;
+}
+
+.handbook-section p > code {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+  padding-block: 0;
+}
+
+.handbook-section:focus-visible {
+  outline: none;
+}
+
+.handbook-section:focus-visible > h2 {
+  outline: 2px solid var(--accent);
+  outline-offset: 5px;
+}
+
+.handbook-section h3 {
+  margin-block: 1.5rem .45rem;
+  font-size: 1.16rem;
+  line-height: 1.35;
+  letter-spacing: -.025em;
+  scroll-margin-block-start: 1.5rem;
+}
+
+.handbook-section h2 + h3 {
+  margin-top: 0;
+}
+
+.handbook-section p:last-child {
+  margin-bottom: 0;
+}
+
+.doc-article > .doc-facts:has(+ .handbook-links) {
+  margin-bottom: .5rem;
+}
+
+.handbook-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 clamp(1rem, 3vw, 1.75rem);
+  margin-bottom: 1rem;
+  font-size: .95rem;
+}
+
+.handbook-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: .24em;
+}
+
+.handbook-links a[aria-current] {
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration-thickness: 2px;
+}
+
+.handbook-links a:hover,
+.handbook-section a:hover {
+  text-decoration-thickness: 2px;
+}
+
+.handbook-symptoms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  justify-items: start;
+}
+
+.handbook-command {
+  margin-block: 1.25rem 1.75rem;
+}
+
+.handbook-command:last-child {
+  margin-bottom: 0;
+}
+
+.handbook-command .code-block {
+  margin: 0 0 .6rem;
+}
+
+.handbook-command .code-header {
+  gap: .25rem .75rem;
+  padding-block: .4rem;
+  flex-wrap: wrap;
+}
+
+.handbook-command .code-header .mono {
+  flex: 1 1 8rem;
+  font-size: .7rem;
+}
+
+.handbook-command .code-header button {
+  min-height: 44px;
+  font-size: .8125rem;
+}
+
+.handbook-command pre {
+  white-space: pre;
+  overflow-x: auto;
+  padding-block: 1rem;
+  font-size: .8125rem;
+  line-height: 1.7;
+}
+
+.handbook-command > p {
+  line-height: 1.65;
+  font-size: .9375rem;
+}
+
+.handbook-section dl {
+  margin: 1.25rem 0;
+  font-size: .975rem;
+  line-height: 1.55;
+}
+
+.handbook-section dd {
+  margin: 0;
+}
+
+.handbook-section dt {
+  font-weight: 500;
+}
+
+.handbook-section dd code,
+.handbook-section kbd {
+  font: .8125rem/1.6 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.handbook-mapping {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  border-left: 2px solid var(--accent);
+  background: var(--surface);
+}
+
+.handbook-mapping dt {
+  margin-bottom: .25rem;
+  color: var(--subtle);
+  font-size: .875rem;
+}
+
+.handbook-mapping div:last-child {
+  grid-column: 1 / -1;
+  padding-top: .8rem;
+  border-top: 1px solid var(--rule);
+}
+
+.handbook-shortcuts > div,
+.handbook-paths > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .15rem 1rem;
+  border-bottom: 1px solid var(--rule);
+  padding-block: .75rem;
+}
+
+.handbook-shortcuts dt,
+.handbook-paths dt {
+  flex: 0 1 12rem;
+}
+
+.handbook-paths dd {
+  flex: 1 1 20rem;
+}
+
+.handbook-shortcuts kbd {
+  white-space: nowrap;
+}
+
+.handbook-policy {
+  padding-block: 1.15rem;
+  border-top: 1px solid var(--rule);
+}
+
+.handbook-policy h3 {
+  margin: 0 0 .75rem;
+}
+
+.handbook-policy dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.25fr;
+  gap: 1rem;
+  margin: 0;
+}
+
+.handbook-policy dt {
+  margin-bottom: .25rem;
+  color: var(--subtle);
+}
+
+.handbook-usage {
+  border-collapse: collapse;
+  width: 100%;
+  margin-block: 1.5rem;
+  font-size: .975rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.handbook-usage caption,
+.handbook-usage th {
+  font-weight: 500;
+}
+
+.handbook-usage caption,
+.handbook-usage th:first-child {
+  text-align: left;
+}
+
+.handbook-usage caption {
+  margin-bottom: .5rem;
+}
+
+.handbook-usage th,
+.handbook-usage td {
+  border-bottom: 1px solid var(--rule);
+  padding-block: .7rem;
+}
+
+.handbook-usage :is(th, td) + :is(th, td) {
+  padding-left: .5rem;
+}
+
+.handbook-usage td {
+  white-space: nowrap;
+}
+
+.handbook-usage td span {
+  display: none;
+}
+
+@container (width < 40rem) {
+  .handbook-policy dl {
+    grid-template-columns: auto 1fr;
+    gap: .5rem 1rem;
+  }
+
+  .handbook-policy dl > div {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+  }
+}
+
+@container (width < 28rem) {
+  .handbook-mapping,
+  .handbook-policy dl,
+  .handbook-policy dl > div {
+    grid-template-columns: 1fr;
+    row-gap: 0;
+  }
+
+  .handbook-mapping,
+  .handbook-policy dl {
+    row-gap: .9rem;
+  }
+
+  .handbook-shortcuts dt,
+  .handbook-paths dt {
+    flex-basis: 100%;
+  }
+
+  .handbook-usage {
+    font-size: .875rem;
+  }
+}
+
+/* At enlarged text sizes keep the unit and figure on one line. */
+@container (width < 17.5rem) {
+  .handbook-usage,
+  .handbook-usage caption,
+  .handbook-usage tbody,
+  .handbook-usage tr,
+  .handbook-usage th {
+    display: block;
+  }
+
+  .handbook-usage thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .handbook-usage td {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: .25em .5em;
+  }
+
+  .handbook-usage td span {
+    display: inline;
+    white-space: normal;
+    color: var(--subtle);
+  }
+}

@@ -1,5 +1,17 @@
 [
   {
+    "version": "2.5.0",
+    "date": "2027-01-01",
+    "title": "Clearer charts and more room in small windows",
+    "highlights": [
+      "Read the full minute labels in Overview and Insights, even on the 7- and 30-day charts.",
+      "Focus is now off by default. Turn it on in Settings → Focus to see the Pomodoro timer and Focus stats. Your recorded history stays intact.",
+      "See Match text and Display label while editing mappings in a narrow window. Adding a rule takes you to its first field, and required-field messages wait until you edit or try to save.",
+      "Read long app names in Wrapped rankings and see which layout and theme you selected before saving or copying a poster.",
+      "Use the separate, opt-in HyprTrack Connect companion to pair with your Android phone and view phone or combined activity."
+    ]
+  },
+  {
     "version": "2.4.1",
     "date": "2026-12-31",
     "title": "App traffic on Windows and a clearer view of your day",

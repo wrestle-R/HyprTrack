@@ -383,3 +383,22 @@ test('aborting a refresh during desktop pagination leaves the last good report i
   }), {name: 'AbortError'})
   assert.deepEqual(pages, before)
 })
+
+test('a phone-only refresh exposes the next hour even if usage has not changed', async t => {
+  const api = await inZone(t, 'UTC', midnight + 60 * minute - 2)
+  const first = await read(api, single(), null)
+  const same = await read(api, single(), null, {pages: first.next})
+  assert.equal(same.changed, false)
+  t.mock.timers.setTime(midnight + 60 * minute)
+  const next = await read(api, single(), null, {pages: same.next})
+  assert.ok(next.calls.every(c => c.tag))
+  assert.equal(next.changed, true)
+})
+
+test('missing usage must stay unavailable in the phone-only view', async t => {
+  const api = await inZone(t)
+  const phone = single(0, [], {detail:false})
+  delete phone.days[0].available
+  const result = await read(api, phone, null)
+  assert.equal(result.phone.days[0].available, false)
+})

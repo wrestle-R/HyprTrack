@@ -10,7 +10,13 @@ I built this dashboard because I'd spend all day on my laptop and still have no 
 
 It's called **Hypr**Track because it was only supposed to work on Hyprland. Now I'm trying to get it working on every desktop. The name stuck. I'm not creative enough to come up with a better one and I don't care enough to try.
 
-**[Linux](https://gethyprtrack.vercel.app/releases)** is available on x86_64. **[Mac](https://gethyprtrack.vercel.app/docs/mac)** runs on Apple Silicon and Intel. **[Windows](https://gethyprtrack.vercel.app/windows)** is available for x64 PCs.
+**[Linux](https://gethyprtrack.vercel.app/releases)** is available on x86_64. **[Mac](https://gethyprtrack.vercel.app/docs/mac)** runs on Apple Silicon and Intel. **[Windows](https://gethyprtrack.vercel.app/windows)** is available for x64 PCs. **[Android](https://gethyprtrack.vercel.app/android)** runs on Android 10 and newer.
+
+## Install on Android
+
+[Download the APK](https://gethyprtrack.vercel.app/android) and [check its SHA-256](https://gethyprtrack.vercel.app/androidsum). Open it, allow Usage Access and choose **Skip for now** to use the phone on its own. [Android setup](https://gethyprtrack.vercel.app/docs/android) covers permissions and widgets.
+
+An hour on my phone while I'm using my laptop is still one hour. To see that in **Combined**, open the optional [Connect companion](https://gethyprtrack.vercel.app/docs/connect) on your computer. Choose the same connection method on both devices, scan the QR code and confirm on both screens. Each device keeps its own history. Combined needs both devices online and detailed records for that period.
 
 ## Install on Linux
 

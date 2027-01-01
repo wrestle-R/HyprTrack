@@ -1,40 +1,70 @@
 import * as React from "react"
 import { useDesktopQuery } from "../hooks/use-desktop-query"
 import { getActivity, getApplications } from "../lib/desktop-api"
-import { formatDuration, formatTimestamp } from "../lib/format"
+import { formatDate, formatDuration, formatTimestamp } from "../lib/format"
 import type { MappingRule } from "../lib/mappings"
 import type { ActivityData, ApplicationsData, RangeKey } from "../lib/types"
 import { DataPageSkeleton, RefreshStatus } from "./data-loading"
 import { hasLoginControl } from "./login-recording"
 import { EmptyState, ErrorState, Metric } from "./analytics-pages"
+import "./analytics-tables.css"
+
+function ReportTime({ value, date = formatDate(value) }: { value: string; date?: string | null }) {
+  return (
+    <time dateTime={value}>
+      {date && <>{date}, </>}
+      <span className="report-clock">{formatTimestamp(value)}</span>
+    </time>
+  )
+}
+
+function TimeRange({ start, end }: { start: string; end: string }) {
+  // Compare the displayed dates in IST, including when the source uses UTC.
+  const firstDay = formatDate(start)
+  const lastDay = formatDate(end)
+  return (
+    <>
+      <ReportTime value={start} date={firstDay} /> –{" "}
+      <ReportTime value={end} date={firstDay === lastDay ? null : lastDay} />
+    </>
+  )
+}
 
 function LastHourCoverageBox({
   coverage,
 }: {
   coverage: ActivityData["lastHourCoverage"]
 }) {
+  const tracked = Math.round(coverage.trackedMinutes)
+  const untracked = Math.round(coverage.untrackedMinutes)
+  const missing = "Activity during untracked minutes is unknown." +
+    (hasLoginControl ? " Check Record at login in Settings → General." : "")
+
   return (
     <section className="panel coverage-panel">
       <div className="panel-header">
         <div>
           <h2>Last 60 minutes</h2>
           <p>
-            {formatTimestamp(coverage.windowStart, true)} to{" "}
-            {formatTimestamp(coverage.windowEnd, true)}
+            <TimeRange start={coverage.windowStart} end={coverage.windowEnd} />
           </p>
         </div>
         <span className="pill">{coverage.coveragePercent}% covered</span>
       </div>
+      <details className="coverage-summary">
+        <summary>{tracked} min tracked · {untracked} min untracked</summary>
+        <p>Tracked minutes have saved checkpoints. {missing}</p>
+      </details>
       <div className="coverage-grid">
         <Metric
           label="Tracked"
-          value={`${Math.round(coverage.trackedMinutes)} minutes tracked`}
+          value={`${tracked} minutes tracked`}
           detail="Confirmed by saved last-seen checkpoints"
         />
         <Metric
           label="Untracked"
-          value={`${Math.round(coverage.untrackedMinutes)} minutes untracked`}
-          detail={hasLoginControl ? "Enable recording in Settings → General" : "No recorded collector coverage"}
+          value={`${untracked} minutes untracked`}
+          detail={missing}
         />
       </div>
     </section>
@@ -66,7 +96,8 @@ function SearchField({ label, value, onChange, inputRef }: {
           onChange("")
         }
       }}
-      placeholder="Search by application class or title"
+      placeholder="Search"
+      aria-description="Search by application class or title"
       aria-label={label}
       data-page-search
     />
@@ -147,7 +178,7 @@ export function ActivityPage({
         <div className="panel-header">
           <div>
             <h2>Activity</h2>
-            <p>A timeline of your apps and windows.</p>
+            <p>See which apps and windows you used, in order.</p>
           </div>
           <span className="pill">{data.range.label}</span>
         </div>
@@ -159,7 +190,7 @@ export function ActivityPage({
             value={app}
             onChange={(event) => setApp(event.currentTarget.value)}
           >
-            <option value="">All application classes</option>
+            <option value="">All apps</option>
             {app && !data.appClasses.includes(app) && <option value={app}>{app}</option>}
             {data.appClasses.map((appClass) => (
               <option key={appClass} value={appClass}>
@@ -189,10 +220,9 @@ export function ActivityPage({
                   <tr>
                     <th>Window title</th>
                     <th>Class</th>
-                    <th>Started</th>
-                    <th>Ended</th>
-                    <th>Duration</th>
-                    <th>Intervals</th>
+                    <th>Time</th>
+                    <th className="report-number">Duration</th>
+                    <th className="report-number">Intervals</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -200,10 +230,11 @@ export function ActivityPage({
                     <tr key={`${session.startAt}-${index}`}>
                       <td data-label="Window title"><strong>{session.windowTitle}</strong></td>
                       <td data-label="Class">{session.appClass}</td>
-                      <td data-label="Started">{formatTimestamp(session.startAt, true)}</td>
-                      <td data-label="Ended">{formatTimestamp(session.endAt, true)}</td>
-                      <td data-label="Duration">{formatDuration(session.durationMinutes)}</td>
-                      <td data-label="Intervals">{session.sampleCount}</td>
+                      <td data-label="Time">
+                        <TimeRange start={session.startAt} end={session.endAt} />
+                      </td>
+                      <td className="report-number" data-label="Duration">{formatDuration(session.durationMinutes)}</td>
+                      <td className="report-number" data-label="Intervals">{session.sampleCount}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -251,7 +282,7 @@ const ApplicationsTable = React.memo(function ApplicationsTable({
               <th>Rank</th>
               <th>Application</th>
               <th>Class</th>
-              <th>Usage</th>
+              <th className="report-number">Usage</th>
               <th>Sessions</th>
               <th>Last active</th>
             </tr>
@@ -267,12 +298,12 @@ const ApplicationsTable = React.memo(function ApplicationsTable({
                   </div>
                 </td>
                 <td data-label="Class">{item.appClass}</td>
-                <td data-label="Usage">
+                <td className="report-number" data-label="Usage">
                   {formatDuration(item.minutes)} · {item.share}%
                 </td>
                 {/* The report caps the session count at five. */}
                 <td data-label="Sessions">{item.sessionCount === 5 ? "5+" : item.sessionCount}</td>
-                <td data-label="Last active">{formatTimestamp(item.lastSeen, true)}</td>
+                <td data-label="Last active"><ReportTime value={item.lastSeen} /></td>
               </tr>
             ))}
           </tbody>

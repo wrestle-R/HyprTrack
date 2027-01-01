@@ -49,10 +49,13 @@ export function ThemePicker({ value, onChange }: {
       onKeyDown={(event) => {
         if (!open) return
         if (event.key === "Escape") { event.stopPropagation(); close(); return }
-        const moves: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 }
+        const grid = event.currentTarget.querySelector(".theme-options")
+        if (!grid || !event.key.startsWith("Arrow")) return
+        const columns = Number(getComputedStyle(grid).getPropertyValue("--theme-columns")) || 3
+        const moves: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }
         const step = moves[event.key]
         if (!step) return
-        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(".theme-option"))
+        const items = Array.from(grid.querySelectorAll<HTMLButtonElement>(".theme-option"))
         const index = items.indexOf(document.activeElement as HTMLButtonElement)
         if (index < 0) return
         event.preventDefault()
@@ -67,8 +70,11 @@ export function ThemePicker({ value, onChange }: {
         <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
       </button>
       {open && (
-        <section id={id} className="theme-popover" role="dialog" aria-label="Choose a theme">
-          <div className="popover-heading"><strong>Color theme</strong></div>
+        <section id={id} className="theme-popover" role="dialog" tabIndex={-1} aria-label="Choose a theme">
+          <div className="popover-heading">
+            <strong>Color theme</strong>
+            <button className="popover-close" type="button" aria-label="Close color theme" onClick={close}>×</button>
+          </div>
           <ThemeOptions value={value} onChange={(next) => { onChange(next); close() }} />
         </section>
       )}

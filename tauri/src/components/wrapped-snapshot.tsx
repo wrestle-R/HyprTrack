@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { glints, grooves, smile, stamp, sunburst } from "../lib/wrapped-art"
 import { formatBytes } from "../lib/network"
 import { yearStats, type YearData } from "../lib/wrapped"
-import { activityPrint, dayLabel, duration, screenTime } from "../lib/activity-print"
+import { activityPrint, dayLabel, duration, screenTime, wrappedNumber } from "../lib/activity-print"
 
 // Match the collector's microsecond precision without reading out rounding noise.
 function intervalDuration(seconds: number) {
@@ -22,7 +22,7 @@ function posterData(data: YearData) {
   const {amount, unit} = screenTime(total)
   const span = first === last ? dayLabel(first) : dayLabel(first) + " – " + dayLabel(last)
   const active = days.length === 1 ? "active day" : "active days"
-  const time = amount.toLocaleString("en-US")
+  const time = wrappedNumber(amount)
   const topTime = duration(topSeconds) + "  ·  " + Math.round(100 * topSeconds / total) + "% of screen time"
   const run = longest + (longest === 1 ? " day" : " days")
   const start = dayLabel(streak[0][0])
@@ -256,6 +256,13 @@ export function WrappedSnapshot({
   const ref = useRef<HTMLCanvasElement>(null)
   const poster = useMemo(() => posterData(data), [data])
   const [portrait, setPortrait] = useState(() => window.innerHeight > window.innerWidth)
+  const [enlarged, setEnlarged] = useState(false)
+  const zoom = useRef<HTMLButtonElement>(null)
+  const preview = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (enlarged) preview.current?.focus()
+    else if (document.activeElement === preview.current) zoom.current?.focus()
+  }, [enlarged])
   const [light, setLight] = useState(false)
   const [status, setStatus] = useState("")
   const [busy, setBusy] = useState(false)
@@ -292,13 +299,26 @@ export function WrappedSnapshot({
     }
   }
   return (
-    <div className="wp-share-panel">
+    <div className={enlarged ? "wp-share-panel is-enlarged" : "wp-share-panel"}
+      onKeyDown={event => {
+        if (!enlarged) return
+        event.stopPropagation()
+        if (event.key === "Escape") {
+          event.preventDefault()
+          setEnlarged(false)
+        }
+      }}>
       <nav className="wp-share-nav" aria-label="Wrapped navigation">
         <button onClick={back}>← Back</button>
         <button onClick={replay}>Replay ↻</button>
+        <button ref={zoom} aria-controls="wrapped-preview" aria-expanded={enlarged}
+          onClick={() => setEnlarged(!enlarged)}>
+          {enlarged ? "Fit preview" : "Enlarge preview"}
+        </button>
         <button onClick={close} aria-label="Close Wrapped">×</button>
       </nav>
-      <div className="wp-preview">
+      <div className="wp-preview" id="wrapped-preview" ref={preview} tabIndex={enlarged ? 0 : -1}
+        role="region" aria-label={enlarged ? "Enlarged snapshot" : "Snapshot preview"}>
         <canvas
           ref={ref}
           role="img"
@@ -326,7 +346,7 @@ export function WrappedSnapshot({
           </table>}
         </div>
       </div>
-      <section className="wp-controls" aria-label="Snapshot settings">
+      <section className="wp-controls" hidden={enlarged} aria-label="Snapshot settings">
         <div className="wp-choices" role="group" aria-label="Image orientation">
           <button disabled={busy} aria-pressed={!portrait} onClick={() => setPortrait(false)}>
             <span className="wp-horizontal" aria-hidden="true"/>Landscape

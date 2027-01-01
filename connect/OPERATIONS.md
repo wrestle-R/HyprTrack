@@ -16,15 +16,11 @@ Direct internet needs an approved public HTTPS signaling origin at build time. S
 
 ## Open and pair
 
-Desktop Settings launches `hyprtrack-connect open` at a trusted, stable installation path. No arguments also opens setup. Use a regular executable file at the path for your platform.
+For Desktop 2.5.0 and Android 1.2.0, [download Connect for your computer](https://gethyprtrack.vercel.app/docs/connect#download). Compare the archive with the matching line in [SHA256SUMS](https://gethyprtrack.vercel.app/connect/checksums). The Mac and Windows binaries have no publisher signature. macOS may block this unnotarized build.
 
-| Platform | Path |
-| --- | --- |
-| Linux | `~/.local/bin/hyprtrack/hyprtrack-connect` or `/usr/bin/hyprtrack-connect` |
-| macOS | `Contents/MacOS/hyprtrack-connect` inside the app bundle |
-| Windows | `hyprtrack-connect.exe` beside the desktop executable |
+Extract the archive to a folder you plan to keep. On Windows launch `hyprtrack-connect.exe`. On Linux or Mac open a terminal in that folder and run `./hyprtrack-connect open`. The controls open in your default browser. The Linux build needs an unlocked desktop keyring. Keep the desktop recorder running to include desktop activity.
 
-Choose the same mode on the phone and desktop. Select **Pair a phone**, then open **Settings → Connected devices** in HyprTrack on Android. Scan the code, check the device name and confirm the request on the desktop. The code is single use and expires after two minutes. Keep the phone app open to view its activity from the desktop.
+Choose the same method in the desktop companion and **Settings → Connection preferences** on your phone. Select **Pair a phone** on your computer, then open **Settings → Connected devices → Scan desktop QR code** in HyprTrack on Android. Scan the code, check the computer's name and confirm. Approve the phone on your computer. The code is single use and expires after two minutes. Keep the phone app open to view its activity from the desktop.
 
 - **Off** closes sharing and keeps the encrypted pairing records. With no active setup tab, the local control process exits after two to three minutes.
 - **Local network only** uses private IPv4 addresses on the same Wi-Fi, Ethernet network or hotspot. Allow local connections through the firewall only on trusted networks. Guest Wi-Fi isolation can prevent pairing. No external coordinator is used.

@@ -1,8 +1,9 @@
-import { memo, useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react"
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react"
 import {
   Area,
   AreaChart,
   CartesianGrid,
+  DefaultZIndexes,
   Line,
   LineChart,
   ReferenceDot,
@@ -11,6 +12,9 @@ import {
   Tooltip,
   XAxis,
   YAxis,
+  ZIndexLayer,
+  usePlotArea,
+  useXAxisInverseScale,
 } from "recharts"
 
 import { useDesktopQuery } from "../hooks/use-desktop-query"
@@ -28,6 +32,7 @@ import type {
   InsightsData,
   OverviewData,
   RangeKey,
+  RhythmCell,
   TimelinePoint,
 } from "../lib/types"
 import { DataPageSkeleton, RefreshStatus } from "./data-loading"
@@ -78,7 +83,7 @@ export function Metric({
   detail,
 }: {
   label: string
-  value: string
+  value: ReactNode
   detail: string
 }) {
   return (
@@ -113,7 +118,7 @@ export function ActivityTooltip({
 
   return (
     <div className="chart-tooltip">
-      <span>{point.label}</span>
+      <span>{bucketLabel(point.bucket)}</span>
       <strong>{formatDuration(point.minutes)}</strong>
       <small>{comparison}</small>
     </div>
@@ -134,7 +139,7 @@ function TrendTooltip({
 
   return (
     <div className="chart-tooltip">
-      <span>{point.label}</span>
+      <span>{bucketLabel(point.bucket)}</span>
       <div className="tooltip-pair">
         <i className="tooltip-swatch tracked" />
         <small>Tracked</small>
@@ -200,26 +205,52 @@ function formatHourWindow(hour: number) {
   return `${start}–${end} ${hour >= 12 ? "PM" : "AM"}`
 }
 
-function chartEventPoint(event: unknown): TimelinePoint | null {
-  if (
-    typeof event !== "object" ||
-    event === null ||
-    !("activePayload" in event)
-  ) {
-    return null
-  }
+// Buckets are already calendar dates or hours in the report timezone.
+// Parsing them as local timestamps would move ticks on a different machine.
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-  const activePayload = (event as { activePayload?: unknown }).activePayload
-  if (!Array.isArray(activePayload)) {
-    return null
-  }
-
-  const payload = activePayload[0] as { payload?: TimelinePoint } | undefined
-  return payload?.payload ?? null
+function bucketLabel(bucket: string) {
+  const [date, hour] = bucket.split("T")
+  if (hour !== undefined) return formatHour(Number(hour))
+  const [, month, day] = date.split("-")
+  return `${Number(day)} ${months[Number(month) - 1]}`
 }
 
-function compactTimelineLabel(label: string) {
-  return label.split(" · ")[0] ?? label
+const axisTick = { fill: "var(--muted-foreground)", fontSize: 12 }
+const chartMargin = { top: 44, right: 46, left: 10, bottom: 3 }
+
+function MinutesAxis({ maximum }: { maximum: number }) {
+  // Near a full day, use six-hour divisions instead of rounding the scale up to 1,600m.
+  const fullDay = maximum > 20 * 60 && maximum <= 24 * 60
+  return (
+    <YAxis
+      width="auto"
+      domain={fullDay ? [0, 1440] : undefined}
+      ticks={fullDay ? [0, 360, 720, 1080, 1440] : undefined}
+      tick={axisTick}
+      tickMargin={6}
+      tickLine={false}
+      axisLine={false}
+      allowDecimals={false}
+      tickFormatter={(value) => `${value}m`}
+    />
+  )
+}
+
+function TimeAxis({ minTickGap }: { minTickGap: number }) {
+  return (
+    <XAxis
+      dataKey="bucket"
+      tickFormatter={bucketLabel}
+      tickLine={false}
+      axisLine={false}
+      interval="preserveStartEnd"
+      height={44}
+      tickMargin={12}
+      minTickGap={minTickGap}
+      tick={axisTick}
+    />
+  )
 }
 
 function ApplicationRankList({
@@ -250,7 +281,7 @@ function ApplicationRankList({
             <span className="top-app-rank">{index + 1}</span>
             <div className="top-app-main">
               <div className="top-app-row-header">
-                <strong>{app.windowTitle}</strong>
+                <strong title={app.windowTitle}>{app.windowTitle}</strong>
                 <span>{formatDuration(app.minutes)}</span>
               </div>
               <div className="usage-bar inline" aria-hidden="true">
@@ -286,8 +317,10 @@ export function TimelineTopApplicationsPanel({
   selectedPoint?: TimelinePoint | null
   onSelectPoint?: (point: TimelinePoint | null) => void
 }) {
-  const [internalPoint, setInternalPoint] = useState<TimelinePoint | null>(null)
-  const activePoint = selectedPoint === undefined ? internalPoint : selectedPoint
+  const [internalBucket, setInternalBucket] = useState<string | null>(null)
+  const activePoint = selectedPoint === undefined
+    ? timeline.find(point => point.bucket === internalBucket)
+    : selectedPoint
   const isMultiDay = range !== "today"
   const visiblePoint = isMultiDay ? activePoint : null
   const visibleApplications = visiblePoint
@@ -299,9 +332,47 @@ export function TimelineTopApplicationsPanel({
 
   const selectPoint = (point: TimelinePoint | null) => {
     if (selectedPoint === undefined) {
-      setInternalPoint(point)
+      setInternalBucket(point?.bucket ?? null)
     }
     onSelectPoint?.(point)
+  }
+
+  const strip = useRef<HTMLDivElement>(null)
+  const selectedDay = useRef<HTMLButtonElement>(null)
+  const [edges, setEdges] = useState({ earlier: false, later: false })
+  function updateEdges() {
+    const el = strip.current
+    if (!el) return
+    const earlier = el.scrollLeft > 1
+    const later = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
+    setEdges(prev => prev.earlier === earlier && prev.later === later ? prev : { earlier, later })
+  }
+
+  useLayoutEffect(() => {
+    const el = strip.current
+    if (!el) return
+    function revealDay() {
+      const button = selectedDay.current
+      if (el && button) {
+        // Restrict the scroll to the strip, so selecting a point keeps the chart in view.
+        const bounds = el.getBoundingClientRect()
+        const day = button.getBoundingClientRect()
+        if (day.left < bounds.left || day.right > bounds.right) {
+          el.scrollLeft += day.left - bounds.left - (bounds.width - day.width) / 2
+        }
+      }
+      updateEdges()
+    }
+    revealDay()
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(revealDay)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [range, visiblePoint?.bucket, timeline.length])
+
+  function pageDays(direction: number) {
+    const el = strip.current
+    if (el) el.scrollLeft += direction * el.clientWidth * .8
   }
 
   return (
@@ -312,35 +383,41 @@ export function TimelineTopApplicationsPanel({
           <h2>Top 5 applications</h2>
           <p>
             {visiblePoint
-              ? `Showing ${compactTimelineLabel(visiblePoint.label)}`
+              ? `Showing ${bucketLabel(visiblePoint.bucket)}`
               : "Across the selected range"}
           </p>
         </div>
-        {visiblePoint ? (
-          <button
-            className="button secondary slim"
-            type="button"
-            onClick={() => selectPoint(null)}
-          >
-            Range
-          </button>
-        ) : null}
+        {isMultiDay && (
+          <div className="timeline-actions">
+            {visiblePoint && (
+              <button className="button secondary slim" type="button" onClick={() => selectPoint(null)}>
+                Range
+              </button>
+            )}
+            {(edges.earlier || edges.later) && <>
+              <button type="button" className="button secondary" aria-label="Earlier days"
+                disabled={!edges.earlier} onClick={() => pageDays(-1)}>‹</button>
+              <button type="button" className="button secondary" aria-label="Later days"
+                disabled={!edges.later} onClick={() => pageDays(1)}>›</button>
+            </>}
+          </div>
+        )}
       </div>
 
       {isMultiDay ? (
-        <div className="timeline-day-strip" aria-label="Select day">
+        <div className="timeline-day-strip" ref={strip} onScroll={updateEdges} role="group" aria-label="Select day">
           {timeline.map((point) => (
             <button
               className={point.bucket === visiblePoint?.bucket ? "active" : ""}
+              ref={point.bucket === visiblePoint?.bucket ? selectedDay : null}
+              aria-pressed={point.bucket === visiblePoint?.bucket}
               disabled={point.minutes === 0}
               key={point.bucket}
               type="button"
               onClick={() => selectPoint(point)}
-              aria-label={`Show ${compactTimelineLabel(
-                point.label
-              )} top applications`}
+              aria-label={`Show ${bucketLabel(point.bucket)} top applications`}
             >
-              <span>{compactTimelineLabel(point.label)}</span>
+              <span>{bucketLabel(point.bucket)}</span>
               <strong>{formatDuration(point.minutes)}</strong>
             </button>
           ))}
@@ -355,16 +432,37 @@ export function TimelineTopApplicationsPanel({
   )
 }
 
-function describeHour(cell: InsightsData["rhythm"][number], focusEnabled: boolean) {
+function describeHour(cell: RhythmCell, focusEnabled: boolean) {
   const tracked = `${cell.dayLabel}, ${formatHour(cell.hour)}: ${formatDuration(cell.trackedMinutes)} tracked`
   return focusEnabled ? `${tracked}, ${formatDuration(cell.focusedMinutes)} focused` : tracked
 }
 
-export function RhythmRail({ cells, focusEnabled = false }: { cells: InsightsData["rhythm"]; focusEnabled?: boolean }) {
-  const byDay = new Map<number, { label: string; cells: typeof cells }>()
-  let peak: (typeof cells)[number] | null = null
+function peakHour(cells: RhythmCell[], reportedWindow?: string | null) {
+  const reported = reportedWindow?.match(/^(.+) · (\d{2}):00–\d{2}:00$/)
+  let peak: RhythmCell | null = null
   for (const cell of cells) {
-    if (!peak || cell.trackedMinutes > peak.trackedMinutes) peak = cell
+    if (cell.trackedMinutes <= 0) continue
+    // Resolve ties with the report's own peak, including after a refresh.
+    const matchesReport = reported && cell.dayLabel === reported[1] && cell.hour === Number(reported[2])
+    if (!peak || cell.trackedMinutes > peak.trackedMinutes ||
+      (matchesReport && cell.trackedMinutes === peak.trackedMinutes)) peak = cell
+  }
+  return peak
+}
+
+function highlightLabel(label: string | null) {
+  if (!label) return "Not enough history"
+  return label.replace(/^(\d+) (am|pm)$/i, clock => clock.toUpperCase())
+    .replace(/^([A-Za-z]+) (\d{1,2})$/, "$2 $1")
+}
+
+export function RhythmRail({ cells, peak = peakHour(cells), focusEnabled = false }: {
+  cells: RhythmCell[]
+  peak?: RhythmCell | null
+  focusEnabled?: boolean
+}) {
+  const byDay = new Map<number, { label: string; cells: typeof cells }>()
+  for (const cell of cells) {
     const row = byDay.get(cell.dayIndex)
     if (row) {
       row.label = cell.dayLabel
@@ -375,15 +473,15 @@ export function RhythmRail({ cells, focusEnabled = false }: { cells: InsightsDat
   }
   const rows = [...byDay.values()]
   const maxTracked = Math.max(1, peak?.trackedMinutes ?? 0)
-  const [cursor, setCursor] = useState({ row: 0, column: 0 })
-  const [inspecting, setInspecting] = useState(false)
-  const selected = rows[cursor.row]?.cells[cursor.column] ?? rows[0]?.cells[0]
-  const detail = inspecting ? selected : peak
+  const [cursor, setCursor] = useState<{ row: number; column: number } | null>(null)
+  const inspected = cursor && rows[cursor.row]?.cells[cursor.column]
+  const selected = inspected ?? rows[0]?.cells[0]
+  const detail = inspected ?? peak
   const today = rows.length === 1
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     if (event.altKey || event.metaKey || event.ctrlKey) return
-    let { row, column } = cursor
+    let { row, column } = cursor ?? { row: 0, column: 0 }
     switch (event.key) {
       case "ArrowLeft": column--; break
       case "ArrowRight": column++; break
@@ -404,7 +502,7 @@ export function RhythmRail({ cells, focusEnabled = false }: { cells: InsightsDat
         <div>
           <span>Peak window</span>
           <strong>
-            {peak && peak.trackedMinutes > 0
+            {peak
               ? formatHourWindow(peak.hour)
               : "Not enough activity"}
           </strong>
@@ -426,9 +524,6 @@ export function RhythmRail({ cells, focusEnabled = false }: { cells: InsightsDat
         role="grid"
         aria-label="Activity by hour. Use arrow keys to explore."
         onKeyDown={navigate}
-        onBlur={event => {
-          if (!event.currentTarget.contains(event.relatedTarget)) setInspecting(false)
-        }}
       >
         {rows.map((row, rowIndex) => (
           <div className="rhythm-row" role="row" key={row.label}>
@@ -442,12 +537,10 @@ export function RhythmRail({ cells, focusEnabled = false }: { cells: InsightsDat
                     className="rhythm-segment"
                     key={`${cell.dayIndex}-${cell.hour}`}
                     role="gridcell"
+                    aria-selected={cell === detail}
                     tabIndex={cell === selected ? 0 : -1}
                     onClick={event => event.currentTarget.focus()}
-                    onFocus={() => {
-                      setCursor({ row: rowIndex, column })
-                      setInspecting(true)
-                    }}
+                    onFocus={() => setCursor({ row: rowIndex, column })}
                     aria-label={label}
                     title={label}
                     style={{
@@ -464,7 +557,8 @@ export function RhythmRail({ cells, focusEnabled = false }: { cells: InsightsDat
         ))}
       </div>
       {detail && (
-        <div className="rhythm-detail" aria-hidden="true">
+        <div className="rhythm-detail">
+          <strong>{detail === peak ? "Peak" : "Inspecting"}</strong>{" "}
           {describeHour(detail, focusEnabled)}
         </div>
       )}
@@ -519,6 +613,30 @@ function samePlottedActivity(previous: TimelinePoint[], next: TimelinePoint[]) {
   )
 }
 
+function DaySelection({ timeline, onSelect }: {
+  timeline: TimelinePoint[]
+  onSelect: (bucket: string) => void
+}) {
+  const plot = usePlotArea()
+  const bucketAt = useXAxisInverseScale()
+  if (!plot || !bucketAt) return null
+
+  // Touch and quick clicks can arrive before Recharts updates the hover tooltip.
+  // Read the click on the current chart scale. The day buttons are the keyboard equivalent.
+  return (
+    <ZIndexLayer zIndex={DefaultZIndexes.activeDot + 1}>
+      <rect {...plot} fill="transparent" cursor="pointer" aria-hidden="true"
+        onClick={event => {
+          const bounds = event.currentTarget.getBoundingClientRect()
+          const bucket = bucketAt(plot.x + (event.clientX - bounds.left) * plot.width / bounds.width)
+          const point = timeline.find(item => item.bucket === bucket)
+          if (point && point.minutes > 0) onSelect(point.bucket)
+        }}
+      />
+    </ZIndexLayer>
+  )
+}
+
 const ActivityRhythmChart = memo(function ActivityRhythmChart({
   range,
   timeline,
@@ -530,12 +648,6 @@ const ActivityRhythmChart = memo(function ActivityRhythmChart({
   average: number
   onSelectBucket: (bucket: string) => void
 }) {
-  const [animation, setAnimation] = useState({ timeline, enabled: true })
-  if (animation.timeline !== timeline) {
-    // The current bucket's time label can advance without its plotted value changing.
-    setAnimation({ timeline, enabled: !samePlottedActivity(animation.timeline, timeline) })
-  }
-
   const peak = timeline.reduce<TimelinePoint | null>(
     (current, point) =>
       current === null || point.minutes > current.minutes ? point : current,
@@ -546,9 +658,9 @@ const ActivityRhythmChart = memo(function ActivityRhythmChart({
     <section className="chart-panel panel rhythm-panel">
       <div className="panel-header">
         <div>
-          <p className="eyebrow">The shape of your day</p>
+          <p className="eyebrow">{range === "today" ? "Today by hour" : range === "7d" ? "Last 7 days" : "Last 30 days"}</p>
           <h2>Activity rhythm</h2>
-          <p>Tracked minutes across the selected range.</p>
+          <p>{range === "today" ? "Tracked minutes per hour." : "Select a day to see its top applications."}</p>
         </div>
         <div className="chart-summary">
           <span>
@@ -562,7 +674,8 @@ const ActivityRhythmChart = memo(function ActivityRhythmChart({
       <div
         className="chart-frame"
         role="img"
-        aria-label="Activity rhythm line chart"
+        aria-label={`Activity rhythm line chart. Average ${formatDuration(average)}.${peak && peak.minutes > 0
+          ? ` Peak ${formatDuration(peak.minutes)} at ${bucketLabel(peak.bucket)}.` : ""}`}
       >
         <ResponsiveContainer
           width="100%"
@@ -570,19 +683,7 @@ const ActivityRhythmChart = memo(function ActivityRhythmChart({
           minWidth={0}
           initialDimension={{ width: 900, height: 336 }}
         >
-          <AreaChart
-            data={timeline}
-            margin={{ top: 28, right: 24, left: -12, bottom: 0 }}
-            onClick={(event) => {
-              if (range === "today") {
-                return
-              }
-              const point = chartEventPoint(event)
-              if (point && point.minutes > 0) {
-                onSelectBucket(point.bucket)
-              }
-            }}
-          >
+          <AreaChart data={timeline} margin={chartMargin}>
             <defs>
               <linearGradient id="activityArea" x1="0" y1="0" x2="0" y2="1">
                 <stop
@@ -607,34 +708,16 @@ const ActivityRhythmChart = memo(function ActivityRhythmChart({
               stroke="var(--border)"
               strokeDasharray="2 7"
             />
-            <XAxis
-              dataKey="label"
-              tickLine={false}
-              axisLine={false}
-              minTickGap={range === "30d" ? 34 : 24}
-              tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
-            />
-            <YAxis
-              tickLine={false}
-              axisLine={false}
-              width={44}
-              tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
-              tickFormatter={(value) => `${Math.round(value)}m`}
-            />
+            <TimeAxis minTickGap={range === "30d" ? 34 : 24} />
+            <MinutesAxis maximum={peak?.minutes ?? 0} />
             <ReferenceLine
               y={average}
               stroke="var(--signal)"
               strokeDasharray="5 6"
-              label={{
-                value: "Average",
-                position: "insideTopRight",
-                fill: "var(--muted-foreground)",
-                fontSize: 11,
-              }}
             />
             {peak && peak.minutes > 0 ? (
               <ReferenceDot
-                x={peak.label}
+                x={peak.bucket}
                 y={peak.minutes}
                 r={5}
                 fill="var(--card)"
@@ -645,6 +728,7 @@ const ActivityRhythmChart = memo(function ActivityRhythmChart({
                   position: "top",
                   fill: "var(--foreground)",
                   fontSize: 11,
+                  style: { textAnchor: peak === timeline[0] ? "start" : peak === timeline[timeline.length - 1] ? "end" : "middle" },
                 }}
               />
             ) : null}
@@ -669,9 +753,10 @@ const ActivityRhythmChart = memo(function ActivityRhythmChart({
                 strokeWidth: 3,
               }}
               dot={false}
-              isAnimationActive={animation.enabled ? "auto" : false}
+              isAnimationActive="auto"
               animationDuration={650}
             />
+            {range !== "today" && <DaySelection timeline={timeline} onSelect={onSelectBucket} />}
           </AreaChart>
         </ResponsiveContainer>
       </div>
@@ -682,9 +767,8 @@ const ActivityRhythmChart = memo(function ActivityRhythmChart({
   previous.range === next.range &&
   previous.average === next.average &&
   previous.onSelectBucket === next.onSelectBucket &&
-  samePlottedActivity(previous.timeline, next.timeline) &&
-  // The chart emits the bucket. Overview reads its rankings from the latest response.
-  previous.timeline.every((point, index) => point.label === next.timeline[index].label)
+  // The chart emits only the bucket. Overview reads rankings from the latest response.
+  samePlottedActivity(previous.timeline, next.timeline)
 )
 
 export const OverviewPage = memo(function OverviewPage({
@@ -703,7 +787,7 @@ export const OverviewPage = memo(function OverviewPage({
   const [selectedBucket, setSelectedBucket] = useState<string | null>(null)
   const selectedTimelinePoint = range === "today"
     ? null
-    : query.data?.timeline.find((point) => point.bucket === selectedBucket) ?? null
+    : query.data?.timeline.find((point) => point.bucket === selectedBucket && point.minutes > 0) ?? null
 
   useEffect(() => {
     if (!selectedTimelinePoint) {
@@ -772,7 +856,9 @@ export const OverviewPage = memo(function OverviewPage({
         />
         <Metric
           label="Top application"
-          value={topApplication?.windowTitle ?? "None"}
+          value={topApplication
+            ? <span className="overview-top-app" title={topApplication.windowTitle}>{topApplication.windowTitle}</span>
+            : "None"}
           detail={
             topApplication
               ? `${formatDuration(topApplication.minutes)} tracked`
@@ -835,27 +921,15 @@ const FocusTrend = memo(function FocusTrend({ points }: { points: DailyInsightPo
         >
           <LineChart
             data={points}
-            margin={{ top: 16, right: 18, left: -12, bottom: 0 }}
+            margin={{ ...chartMargin, top: 22 }}
           >
             <CartesianGrid
               vertical={false}
               stroke="var(--border)"
               strokeDasharray="2 7"
             />
-            <XAxis
-              dataKey="label"
-              tickLine={false}
-              axisLine={false}
-              minTickGap={32}
-              tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
-            />
-            <YAxis
-              tickLine={false}
-              axisLine={false}
-              width={44}
-              tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
-              tickFormatter={(value) => `${Math.round(value)}m`}
-            />
+            <TimeAxis minTickGap={32} />
+            <MinutesAxis maximum={Math.max(0, ...points.map(point => point.trackedMinutes))} />
             <Tooltip content={<TrendTooltip />} />
             <Line
               type="monotone"
@@ -884,7 +958,6 @@ const FocusTrend = memo(function FocusTrend({ points }: { points: DailyInsightPo
     const nextPoint = next.points[index]
     return (
       point.bucket === nextPoint.bucket &&
-      point.label === nextPoint.label &&
       point.trackedMinutes === nextPoint.trackedMinutes &&
       point.focusedMinutes === nextPoint.focusedMinutes
     )
@@ -897,7 +970,6 @@ export function InsightsPage({
   focusThresholdMinutes,
   mappingRules,
 }: AnalyticsPageProps) {
-  const focusEnabled = focusThresholdMinutes !== null
   const scopeKey = JSON.stringify([
     range,
     focusThresholdMinutes,
@@ -925,6 +997,8 @@ export function InsightsPage({
   }
 
   const data = query.data
+  const peak = peakHour(data.rhythm, data.highlights.peakWorkingWindow)
+  const focusEnabled = focusThresholdMinutes !== null
   const trackedComparison =
     range === "today"
       ? data.comparisons.trackedMinutes
@@ -939,8 +1013,8 @@ export function InsightsPage({
           <h1>Find your own rhythm.</h1>
           <p className="hero-copy">
             {focusEnabled
-              ? "Notice when focus comes naturally, and how your days compare."
-              : "Compare your screen time and see when you were most active."}
+              ? "See when you focus and how your days compare."
+              : "See when you use your computer most and how your days compare."}
           </p>
         </div>
         {focusEnabled && <div className="hero-meta">
@@ -984,7 +1058,7 @@ export function InsightsPage({
                 : focusEnabled ? "Select an hour for tracked and focused time." : "Select an hour to see tracked time."}</p>
             </div>
           </div>
-          <RhythmRail cells={data.rhythm} focusEnabled={focusEnabled} />
+          <RhythmRail key={range} cells={data.rhythm} peak={peak} focusEnabled={focusEnabled} />
         </section>
       </div>
 
@@ -993,17 +1067,17 @@ export function InsightsPage({
       <section className="highlight-grid">
         <Metric
           label="Peak working window"
-          value={data.highlights.peakWorkingWindow ?? "Not enough history"}
+          value={peak ? `${peak.dayLabel} · ${formatHourWindow(peak.hour)}` : "Not enough history"}
           detail="Highest recurring tracked-time cell"
         />
         {focusEnabled && <Metric
           label="Strongest focus period"
-          value={data.highlights.strongestFocusDay ?? "Not enough history"}
+          value={highlightLabel(data.highlights.strongestFocusDay)}
           detail="Most qualifying focus time"
         />}
         <Metric
           label="Most fragmented day"
-          value={data.highlights.mostFragmentedDay ?? "Not enough history"}
+          value={highlightLabel(data.highlights.mostFragmentedDay)}
           detail="Most context switches within five minutes"
         />
         {focusEnabled && <Metric

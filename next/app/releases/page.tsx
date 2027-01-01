@@ -1,9 +1,35 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CodeBlock } from "@/components/code-block";
-import { INSTALL, LINUX_FILES, MAC_FILES, MAC_INSTALL, MAC_VERSION, RELEASE, REPO, VERSION, WINDOWS_FILES, WINDOWS_VERSION } from "@/lib/site";
+import { ANDROID_FILES, ANDROID_RELEASE, ANDROID_SHA256, ANDROID_VERSION, INSTALL, LINUX_FILES, MAC_FILES, MAC_INSTALL, MAC_VERSION, RELEASE, REPO, VERSION, WINDOWS_FILES, WINDOWS_VERSION } from "@/lib/site";
 
-export const metadata:Metadata = {title:"Releases",description:"What’s new in HyprTrack Desktop. Download the latest release and keep your existing history.",alternates:{canonical:"/releases"}};
+export const metadata:Metadata = {title:"Releases",description:"What’s new in HyprTrack for desktop and Android. Download the latest release and keep your existing history.",alternates:{canonical:"/releases"}};
+
+function LatestRelease({id, platform, version, files, requirements, children}: {
+  id: string;
+  platform: string;
+  version: string;
+  files: readonly {label: string; path: string}[];
+  requirements: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return <article className="release-entry" id={id} aria-labelledby={`${id}-title`} tabIndex={-1}>
+    <div>
+      <h2 className="release-version" id={`${id}-title`}>{platform} <span>v{version}</span></h2>
+      <div className="release-date">
+        <span>Latest release</span>
+        {platform === "Android"
+          ? <time dateTime="2027-01-01">1 Jan 2027</time>
+          : <time dateTime="2026-12-31">31 Dec 2026</time>}
+      </div>
+      <p className="release-requirements">{requirements}</p>
+      <nav className="release-files" aria-label={`${platform} downloads and checksums`}>
+        {files.map(({label,path}) => <a key={path} className="text-link" href={path}>{label}</a>)}
+      </nav>
+    </div>
+    <div>{children}</div>
+  </article>;
+}
 
 export default function Releases() {
   return <main id="main" className="releases shell">
@@ -14,78 +40,60 @@ export default function Releases() {
         <a className="text-link" href={`${REPO}/releases`}>GitHub releases</a>
       </div>
     </div>
-    <article className="release-entry" id={`v${VERSION}`}>
-      <div>
-        <div className="release-version">
-          <strong>v{VERSION}</strong>
-          <span className="current">Latest release</span>
-          <time dateTime="2026-12-31">31 Dec 2026</time>
-        </div>
-        <nav className="release-files" aria-label="Linux packages and checksums">
-          {LINUX_FILES.map(({label,path}) => <a key={path} className="text-link" href={path}>{label}</a>)}
-        </nav>
+    <nav className="release-platforms" aria-label="Jump to platform">
+      <a className="text-link" href={`#v${VERSION}`}>Linux</a>
+      <a className="text-link" href="#mac">macOS</a>
+      <a className="text-link" href="#windows">Windows</a>
+      <a className="text-link" href="#android">Android</a>
+    </nav>
+    <LatestRelease id={`v${VERSION}`} platform="Linux" version={VERSION} files={LINUX_FILES}
+      requirements="x86_64 · AppImage, DEB or RPM">
+      <h3>Update alerts and a closer look at your day</h3>
+      <ul>
+        <li>Get one desktop notification per new version while HyprTrack runs. Manage alerts in Settings → Updates.</li>
+        <li>Pick an hour in Insights to see tracked and focused time. Search all your applications even when only the first 50 are on screen.</li>
+        <li><a href="/demo">Try the dashboard</a> with sample data. On Linux, restart your collector after updating.</li>
+      </ul>
+      <p className="release-requirements">Installs the AppImage and starts recording now and at login. Requires glibc, GTK 3, WebKitGTK 4.1 and Python 3.10+. <Link href="/docs/start">Check your desktop setup</Link>.</p>
+      <CodeBlock label="Linux x86_64 / AppImage" code={INSTALL} />
+      <div className="hero-actions">
+        <Link className="text-link" href="/#download">Install with curl</Link>
+        <a className="text-link" href={RELEASE}>Release files</a>
+        <Link className="text-link" href="/docs/updating">Update safely</Link>
       </div>
-      <div>
-        <h2>Update alerts and a closer look at your day</h2>
-        <ul>
-          <li>Get one desktop notification per new version while HyprTrack runs. Manage alerts in Settings → Updates.</li>
-          <li>Pick an hour in Insights to see tracked and focused time. Search all your applications even when only the first 50 are on screen.</li>
-          <li><a href="/demo">Try the dashboard</a> with sample data. On Linux, restart your collector after updating.</li>
-        </ul>
-        <CodeBlock label="Linux x86_64 / AppImage" code={INSTALL} />
-        <p className="release-requirements">Installs the AppImage and starts recording now and at login. Requires glibc, GTK 3, WebKitGTK 4.1 and Python 3.10+. <Link href="/docs/start">Check your desktop setup</Link>.</p>
-        <div className="hero-actions">
-          <Link className="text-link" href="/#download">Install with curl</Link>
-          <a className="text-link" href={RELEASE}>Release files</a>
-          <Link className="text-link" href="/docs/updating">Update safely</Link>
-        </div>
-      </div>
-    </article>
-    <article className="release-entry" id="mac">
-      <div>
-        <div className="release-version">
-          <strong>v{MAC_VERSION}</strong>
-          <span className="current">Mac</span>
-          <time dateTime="2026-12-31">31 Dec 2026</time>
-        </div>
-        <nav className="release-files" aria-label="Mac disk images and checksums">
-          {MAC_FILES.map(({label,path}) => <a key={path} className="text-link" href={path}>{label}</a>)}
-        </nav>
-      </div>
-      <div>
-        <h2>Mac updates and smaller windows</h2>
-        <ul>
-          <li>Get an alert for the next Mac release. Open Settings → Updates for the manual install steps.</li>
-          <li>Use the new compact layouts when the dashboard shares your screen with other apps.</li>
-          <li>Record app time and network traffic after you sign in. Window titles are optional.</li>
-          <li>This build has no Apple Developer ID or notarization. Read the <Link href="/docs/mac">first launch instructions</Link> before opting in.</li>
-        </ul>
-        <CodeBlock label="Mac / Apple Silicon or Intel" code={MAC_INSTALL} />
-        <p className="release-requirements">Requires macOS 13 or later. Tested on macOS 15. <Link href="/docs/mac#update">Update an existing installation</Link>.</p>
-      </div>
-    </article>
-    <article className="release-entry" id="windows">
-      <div>
-        <div className="release-version">
-          <strong>v{WINDOWS_VERSION}</strong>
-          <span className="current">Windows x64</span>
-          <time dateTime="2026-12-31">31 Dec 2026</time>
-        </div>
-        <nav className="release-files" aria-label="Windows setup and checksums">
-          {WINDOWS_FILES.map(({label,path}) => <a key={path} className="text-link" href={path}>{label}</a>)}
-        </nav>
-      </div>
-      <div>
-        <h2>Per-app traffic and a Windows tray icon</h2>
-        <ul>
-          <li>Use the x64 setup file to install the dashboard and recorder for your account.</li>
-          <li>Open Settings → General → Record at login to record app time and window titles, even with the dashboard closed.</li>
-          <li>Choose Enable per-app usage in Dataflow and approve the helper for this recorder session. Adapter totals remain available without approval.</li>
-          <li>Close to the tray, then use the icon to reopen, refresh or quit the dashboard. Update alerts work while it runs.</li>
-        </ul>
-        <p className="release-requirements">The installer is unsigned. <Link href="/docs/windows">Check the download or install with PowerShell</Link>.</p>
-      </div>
-    </article>
+    </LatestRelease>
+    <LatestRelease id="mac" platform="macOS" version={MAC_VERSION} files={MAC_FILES}
+      requirements={<>No Apple Developer ID or notarization. Read the <Link href="/docs/mac">first launch instructions</Link> before opting in.</>}>
+      <h3>Mac updates and smaller windows</h3>
+      <ul>
+        <li>Get an alert for the next Mac release. Open Settings → Updates for the manual install steps.</li>
+        <li>Use the new compact layouts when the dashboard shares your screen with other apps.</li>
+        <li>Record app time and network traffic after you sign in. Window titles are optional.</li>
+      </ul>
+      <p className="release-requirements">Requires macOS 13 or later. Tested on macOS 15. <Link href="/docs/mac#update">Update an existing installation</Link>.</p>
+      <CodeBlock label="Mac / Apple Silicon or Intel" code={MAC_INSTALL} />
+    </LatestRelease>
+    <LatestRelease id="windows" platform="Windows" version={WINDOWS_VERSION} files={WINDOWS_FILES}
+      requirements={<>The x64 installer is unsigned. <Link href="/docs/windows">Check the download or install with PowerShell</Link>.</>}>
+      <h3>Per-app traffic and a Windows tray icon</h3>
+      <ul>
+        <li>Use the x64 setup file to install the dashboard and recorder for your account.</li>
+        <li>Open Settings → General → Record at login to record app time and window titles, even with the dashboard closed.</li>
+        <li>Choose Enable per-app usage in Dataflow and approve the helper for this recorder session. Adapter totals remain available without approval.</li>
+        <li>Close to the tray, then use the icon to reopen, refresh or quit the dashboard. Update alerts work while it runs.</li>
+      </ul>
+    </LatestRelease>
+    <LatestRelease id="android" platform="Android" version={ANDROID_VERSION} files={ANDROID_FILES}
+      requirements={<>Android 10 or later<br />arm64-v8a, armeabi-v7a, x86_64</>}>
+      <h3>Screen time on your phone</h3>
+      <ul>
+        <li>Install the signed APK and follow <Link href="/docs/android">Android setup</Link> to give HyprTrack Usage Access.</li>
+        <li>Check your daily activity and add widgets to your home screen. The app works on its own.</li>
+        <li>To see phone and desktop time together, install the separate desktop companion and <Link href="/docs/connect">pair your devices</Link>.</li>
+      </ul>
+      {ANDROID_SHA256 && <CodeBlock label="APK SHA-256" code={ANDROID_SHA256} />}
+      <a className="text-link" href={ANDROID_RELEASE}>Android release files</a>
+    </LatestRelease>
     <section className="archive" id="archive" aria-labelledby="archive-title">
       <h2 id="archive-title">Previous versions</h2>
       <Release version="v2.4.0" date="30 Dec 2026" title="More Linux desktops and simpler settings">

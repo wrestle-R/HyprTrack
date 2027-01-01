@@ -1,0 +1,131 @@
+.analytics-table-page .report-clock {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.analytics-table-page .data-table .report-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.analytics-table-page .coverage-summary {
+  display: none;
+}
+
+@container workspace (max-width: 18rem) {
+  .analytics-table-page .filters-panel {
+    padding-inline: .55rem;
+  }
+
+  .analytics-table-page .filters-row :is(.input, .select) {
+    padding-inline-start: .5rem;
+  }
+}
+
+@container (width > 48rem) {
+  .analytics-table-page .data-table td[data-label="Class"] {
+    min-width: 7rem;
+  }
+
+  .analytics-table-page .data-table td[data-label="Time"] {
+    min-width: 15rem;
+  }
+
+  .analytics-table-page .data-table :is(time, .report-number) {
+    white-space: nowrap;
+  }
+}
+
+/* Match the existing switch from desktop tables to stacked rows. */
+@container (max-width: 48rem) {
+  .analytics-table-page :is(.filters-panel, .coverage-panel, .activity-results, .full-width-panel) {
+    padding: .85rem 1rem;
+  }
+
+  .analytics-table-page .coverage-panel .panel-header {
+    margin-bottom: .45rem;
+    gap: .5rem;
+    flex-wrap: wrap;
+  }
+
+  .analytics-table-page .coverage-panel .panel-header > div {
+    display: contents;
+  }
+
+  .analytics-table-page .coverage-panel .panel-header p {
+    order: 1;
+    flex-basis: 100%;
+    margin: 0;
+    font-size: .8rem;
+  }
+
+  .analytics-table-page .coverage-summary {
+    display: block;
+    font-size: .83rem;
+  }
+
+  .analytics-table-page .coverage-summary summary {
+    color: var(--primary-text);
+    font-weight: 500;
+    cursor: pointer;
+    padding-block: .25rem;
+  }
+
+  .analytics-table-page .coverage-summary summary:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .analytics-table-page .coverage-summary p {
+    margin: .35rem 0 0;
+    line-height: 1.5;
+    color: var(--muted-foreground);
+  }
+
+  .analytics-table-page .coverage-grid,
+  .analytics-table-page .filters-panel .panel-header {
+    display: none;
+  }
+
+  .analytics-table-page .filters-row .select {
+    flex-grow: 1;
+  }
+
+  .analytics-table-page :is(.activity-results, .full-width-panel) {
+    padding-block: .15rem;
+  }
+
+  .analytics-table-page .activity-results .data-table tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .analytics-table-page .activity-results td:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .analytics-table-page .activity-results td[data-label="Duration"] {
+    grid-area: 2 / 2;
+  }
+
+  .analytics-table-page .ranked-applications tr {
+    grid-template-columns: 2ch minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: .75rem;
+  }
+
+  .analytics-table-page .ranked-applications td:nth-child(2n + 4) {
+    grid-column: 3;
+    text-align: right;
+  }
+
+  .analytics-table-page .data-table td:has(> strong)::before,
+  .analytics-table-page .ranked-applications td:first-child::before {
+    content: none;
+  }
+}
+
+@container (width < 14rem) {
+  .analytics-table-page .data-table tr {
+    display: flex;
+    flex-direction: column;
+  }
+}

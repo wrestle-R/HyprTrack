@@ -21,6 +21,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -30,9 +32,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -149,31 +155,40 @@ private object SilentFeedback : HapticFeedback {
     }
 }
 
-@Composable internal fun ThemeChoices() {
+@Composable internal fun ThemeChoices(compact: Boolean = true) {
     val app = LocalContext.current.tracker
     prefVersion()
     val chosen = app.themeKey()
     val feedback = LocalHapticFeedback.current
-    val choices = themes.entries.filter { it.key != "dynamic" || Build.VERSION.SDK_INT >= 31 }
+    Note(when (chosen) {
+        "original" -> "The desktop palette follows your system's light or dark setting."
+        "light" -> "Light stays on even when your system switches to dark."
+        "dark" -> "Dark stays on even when your system switches to light."
+        "amoled" -> "AMOLED keeps the dashboard and panels black."
+        "dynamic" -> "Material You follows your wallpaper colors and system appearance."
+        else -> "Follow system switches between Light and Dark with your device."
+    }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    Gap(12)
     BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
         val cols = (maxWidth.value / (136f * LocalDensity.current.fontScale)).toInt().coerceIn(1, 3)
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            choices.chunked(cols).forEach { group ->
+            themes.entries.chunked(cols).forEach { group ->
                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     group.forEach { (key, label) ->
                         val chosenHere = chosen == key
                         val shape = RoundedCornerShape(13.dp)
-                        val palette = themeScheme(key)
+                        val available = key != "dynamic" || Build.VERSION.SDK_INT >= 31
                         Column(Modifier.weight(1f).fillMaxHeight().clip(shape).background(sheet)
                             .border(if (chosenHere) 2.dp else 1.dp, if (chosenHere) accent else divider, shape)
-                            .selectable(chosenHere, role = Role.RadioButton) {
+                            .selectable(chosenHere, enabled = available, role = Role.RadioButton) {
                                 if (!chosenHere) {
                                     feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     app.prefs.edit().putString("theme", key).apply()
                                     app.scope.launch { app.refresh() }
                                 }
                             }.padding(9.dp)) {
-                            ThemePreview(palette)
+                            if (available) ThemePreview(themeScheme(key), key == "system", if (compact) 30.dp else 55.dp)
+                            else Note("Requires Android 12 or later")
                             Gap(7)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(label, Modifier.weight(1f), color = ink, style = MaterialTheme.typography.bodyMedium)
@@ -186,25 +201,25 @@ private object SilentFeedback : HapticFeedback {
             }
         }
     }
-    Gap(10)
-    Note(when {
-        Build.VERSION.SDK_INT < 31 -> "Material You uses wallpaper colors on Android 12 and later."
-        chosen == "original" -> "The desktop orange palette follows your device's light or dark setting."
-        chosen == "amoled" -> "The dashboard and panels use a black background."
-        else -> "Material You matches your wallpaper and system appearance."
-    })
 }
 
-// A small version of the seven-column preview in the desktop theme picker.
-@Composable private fun ThemePreview(colors: ColorScheme) {
-    Canvas(Modifier.fillMaxWidth().height(55.dp).clip(RoundedCornerShape(7.dp)).background(colors.background)) {
-        val u = size.width / 11f
-        val w = u * .84f
-        drawRoundRect(colors.onSurface, Offset(u, size.height * .14f), Size(4*u, 3.dp.toPx()), CornerRadius(3f))
-        listOf(.32f, .6f, .43f, .78f, .95f, .52f, .68f).forEachIndexed { i, fraction ->
-            val h = size.height * .59f * fraction
-            drawRoundRect(colors.primary, Offset(u + i * u * 1.35f, size.height * .87f - h),
-                Size(w, h), CornerRadius(w/5))
+// Keep the bars aligned across the light and dark halves of Follow system.
+@Composable private fun ThemePreview(colors: ColorScheme, split: Boolean, height: Dp) {
+    Canvas(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(7.dp))) {
+        fun DrawScope.sample(scheme: ColorScheme) {
+            drawRect(scheme.background)
+            val u = size.width / 11f
+            val w = u * .84f
+            drawRoundRect(scheme.onSurface, Offset(u, size.height * .14f), Size(4*u, 3.dp.toPx()), CornerRadius(3f))
+            listOf(.32f, .6f, .43f, .78f, .95f, .52f, .68f).forEachIndexed { i, fraction ->
+                val h = size.height * .59f * fraction
+                drawRoundRect(scheme.primary, Offset(u + i * u * 1.35f, size.height * .87f - h),
+                    Size(w, h), CornerRadius(w/5))
+            }
         }
+        if (split) {
+            clipRect(right = size.width / 2) { sample(light) }
+            clipRect(left = size.width / 2) { sample(dark) }
+        } else sample(colors)
     }
 }

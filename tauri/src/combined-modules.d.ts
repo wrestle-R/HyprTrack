@@ -22,5 +22,6 @@ declare module "*/connect/web/combined.js" {
 }
 
 declare module "*/connect/web/report.js" {
-  export function renderPhone(days: unknown[], labels: Map<string, string>): DocumentFragment
+  export function loadingReport(both: boolean): HTMLElement
+  export function renderPhone(days: unknown[], labels: Map<string, string>, selection?: string): DocumentFragment
 }

@@ -4,6 +4,7 @@ import android.os.Debug
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -370,19 +371,52 @@ class LiveReportTest {
             ui.waitUntil(15000) { shown("Combined screen time") }
             ui.onNodeWithText(duration(local.total + 3 * MINUTE)).assertExists()
             list.performScrollToNode(hasTestTag("combined-chart"))
-            ui.onNodeWithTag("combined-chart").assertIsDisplayed()
+            val chart = ui.onNodeWithTag("combined-chart").assertIsDisplayed()
+            chart.performSemanticsAction(SemanticsActions.SetProgress) { it(7f) }
+            chart.assertIsSelected()
             val reads = timelineReads.get()
             list.performScrollToNode(hasTestTag("combined-app-phone-0"))
-            ui.onNodeWithTag("combined-app-phone-0").performClick()
+            val leader = ui.onNodeWithTag("combined-app-phone-0").performScrollTo()
+            val top = leader.getUnclippedBoundsInRoot().top
+            leader.performClick()
+            val combined = ui.onNode(hasText("Combined") and hasClickAction())
+            combined.assertIsSelected()
+            ui.onNodeWithText("This phone · Read only").assertExists()
+            ui.onNodeWithText("Add limit").assertDoesNotExist()
             val firstApp = Report(listOf(local)).apps.first().second
             val share = hasText("${percent(firstApp, local.total)} of screen time", substring = true)
             list.performScrollToNode(share)
             ui.onNode(share).assertIsDisplayed()
             assertEquals("A phone app must not fetch a desktop timeline", reads, timelineReads.get())
             ui.onNodeWithContentDescription("Back to report").performClick()
+            combined.assertIsSelected()
+            assertEquals(top.value, leader.assertIsDisplayed().getUnclippedBoundsInRoot().top.value, 1f)
+            list.performScrollToNode(hasTestTag("combined-chart"))
+            chart.assertIsSelected()
+            ui.onNodeWithText(hourWindow(7)).assertExists()
+
+            ui.onNodeWithTag("tab-$APPS").performClick()
+            val search = ui.onNode(hasSetTextAction())
+            search.performTextInput(marker)
+            search.performImeAction()
+            val desktopRow = hasText(newLabel) and hasText("Desktop ·", substring = true) and hasClickAction()
+            list.performScrollToNode(desktopRow)
+            ui.onNode(desktopRow).performScrollTo().performClick()
+            combined.assertIsSelected()
+            ui.onNodeWithText("Desktop · Read only").assertExists()
+            // The selected source remains above the detail header, which repeats the desktop name.
+            ui.onAllNodesWithText("Test laptop").assertCountEquals(2)
+            ui.onNodeWithText("Add limit").assertDoesNotExist()
+            ui.onNodeWithContentDescription("Back to report").performClick()
+            combined.assertIsSelected()
+            ui.onNode(desktopRow).assertIsDisplayed()
+            list.performScrollToIndex(0)
+            search.assertTextContains(marker)
+            ui.onNodeWithText(ReportRange(today, today).label).assertExists()
+
             ui.onNodeWithTag("tab-$INSIGHTS").performClick()
-            list.performScrollToNode(hasContentDescription("Together by hour"))
-            ui.onNodeWithContentDescription("Together by hour").assertIsDisplayed()
+            list.performScrollToNode(hasContentDescription("Both by hour"))
+            ui.onNodeWithContentDescription("Both by hour").assertIsDisplayed()
             ui.onNode(hasText("Phone only") and hasClickAction()).performClick()
             ui.onNodeWithContentDescription("Phone only by hour").assertExists()
             ui.onNodeWithTag("tab-$TODAY").performClick()

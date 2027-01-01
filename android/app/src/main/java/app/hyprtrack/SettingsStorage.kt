@@ -11,9 +11,9 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -49,19 +49,25 @@ internal fun Retention.displayName() = if (this == Retention.PRIVATE) "Privacy m
         }
     }
     when (confirm) {
-        Retention.PRIVATE -> Confirmation("Delete older history?",
+        Retention.PRIVATE -> HistoryConfirmation("Delete older history?",
             "Privacy mode permanently deletes activity, network data and summaries older than three calendar months, starting now. Wrapped will only cover the remaining history. You can't undo this. Exported copies stay where you saved them.",
             "Delete older history", { confirm = null }) { app.setRetention(Retention.PRIVATE) }
-        Retention.SMART -> Confirmation("Summarize older history?",
+        Retention.SMART -> HistoryConfirmation("Summarize older history?",
             "This permanently removes app sessions older than three calendar months and network samples older than 30 days. Daily totals stay available. You can't restore the details by changing modes.",
             "Use smart storage", { confirm = null }) { app.setRetention(Retention.SMART) }
         else -> Unit
     }
 }
 
-private data class StorageUse(
+internal data class StorageUse(
     val app: Long?, val data: Long?, val cache: Long?, val history: Long, val journals: Long
-)
+) {
+    // Android includes cache and database files in dataBytes. Never add them twice.
+    // A stale reading can be smaller than the files measured a moment later.
+    val other: Long? get() = if (data == null || cache == null) null else
+        (data - cache - history - journals).takeIf { it >= 0 }
+    val total: Long? get() = if (app != null && data != null && other != null) app + data else null
+}
 
 private fun Context.storageUse(): StorageUse {
     // The calling UID can inspect its own storage even without Usage Access. Some devices
@@ -72,7 +78,8 @@ private fun Context.storageUse(): StorageUse {
     }.getOrNull()
     val history = getDatabasePath("history.db")
     val journals = listOf("-wal", "-shm", "-journal").sumOf { File(history.path + it).length() }
-    return StorageUse(stats?.appBytes, stats?.dataBytes, stats?.cacheBytes, history.length(), journals)
+    return StorageUse(stats?.appBytes?.takeIf { it >= 0 }, stats?.dataBytes?.takeIf { it >= 0 },
+        stats?.cacheBytes?.takeIf { it >= 0 }, history.length(), journals)
 }
 
 @Composable internal fun StorageSettings(s: State, privacy: () -> Unit) {
@@ -87,58 +94,75 @@ private fun Context.storageUse(): StorageUse {
     if (size == null) {
         LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "Measuring storage" })
     } else {
-        if (size.app != null && size.data != null && size.cache != null) {
-            Title(formatBytes(size.app + size.data), 28, accent)
-            Gap(10)
-            StorageItem("Installed app", size.app)
-            StorageItem("History database", size.history)
-            StorageItem("Database journals", size.journals)
-            StorageItem("Cache", size.cache)
-            // Android's dataBytes includes cache and database files. The filesystem and Android's
-            // storage service can update at different times or use different allocation units.
-            val other = size.data - size.cache - size.history - size.journals
-            if (other >= 0) StorageItem("Other app data", other)
-            else Note("Android's totals may lag behind recent history changes.")
-        } else {
-            StorageItem("History database", size.history)
-            StorageItem("Database journals", size.journals)
-            SettingAction("Android storage settings", "Android couldn't report app and cache sizes here.") {
+        StorageBreakdown(size)
+        if (size.total == null) {
+            SettingAction("Android storage settings", "Check app storage in Android settings.") {
                 context.launchSafely(context.appDetails())
             }
         }
         TextButton(onClick = { retry++ }) { Text("Refresh storage") }
     }
     HorizontalDivider(color = divider)
-    Gap(18)
-    Title("History storage", 19)
+    Gap(24)
+    Title("History storage", 19, modifier = Modifier.semantics { heading() })
     RetentionChoices(s)
     HorizontalDivider(color = divider)
     SettingAction("Manage local history", "Inspect records, clear history or reset HyprTrack.", action = privacy)
 }
 
-@Composable private fun StorageItem(label: String, bytes: Long) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Note(label, Modifier.weight(1f))
-        Text(formatBytes(bytes), color = ink, style = MaterialTheme.typography.bodyMedium)
+@Composable internal fun StorageBreakdown(size: StorageUse) {
+    val total = size.total
+    if (total != null) Title(formatBytes(total), 28, accent)
+    else {
+        Text("Total unavailable", color = ink, style = MaterialTheme.typography.titleMedium)
+        Note(if (size.data != null && size.cache != null && size.other == null)
+            "Android's totals may lag behind recent history changes."
+        else "Android couldn't report all storage sizes.")
+    }
+    Gap(10)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stack = maxWidth < 250.dp * LocalDensity.current.fontScale
+        Column {
+            StorageItem("Installed app", size.app, stack)
+            StorageItem("History database", size.history, stack)
+            StorageItem("Database journals", size.journals, stack)
+            StorageItem("Cache", size.cache, stack)
+            StorageItem("Other app data", size.other, stack)
+        }
+    }
+}
+
+@Composable private fun StorageItem(label: String, bytes: Long?, stack: Boolean) {
+    val value = bytes?.let(::formatBytes) ?: "Unavailable"
+    val row = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 4.dp)
+    if (stack) Column(row) {
+        Note(label)
+        Text(value, color = ink, style = MaterialTheme.typography.bodyMedium)
+    } else Row(row, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Note(label, Modifier.weight(1f).alignByBaseline())
+        Text(value, Modifier.alignByBaseline(), color = ink, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 // The app owns long operations so rotation or navigating away does not interrupt a file write.
 // Only a short status message survives leaving the screen. Never persist the URI or file contents.
-private data class Operation(val busy: Boolean = false, val message: String = "")
+private enum class HistoryAction { Export, Import, Remove }
+private data class Operation(
+    val action: HistoryAction? = null, val busy: Boolean = false, val message: String = ""
+)
 private val operation = MutableStateFlow(Operation())
 
-private fun Tracker.manageHistory(start: String, failure: String, work: suspend () -> String) {
+private fun Tracker.manageHistory(action: HistoryAction, start: String, failure: String, work: suspend () -> String) {
     if (operation.value.busy) return
-    operation.value = Operation(true, start)
+    operation.value = Operation(action, true, start)
     scope.launch {
         operation.value = try {
-            Operation(message = work())
+            Operation(action, message = work())
         } catch (e: CancellationException) {
             operation.value = Operation()
             throw e
         } catch (_: Exception) {
-            Operation(message = failure)
+            Operation(action, message = failure)
         }
     }
 }
@@ -148,7 +172,7 @@ private fun Tracker.manageHistory(start: String, failure: String, work: suspend 
     Gap(10)
     if (status.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     Note(status.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    if (!status.busy) TextButton(onClick = { operation.value = Operation() }) { Text("Dismiss") }
+    if (!status.busy) TextButton(onClick = { operation.compareAndSet(status, Operation()) }) { Text("Dismiss") }
 }
 
 @Composable internal fun ArchiveSettings() {
@@ -156,7 +180,7 @@ private fun Tracker.manageHistory(start: String, failure: String, work: suspend 
     val status by operation.collectAsState(context = Dispatchers.Main.immediate)
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
-            app.manageHistory("Saving history…", "Couldn't save the archive. Check free space and remove any incomplete file before trying again.") {
+            app.manageHistory(HistoryAction.Export, "Saving history…", "Couldn't save the archive. Check free space and remove any incomplete file before trying again.") {
                 val count = app.exportHistory(uri)
                 "Exported $count " + if (count == 1) "day." else "days."
             }
@@ -164,7 +188,7 @@ private fun Tracker.manageHistory(start: String, failure: String, work: suspend 
     }
     val openArchive = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            app.manageHistory("Reading archive…", "Import failed. Check that this is a HyprTrack Android archive and that you have enough space.") {
+            app.manageHistory(HistoryAction.Import, "Reading archive…", "Import failed. Check that this is a HyprTrack Android archive and that you have enough space.") {
                 when (val count = app.importHistory(uri)) {
                     0 -> "No new days to import. Existing records and deletion rules were kept."
                     1 -> "Imported 1 day."
@@ -173,69 +197,82 @@ private fun Tracker.manageHistory(start: String, failure: String, work: suspend 
             }
         }
     }
-    fun picker(action: () -> Unit) {
-        try { action() } catch (_: RuntimeException) {
-            operation.value = Operation(message = "The file picker is unavailable. Enable a document provider and try again.")
+    fun picker(action: HistoryAction, launch: () -> Unit) {
+        if (operation.value.busy) return
+        operation.value = Operation()
+        try { launch() } catch (_: RuntimeException) {
+            operation.value = Operation(action, message = "The file picker is unavailable. Enable a document provider and try again.")
         }
     }
-    Title("Export local history", 19)
+    Title("Export local history", 19, modifier = Modifier.semantics { heading() })
     Gap(6)
-    Note("Save this device's history as a readable JSON file. It can include app identifiers, activity times and data usage. Paired device reports and credentials stay out of the file.")
+    Note("Save only this device's history as a readable JSON file. It can include app identifiers, activity times and data usage. Paired device reports and credentials stay out of the file.")
     Gap(8)
     Note("Choose a private folder. A cloud folder may upload your file. Clearing local history cannot remove exported copies.")
     Gap(10)
-    Button(onClick = { picker { export.launch("HyprTrack.json") } }, enabled = !status.busy) { Text("Export history") }
-    Gap(18)
+    Button(onClick = { picker(HistoryAction.Export) { export.launch("HyprTrack.json") } },
+        enabled = !status.busy) { Text("Export history") }
+    if (status.action == HistoryAction.Export) OperationStatus(status)
+    Gap(24)
     HorizontalDivider(color = divider)
-    Gap(18)
-    Title("Import missing days", 19)
+    Gap(24)
+    Title("Import missing days", 19, modifier = Modifier.semantics { heading() })
     Gap(6)
-    Note("Choose a HyprTrack Android archive you trust. Existing days stay unchanged. Retention rules, exclusions and past deletions still apply.")
+    Note("Import adds missing days only. Existing days stay unchanged. Retention rules, exclusions and past deletions still apply.")
+    Gap(8)
+    Note("Only open a HyprTrack Android archive you trust.", color = ink)
     Gap(10)
-    OutlinedButton(onClick = { picker { openArchive.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) } },
-        enabled = !status.busy) { Text("Import history") }
-    OperationStatus(status)
+    OutlinedButton(onClick = {
+        picker(HistoryAction.Import) {
+            openArchive.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
+        }
+    }, enabled = !status.busy) { Text("Import history") }
+    if (status.action == HistoryAction.Import || status.action == HistoryAction.Remove && status.busy) OperationStatus(status)
 }
 
-@Composable internal fun PrivacySettings(s: State, go: (String) -> Unit) {
+@Composable internal fun PrivacySettings(s: State, go: (String) -> Unit, archive: () -> Unit) {
     val app = LocalContext.current.tracker
     val status by operation.collectAsState(context = Dispatchers.Main.immediate)
     var confirmation by rememberSaveable { mutableStateOf<String?>(null) }
-    Title("Your records", 19)
+    Title("Your records", 19, modifier = Modifier.semantics { heading() })
     Gap(6)
     Note("This device keeps its own history. HyprTrack leaves it out of Android backups. Paired devices can request reports while connected, even if the laptop is locked.")
     SettingAction("Inspect activity", "Review apps and individual sessions. Select this device to make changes.") { go(APPS) }
     SettingAction("Connected devices", "Check which devices can see your reports and revoke access.") { go("Connect") }
+    SettingAction("Data export and import", "Save a copy of this device's history or import missing days.", action = archive)
+    Gap(24)
     HorizontalDivider(color = divider)
-    Gap(16)
-    Title("Delete local data", 19)
+    Gap(24)
+    Title("Delete local data", 19, modifier = Modifier.semantics { heading() })
     Gap(6)
     Note("These actions can't erase Android's usage logs, activity on other devices, saved images or exported archives. Delete those copies separately.")
     if (!status.busy) {
-        SettingAction("Clear local history", "Keep your settings, exclusions and paired devices.", destructive = true) {
+        SettingAction("Clear local history", "Delete records and app limits. Keep settings, goals, exclusions and paired devices.", destructive = true) {
             confirmation = "history"
         }
-        SettingAction("Reset HyprTrack", "Clear history and preferences, disconnect every device and start over.", destructive = true) {
+        HorizontalDivider(color = divider)
+        SettingAction("Reset HyprTrack", "Delete history, settings, goals and exclusions. Disconnect all devices and restart setup. Android permissions stay in place.", destructive = true) {
             confirmation = "reset"
         }
     }
-    OperationStatus(status)
+    if (status.action == HistoryAction.Remove || status.busy) OperationStatus(status)
     val history = "This permanently deletes local activity, network data, notification counts, app limits" +
         (if (s.focusEnabled) ", active and saved Focus sessions" else ", saved sessions") +
         " and cached Wrapped images. Android permissions remain in place. Tracking can resume from now on. " +
         "Your exports and saved images stay where you put them."
     when (confirmation) {
-        "history" -> Confirmation("Clear local history?", history, "Clear history", { confirmation = null }) {
-            app.manageHistory("Clearing history…", "Couldn't clear local history. Check available storage and try again.") {
+        "history" -> HistoryConfirmation("Clear local history?",
+            "$history Settings, goals, exclusions and paired devices stay in place.", "Clear history", { confirmation = null }) {
+            app.manageHistory(HistoryAction.Remove, "Clearing history…", "Couldn't clear local history. Check available storage and try again.") {
                 app.erase().join()
                 check(app.state.value.problem == null)
                 "Local history cleared."
             }
         }
-        "reset" -> Confirmation("Reset HyprTrack?",
+        "reset" -> HistoryConfirmation("Reset HyprTrack?",
             "All pairings, exclusions and settings will be removed. $history This cannot be undone.",
             "Disconnect and reset", { confirmation = null }) {
-            app.manageHistory("Disconnecting and resetting…", "Reset didn't finish. Check your paired devices and history before trying again.") {
+            app.manageHistory(HistoryAction.Remove, "Disconnecting and resetting…", "Reset didn't finish. Check your paired devices and history before trying again.") {
                 app.disconnectAll()
                 app.erase(reset = true).join()
                 check(app.state.value.problem == null)

@@ -1,10 +1,10 @@
 import { invoke } from "@tauri-apps/api/core"
-import { useEffect, useState } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 
 const policies = [
-  ["summarize", "Smart storage", "Keep three calendar months of screen time and 30 days of network detail. Keep daily totals and network coverage forever."],
-  ["forever", "Keep everything", "Keep every available session, title and network sample. Storage grows as you record more activity."],
-  ["delete", "Privacy mode", "Delete activity and network history older than three calendar months, including daily summaries. This shortens your Wrapped history."],
+  ["summarize", "Smart storage", "Keep three calendar months of screen time and 30 days of network detail. At the next cleanup, HyprTrack permanently removes older details. Daily totals and network coverage stay."],
+  ["forever", "Keep everything", "Keep all available sessions, titles and network samples. This uses more space and cannot restore deleted details."],
+  ["delete", "Privacy mode", "Delete activity and network history older than three calendar months, including daily summaries. Wrapped can only use the remaining history."],
 ] as const
 type Policy = typeof policies[number][0]
 
@@ -14,6 +14,13 @@ export function HistorySettings() {
   const [status, setStatus] = useState("")
   const [busy, setBusy] = useState(false)
   const [attempt, retry] = useState(0)
+  const current = useRef<HTMLInputElement>(null)
+  const feedback = useRef<HTMLDivElement>(null)
+  const warningId = useId()
+  useLayoutEffect(() => {
+    if (saved !== choice || status) feedback.current?.scrollIntoView?.({ block: "nearest" })
+  }, [saved, choice, status])
+
   useEffect(() => {
     let active = true
     setStatus("")
@@ -25,6 +32,7 @@ export function HistorySettings() {
   }, [attempt])
 
   async function save() {
+    setStatus("")
     setBusy(true)
     try {
       const mode = await invoke<Policy>("history_policy", { mode: choice })
@@ -38,28 +46,39 @@ export function HistorySettings() {
   const deleting = choice === "delete" && saved !== choice
   return <section className="settings-section">
     <h2>History storage</h2>
-    <p>Choose how long to keep records on this device. Older summaries cannot be turned back into sessions.</p>
+    <p>Choose how long to keep records on this device. Cleanup follows India time.</p>
     {saved ? <>
       <fieldset className="policy-list" disabled={busy} aria-label="History storage">
         {policies.map(([mode, title, detail]) => (
-          <label key={mode} className={choice === mode ? "chosen" : ""}>
-            <input type="radio" name="history" checked={choice === mode}
-              onChange={() => {setChoice(mode); setStatus("")}} />
-            <span><strong>{title}</strong>{mode === saved && <small>Current</small>}
-              <span>{detail}</span>
-            </span>
-          </label>
+          <div key={mode}>
+            <label className={choice === mode ? "chosen" : ""}>
+              <input type="radio" name="history" checked={choice === mode} ref={mode === saved ? current : null}
+                onChange={() => {setChoice(mode); setStatus("")}} />
+              <span><strong>{title}</strong>{mode === saved && <small>Current</small>}
+                <span>{detail}</span>
+              </span>
+            </label>
+            {choice === mode && <div ref={feedback} className="storage-feedback">
+              {deleting && <p className="storage-warning" role="alert" id={warningId}>
+                The next cleanup permanently deletes older history. You cannot undo it.
+              </p>}
+              {saved !== choice && <div className="storage-actions">
+                <button type="button" className="button secondary"
+                  onClick={() => {setChoice(saved); setStatus(""); current.current?.focus()}}>Cancel</button>
+                <button type="button" className={deleting ? "button confirm-delete" : "button primary"}
+                  aria-describedby={deleting ? warningId : undefined} onClick={save}>
+                  {busy ? "Saving…" : deleting ? "Confirm permanent deletion" : "Save changes"}
+                </button>
+              </div>}
+              <p role="status">{status}</p>
+            </div>}
+          </div>
         ))}
       </fieldset>
-      {deleting && <p className="storage-warning" role="alert">This permanently deletes older history at cleanup. You cannot undo it.</p>}
-      {saved !== choice && <div className="storage-actions">
-        <button type="button" className="button secondary" disabled={busy}
-          onClick={() => {setChoice(saved); setStatus("")}}>Cancel</button>
-        <button type="button" className={deleting ? "button confirm-delete" : "button primary"}
-          disabled={busy} onClick={save}>{busy ? "Saving…" : deleting ? "Confirm permanent deletion" : "Save changes"}</button>
-      </div>}
-      <p>Cleanup follows India time. After upgrading, restart the collector or sign out and back in once.</p>
-    </> : status ? <button className="button secondary" onClick={() => retry(attempt+1)}>Retry</button> : <p>Loading history settings…</p>}
-    <p role="status">{status}</p>
+      <p>After upgrading, restart the collector or sign out and back in once.</p>
+    </> : status ? <>
+      <p role="status">{status}</p>
+      <button className="button secondary" onClick={() => retry(attempt+1)}>Retry</button>
+    </> : <p>Loading history settings…</p>}
   </section>
 }

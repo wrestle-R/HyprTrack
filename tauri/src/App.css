@@ -1357,18 +1357,15 @@ select:focus-visible {
 
 .productive-app-list {
   width: 100%;
-  margin-top: 1rem;
   gap: 0;
-  border: 1px solid var(--border);
-  border-radius: 1rem;
-  overflow: hidden;
+  border-block: 1px solid var(--border);
 }
 
 .productive-app-row {
   width: 100%;
-  min-height: 4.5rem;
-  padding: 0.85rem 1rem;
-  background: color-mix(in oklab, var(--card) 96%, transparent);
+  min-height: 3.9rem;
+  padding-block: 0.85rem;
+  cursor: pointer;
 }
 
 .productive-app-row + .productive-app-row {

@@ -292,8 +292,8 @@ internal suspend fun loadPeer(
                         focusEnabled = both && s.focusEnabled)
                     // New Room rows can arrive while the peer is still replying.
                     // Swap both devices, labels and overlap as one completed read.
-                    val details = remember(selected.id, result, manualRefresh) {
-                        DesktopSource(selected.id, result.desktop, result.phone, manualRefresh)
+                    val details = remember(selected.id, selected.name, result, manualRefresh) {
+                        DesktopSource(selected.id, result.desktop, result.phone, manualRefresh, selected.name)
                     }
                     CompositionLocalProvider(LocalOverlap provides result.overlap, LocalDesktopSource provides details,
                         LocalCombinedSeries provides result.series) {
@@ -301,7 +301,7 @@ internal suspend fun loadPeer(
                     }
                 }
                 year != null -> WrappedLoading(year)
-                else -> Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                else -> ReportPending()
             }
         }
     }

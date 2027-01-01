@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
+import { cloneElement, type ReactElement } from "react"
 import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -10,10 +11,11 @@ const platform = vi.hoisted(() => ({ isMac: false, isWindows: true }))
 vi.mock("./login-recording", () => platform)
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }))
 vi.mock("../lib/desktop-api", () => ({ getNetwork: vi.fn() }))
-// jsdom does not lay out a chart. Exercise the series controls and accessible summary.
+// Give the chart a fixed viewport in jsdom so it can draw the transfer paths.
 vi.mock("recharts", async importOriginal => ({
   ...await importOriginal<typeof import("recharts")>(),
-  ResponsiveContainer: () => null,
+  ResponsiveContainer: ({ children }: { children: ReactElement<{ width: number; height: number }> }) =>
+    cloneElement(children, { width: 480, height: 240 }),
 }))
 
 const browser: NetworkApplication = { appId: "windows:browser.exe", appName: "Browser", scope: "app", rxBytes: 800, txBytes: 20 }
@@ -121,7 +123,7 @@ it("reports dropped events and flags old recorders without offering elevation", 
   await user.click(screen.getByRole("button", { name: "All history" }))
   expect(await screen.findByText(/older recorder.*Restart/)).toBeVisible()
   expect(screen.queryByRole("button", { name: /Enable per-app/ })).toBeNull()
-  await user.click(screen.getByRole("button", { name: "Selected range" }))
+  await user.click(screen.getByRole("button", { name: "Back to 30 days" }))
   expect(await screen.findByText("Recording by app")).toBeVisible()
   expect(load.mock.calls).toEqual([["30d"], ["all"], ["30d"]])
   expect(helper).not.toHaveBeenCalled()
@@ -180,4 +182,47 @@ it("keeps Linux setup, services, and independent chart toggles", async () => {
   expect(screen.getByRole("button", { name: "Upload" })).toHaveAttribute("aria-pressed", "true")
   expect(load).toHaveBeenCalledTimes(1)
   expect(helper).not.toHaveBeenCalled()
+})
+
+it("keeps coverage and the active period with the selected transfer series", async () => {
+  const user = userEvent.setup()
+  const week = { ...network("windows:apps", [browser]), rangeLabel: "7 days" }
+  load.mockResolvedValueOnce(week)
+    .mockResolvedValueOnce({ ...week, rangeLabel: "All recorded history", coveragePercent: 12.5 })
+    .mockResolvedValueOnce(week)
+  render(<DataflowPage range="7d" refreshVersion={0} />)
+  const graph = await screen.findByRole("img", { name: /800 B downloaded and 20 B uploaded/ })
+  expect(screen.getByText(/7 days · IST · 5% recorded/)).toHaveTextContent("Gaps mean no samples.")
+  await user.click(screen.getByRole("button", { name: "Download" }))
+  expect(graph).toHaveAccessibleName(/800 B downloaded/)
+  expect(graph).not.toHaveAccessibleName(/uploaded/)
+  await user.click(screen.getByRole("button", { name: "Upload" }))
+  expect(graph).toHaveAccessibleName(/20 B uploaded/)
+  expect(graph).not.toHaveAccessibleName(/downloaded/)
+  await user.click(screen.getByRole("button", { name: "Both" }))
+  expect(graph).toHaveAccessibleName(/800 B downloaded and 20 B uploaded/)
+  await user.click(screen.getByRole("button", { name: "All history" }))
+  expect(await screen.findByText(/All recorded history · IST · 12.5% recorded/)).toBeVisible()
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("All recorded history")
+  await user.click(screen.getByRole("button", { name: "Back to 7 days" }))
+  expect(await screen.findByText(/7 days · IST · 5% recorded/)).toBeVisible()
+  expect(load.mock.calls).toEqual([["7d"], ["all"], ["7d"]])
+})
+
+it("draws separate transfer segments and shows an isolated measured zero between gaps", async () => {
+  const user = userEvent.setup()
+  const timeline = [200, 200, null, 0, null, 200, 200].map((rxBytes, index) => ({
+    bucket: `2026-12-31T0${index}`, label: `${index}:00`, rxBytes,
+    txBytes: rxBytes === null ? null : 4, observedSeconds: rxBytes === null ? 0 : 12,
+  }))
+  load.mockResolvedValue({ ...network("windows:apps", [browser]), timeline })
+  render(<DataflowPage range="today" refreshVersion={0} />)
+  const chart = await screen.findByRole("img", { name: /800 B downloaded/ })
+  await user.click(screen.getByRole("button", { name: "Download" }))
+  const line = chart.querySelector("path[fill='none']")!
+  // Each SVG move starts a new segment. Connecting across either gap would remove one.
+  expect(line.getAttribute("d")?.match(/M/g)).toHaveLength(3)
+  expect(chart.querySelectorAll("circle")).toHaveLength(1)
+  await user.click(screen.getByRole("button", { name: "Both" }))
+  expect(chart.querySelectorAll("circle")).toHaveLength(2)
 })

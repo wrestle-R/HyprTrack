@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -35,6 +36,77 @@ class DeviceTabsTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposable") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         assumeTrue(app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
+    }
+
+    @Test fun preferencesLeadsWithRoutesWhileDevicesLeadsWithPairing() {
+        var preferences by mutableStateOf(true)
+        val initial = Connect.state.value
+        ui.setContent {
+            HyprTheme {
+                key(preferences) { ConnectPage(scan = false, close = {}, preferences = preferences) }
+            }
+        }
+        val scanner = ui.onNodeWithText("Scan desktop QR code")
+        val labels = listOf("Off", "Local network only", "Embedded Tailscale", "Direct internet")
+        val routes = labels.map { ui.onNodeWithText(it) }
+        for (first in listOf(true, false)) {
+            ui.runOnIdle { preferences = first }
+            ui.onNodeWithText(if (first) "Connection preferences" else "Connected devices").assertIsDisplayed()
+            val positions = routes.map { it.getUnclippedBoundsInRoot().top }
+            assertTrue(positions.zipWithNext().all { (a, b) -> a < b })
+            val scanTop = scanner.getUnclippedBoundsInRoot().top
+            if (first) {
+                routes.first().assertIsDisplayed()
+                assertTrue(scanTop > positions.last())
+            } else {
+                scanner.assertIsDisplayed()
+                assertTrue(scanTop < positions.first())
+            }
+            if (initial.mode == "off") routes.first().assertIsSelected()
+            if (BuildConfig.DIRECT_CONFIGURED) routes.last().assertIsEnabled()
+            else routes.last().assertIsNotEnabled()
+            assertEquals(initial.mode, Connect.state.value.mode)
+        }
+    }
+
+    @Test fun pairingRequiresMatchingRouteUnexpiredCodeAndExplicitConfirmation() {
+        fun invite(name: String, valid: Boolean = true) = JSONObject().put("name", name)
+            .put("mode", "local").put("expires", if (valid) System.currentTimeMillis() / 1000 + 120 else 0L)
+        var offer by mutableStateOf<JSONObject?>(invite("Studio"))
+        var status by mutableStateOf(LinkState())
+        val approved = mutableListOf<String>()
+        ui.setContent {
+            HyprTheme {
+                offer?.let { current ->
+                    InviteConfirmation(current, status, dismiss = { offer = null }) {
+                        approved += current.getString("name")
+                        offer = null
+                    }
+                }
+            }
+        }
+        ui.onNodeWithText("Choose Local network only", substring = true).assertExists()
+        ui.onNodeWithText("Pair").assertDoesNotExist()
+        ui.onNodeWithText("Got it").performClick()
+        ui.runOnIdle {
+            status = LinkState(mode = "local")
+            offer = invite("Studio", valid = false)
+        }
+        ui.onNodeWithText("This code has expired", substring = true).assertExists()
+        ui.onNodeWithText("Pair").assertDoesNotExist()
+        ui.onNodeWithText("Got it").performClick()
+        ui.runOnIdle { offer = invite("Wrong desktop") }
+        ui.onNodeWithText("Pair with Wrong desktop?").assertIsDisplayed()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.runOnIdle {
+            assertTrue(approved.isEmpty())
+            assertNull(offer)
+            offer = invite("Studio")
+        }
+        ui.onNodeWithText("Pair with Studio?").assertIsDisplayed()
+        ui.onNodeWithText("One-time code expires", substring = true).assertExists()
+        ui.onNodeWithText("Pair").performClick()
+        ui.runOnIdle { assertEquals(listOf("Studio"), approved) }
     }
 
     @Test fun switchingReportsComposesTheFirstRoomResultOnTheUiThread() {
@@ -189,6 +261,19 @@ class DeviceTabsTest {
         }
     }
 
+    @Test fun singleDesktopEllipsisKeepsTheFullAccessibleName() {
+        val name = "Studio workstation " + "north wing ".repeat(6) + "42"
+        names = listOf(name)
+        show(width = 240.dp)
+        control(name).assertContentDescriptionEquals(name).tap()
+        control(name).assertIsSelected()
+        val layouts = mutableListOf<TextLayoutResult>()
+        ui.onNodeWithText(name, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val text = layouts.single()
+        assertTrue(text.isLineEllipsized(text.lineCount - 1))
+    }
+
     @Test fun longNamesStayTappableInANarrowContainerAtDoubleFontScale() {
         val first = "North studio " + "workstation".repeat(7)
         val second = "South studio " + "workstation".repeat(7)
@@ -203,7 +288,8 @@ class DeviceTabsTest {
                 "${result.multiParagraph.height}, lines ${result.lineCount}", result.hasVisualOverflow)
         }
         choose("Choose desktop", second)
-        control("Phone + $second").tap()
+        control(second).assertContentDescriptionEquals(second)
+        control("Phone + $second").assertContentDescriptionEquals("Phone + $second").tap()
         control("Phone + $second").assertIsSelected()
         choose(second, first)
         control("Phone + $first").tap()

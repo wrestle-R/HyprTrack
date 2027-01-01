@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { DOCS, REPO, VERSION, WINDOWS_VERSION } from "@/lib/site";
+import { ANDROID_VERSION, CONNECT_VERSION, DOCS, REPO, VERSION, WINDOWS_VERSION } from "@/lib/site";
 import { DocContent, DOC_HEADINGS } from "@/components/doc-content";
 
 type Props = {params:Promise<{slug:string}>};
@@ -20,5 +20,26 @@ export default async function DocPage({params}:Props) {
   if (index < 0) notFound();
   const doc = DOCS[index];
   const heading = DOC_HEADINGS[slug];
-  return <article className="doc-article"><p className="eyebrow">Docs / {String(index+1).padStart(2,"0")}</p><h1>{heading[0]}<br /><em>{heading[1]}</em></h1><p className="doc-intro">{doc.description}</p><div className="doc-facts mono">{slug === "windows" ? <><span>Windows x64</span><span>Desktop v{WINDOWS_VERSION}</span></> : slug === "mac" ? <><span>Apple Silicon</span><span>Intel</span></> : <><span>Linux x86_64</span><span>Desktop v{VERSION}</span></>}</div><DocContent slug={slug} /><nav className="doc-pagination" aria-label="Adjacent documentation chapters">{index > 0 && <Link href={`/docs/${DOCS[index-1].slug}`}><span className="mono">← Previous</span>{DOCS[index-1].title}</Link>}{index < DOCS.length-1 && <Link href={`/docs/${DOCS[index+1].slug}`}><span className="mono">Next →</span>{DOCS[index+1].title}</Link>}</nav><p className="doc-feedback">Something missing? <a href={`${REPO}/issues/new`}>Help improve the handbook</a></p></article>;
+  return <article className="doc-article">
+    <p className="eyebrow">Docs / {String(index+1).padStart(2,"0")}</p>
+    <h1 id="chapter-title" tabIndex={-1}>{heading[0]}<br /><em>{heading[1]}</em></h1>
+    <p className="doc-intro">{doc.description}</p>
+    <div className="doc-facts mono"><ChapterFacts slug={slug} /></div>
+    <DocContent slug={slug} />
+    <nav className="doc-pagination" aria-label="Adjacent documentation chapters">
+      {index > 0 && <Link href={`/docs/${DOCS[index-1].slug}`}><span className="mono">← Previous</span>{DOCS[index-1].title}</Link>}
+      {index < DOCS.length-1 && <Link href={`/docs/${DOCS[index+1].slug}`}><span className="mono">Next →</span>{DOCS[index+1].title}</Link>}
+    </nav>
+    <p className="doc-feedback">Something missing? <a href={`${REPO}/issues/new`}>Help improve the handbook</a></p>
+  </article>;
+}
+
+function ChapterFacts({slug}:{slug:string}) {
+  switch (slug) {
+    case "android": return <><span>Android 10+</span><span>App v{ANDROID_VERSION}</span></>;
+    case "connect": return <><span>Phone and desktop</span><span>Connect v{CONNECT_VERSION}</span></>;
+    case "windows": return <><span>Windows x64</span><span>Desktop v{WINDOWS_VERSION}</span></>;
+    case "mac": return <><span>Apple Silicon</span><span>Intel</span></>;
+    default: return <><span>Linux x86_64</span><span>Desktop v{VERSION}</span></>;
+  }
 }

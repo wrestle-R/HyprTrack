@@ -106,6 +106,17 @@ func (n *Node) Command(request string) string {
 		if err == nil {
 			return encode(map[string]string{"qr": qr})
 		}
+	case "cancelPair":
+		if !n.desktop {
+			return failure(errUnavailable)
+		}
+		// An invitation must be revocable even after losing the network.
+		// Do not depend on being able to issue another one to supersede it.
+		n.mu.Lock()
+		n.clearPairingLocked("*")
+		n.mu.Unlock()
+		n.refreshSecrets()
+		n.changed()
 	case "pair":
 		err = n.pair(c.QR)
 	case "accept", "reject":

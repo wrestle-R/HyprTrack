@@ -11,7 +11,7 @@ test("the homepage opens the interactive app with isolated sample reports", asyn
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/");
-  await page.getByRole("link", {name:"Take a closer look"}).click();
+  await page.getByRole("link", {name:"Try the interactive demo"}).click();
   await expect(page).toHaveURL(/\/demo$/);
   const calls: string[] = [];
   page.on("request", req => {
@@ -96,6 +96,26 @@ test("sample mappings, timer and theme work in memory and reset on reload", asyn
   await expect(button(/^Start focus/)).toBeVisible();
 });
 
+test("the optional timer can be turned off without losing screen time", async ({page}) => {
+  await page.goto("/demo");
+  const button = (name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" });
+  await expect(button(/^Pomodoro timer/)).toBeVisible();
+  await button("Settings").click();
+  await button("Focus").click();
+  const toggle = page.getByRole("checkbox", { name: "Enable Focus" });
+  await toggle.focus();
+  await toggle.press("Space");
+  await expect(toggle).not.toBeChecked();
+  await expect(button(/^Pomodoro timer/)).toHaveCount(0);
+  await button("Insights").click();
+  await expect(page.getByText("Hourly rhythm")).toBeVisible();
+  await expect(page.getByText("Focus quality")).toHaveCount(0);
+  await expect(page.locator(".comparison-grid")).toContainText("7h 28m");
+  await page.reload();
+  await expect(button(/^Pomodoro timer/)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
 test("dashboard pages have accessible names, roles and contrast",async({page})=>{
   test.setTimeout(120000);
   await page.emulateMedia({ reducedMotion:"reduce" });
@@ -119,17 +139,39 @@ test("Wrapped can export both sample layouts without a desktop app", async ({ pa
   const dialog = page.getByRole("dialog", {name:"HyprTrack Wrapped"});
   const next = dialog.getByRole("button", { name:/^Next/ });
   await expect(next).toBeVisible();
-  for (let n = 0; n < 16 && await next.isVisible(); n++) await next.click();
+  for (let n = 0; n < 16 && await next.isVisible(); n++) {
+    await next.click();
+    if (n === 2) {
+      const labels = dialog.getByRole("listitem");
+      await expect(labels).toHaveCount(5);
+      expect(await labels.evaluateAll(rows => rows.every(row => {
+        const bar = row.querySelector("i")!.getBoundingClientRect();
+        return bar.width > 0 && bar.height > 0 &&
+          [...row.querySelectorAll("b, small")].every(label => label.getBoundingClientRect().bottom < bar.top);
+      }))).toBe(true);
+    }
+  }
   await dialog.getByRole("button", { name:/^Snapshot/ }).click();
   for (const [name, width, height] of [["Landscape",1920,1080],["Portrait",1080,1600]] as const) {
     await dialog.getByRole("button", { name }).click();
     await expect.poll(() => dialog.locator("canvas").evaluate(canvas => canvas instanceof HTMLCanvasElement ? [canvas.width, canvas.height] : [0,0])).toEqual([width,height]);
+    await dialog.getByRole("button", {name:name === "Portrait" ? "Light" : "Dark", exact:true}).click();
+    await page.evaluate(() => document.fonts.ready);
+    const png = await dialog.locator("canvas").evaluate(canvas => (canvas as HTMLCanvasElement).toDataURL("image/png"));
+    const enlarge = dialog.getByRole("button", {name:"Enlarge preview"});
+    await enlarge.click();
+    await expect(dialog.getByRole("region",{name:"Enlarged snapshot"})).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Escape");
+    await expect(enlarge).toBeFocused();
+    await expect(dialog.getByRole("button", {name,exact:true})).toHaveAttribute("aria-pressed","true");
     const file = page.waitForEvent("download");
     await dialog.getByRole("button", { name:"Save PNG" }).click();
     const download = await file;
     expect(download.suggestedFilename()).toBe("HyprTrack-Wrapped-sample.png");
     const { readFile } = await import("node:fs/promises");
     const bytes = await readFile(await download.path());
+    expect(bytes.toString("base64")).toBe(png.split(",")[1]);
     expect(bytes.toString("ascii",1,4)).toBe("PNG");
     expect([bytes.readUInt32BE(16),bytes.readUInt32BE(20)]).toEqual([width,height]);
     expect(bytes.length).toBeGreaterThan(10000);

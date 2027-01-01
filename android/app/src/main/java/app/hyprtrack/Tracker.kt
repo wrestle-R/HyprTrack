@@ -362,7 +362,7 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
                         stopFocus()
                         if (completed) {
                             onFocusComplete(it)
-                            notify(SESSIONS, "Focus complete", "You finished ${it.duration / MINUTE} minutes of focus.")
+                            notify(SESSIONS, "Focus complete", "You finished ${focusMinutes(it.duration / MINUTE)} of focus.")
                         }
                     } else if (restore) scheduleTimer(left)
                 }

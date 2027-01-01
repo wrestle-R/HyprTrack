@@ -34,7 +34,4 @@
   .sidebar .nav-stack { gap: 1px; }
   .sidebar .nav-item, .sidebar .wrap-launch { width: min(10.1vw, 41px); min-width: 0; min-height: 39px; }
   .desktop-shell .topbar { gap: 6px; }
-  .topbar .dashboard-actions { flex-basis: 100%; order: 2; }
-  .topbar .dashboard-actions .segmented-control { flex: 1; grid-template-columns: repeat(3, 1fr); }
-  .topbar .topbar-actions { margin-left: auto; }
 }

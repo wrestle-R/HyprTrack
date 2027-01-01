@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { invoke } from "@tauri-apps/api/core"
 import type { YearData } from "../lib/wrapped"
-import { WrappedEntry } from "./wrapped"
+import { Story, WrappedEntry } from "./wrapped"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }))
 
@@ -69,6 +69,30 @@ function openWrapped() {
   fireEvent.click(screen.getByRole("button", { name: "HyprTrack Wrapped" }))
   return view
 }
+
+it("keeps sparse years navigable without a clock or traffic and formats large totals", () => {
+  const seconds = 1234 * 3600 + 32 * 60
+  const longName = "A long application name that still belongs in the ranking"
+  const view = render(<Story close={vi.fn()} data={{
+    ...emptyReport, apps: { [longName]: 120 }, days: { "2026-04-15": 120 },
+  }}/>)
+  expect(screen.getByText("2026 / 1 of 7")).toBeVisible()
+  const arrow = (key: string) => fireEvent.keyDown(view.container.querySelector(".wrap-stage")!, { key })
+  arrow("ArrowRight")
+  expect(screen.getByText(/Screen time recorded on 15 Apr/)).toBeVisible()
+  arrow("ArrowRight")
+  arrow("ArrowRight")
+  expect(screen.getByRole("listitem")).toHaveTextContent(longName)
+  arrow("ArrowLeft")
+  expect(screen.getByText("Your most used app")).toBeVisible()
+  view.rerender(<Story close={vi.fn()} data={{ ...emptyReport, apps: { code: seconds },
+    days: Object.fromEntries(Array.from({length: 200}, (_, day) =>
+      [new Date(Date.UTC(2026, 0, day + 1)).toISOString().slice(0, 10), seconds / 200])),
+  }}/>)
+  for (let i = 0; i < 3; i++) arrow("ArrowRight")
+  expect(screen.getByText("1,234h 32m")).toBeVisible()
+  expect(screen.getByRole("button", { name:"Snapshot →" })).toBeEnabled()
+})
 
 it("keeps the same record node across pending loading and advances only after fetch resolves", async () => {
   const request = deferred<YearData>()

@@ -69,6 +69,8 @@ class WidgetRenderTest {
             val sizes = listOf(1200 to 1200, 1200 to 800, 800 to 1200, 1200 to 600)
             appendLine(hostAllocation(sizes.take(1)))
             appendLine(hostAllocation(sizes))
+            val grid = listOf(64, 148, 232, 316)
+            appendLine(hostAllocation(grid.flatMap { width -> grid.map { height -> width to height } }))
         }
         val dir = File(app.filesDir, "widget-evidence").apply { mkdirs() }
         File(dir, "measurements.txt").writeText(report)
@@ -121,7 +123,9 @@ class WidgetRenderTest {
         val bytes = sizes.sumOf { (w, h) ->
             val frame = art.bitmap(w.toFloat(), h.toFloat(), density, alternatives = sizes.size)
             try {
-                assertEquals(w.toFloat() / h, frame.width.toFloat() / frame.height, .01f)
+                val ratio = w.toFloat() / h
+                // Each dimension rounds independently to the nearest pixel.
+                assertEquals(ratio, frame.width.toFloat() / frame.height, (.51f + ratio * .51f) / frame.height)
                 frame.allocationByteCount.toLong()
             } finally {
                 frame.recycle()

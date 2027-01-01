@@ -64,10 +64,10 @@ export async function fetchReport(call, id, count, through, signal, pages, combi
           requireValid(day.ms <= end - start)
           requireValid(typeof day.detail === 'boolean' && typeof day.network === 'boolean' &&
             (day.available == null || typeof day.available === 'boolean'))
-          const available = day.available ?? (day.detail || day.ms > 0)
-          if (day.network) requireValid([day.rx, day.tx].every(n => Number.isSafeInteger(n) && n >= 0))
-          days.push({...day, available})
-        } else days.push(day)
+        }
+        if (day.network) requireValid([day.rx, day.tx].every(n => Number.isSafeInteger(n) && n >= 0))
+        const available = day.available ?? (day.detail === true || day.ms > 0)
+        days.push({...day, available})
         date.setUTCDate(date.getUTCDate() + 1)
       }
       for (const [key, value] of Object.entries(result.labels || {})) labels.set(key, value)
@@ -121,6 +121,11 @@ export async function fetchReport(call, id, count, through, signal, pages, combi
     if (reason !== pages.get('reason') || current !== pages.get('upcoming')) changed = true
     next.set('reason', reason)
     next.set('upcoming', current)
+  } else if (count === 1) {
+    // A cached phone day still needs to enable the next selectable hour.
+    const hour = through === today() ? new Date().getHours() : 24
+    if (hour !== pages.get('hour')) changed = true
+    next.set('hour', hour)
   }
   signal.throwIfAborted()
   return {phone, desktop, comparison, reason, changed, next}
