@@ -19,6 +19,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
+import androidx.test.espresso.action.ViewActions
+import androidx.test.espresso.matcher.RootMatchers
+import androidx.test.espresso.matcher.ViewMatchers
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -42,6 +45,15 @@ class ReportInteractionTest {
 
     private fun tap(label: String) {
         ui.onNode(hasText(label) and hasClickAction()).performScrollTo().assertIsDisplayed().performClick()
+    }
+
+    private fun backFromDialog() {
+        // The activity behind a newly opened dialog can still be Espresso's
+        // default root. Wait for the dialog itself to take window focus.
+        ui.onAllNodes(isDialog()).assertCountEquals(1)
+        Espresso.onView(ViewMatchers.isRoot())
+            .inRoot(RootMatchers.isDialog())
+            .perform(ViewActions.pressBack())
     }
 
     @Composable private fun Fixture(content: @Composable ColumnScope.() -> Unit) {
@@ -225,7 +237,8 @@ class ReportInteractionTest {
         list.performScrollToNode(sessionButton)
         ui.onNode(sessionButton).performScrollTo().performClick()
         ui.onNodeWithText("Data transfers are unchanged.", substring = true).assertExists()
-        Espresso.pressBack()
+        backFromDialog()
+        ui.onNode(isDialog()).assertDoesNotExist()
         ui.onNode(sessionButton).assertExists()
     }
 
@@ -250,7 +263,7 @@ class ReportInteractionTest {
         open()
         tap("Cancel")
         open()
-        Espresso.pressBack()
+        backFromDialog()
         ui.onNodeWithText("Exclude Reader?").assertDoesNotExist()
         open()
         tap("Delete and exclude")
@@ -287,7 +300,9 @@ class ReportInteractionTest {
                 assertEquals(listOf(true, false), ledger.days(yesterday, today).map { id in it.apps })
                 ui.runOnIdle { dates = listOf(yesterday) }
                 tap("Delete app history for $yesterday…")
-                Espresso.pressBack()
+                ui.onNodeWithText("on this phone for $yesterday only", substring = true).assertExists()
+                backFromDialog()
+                ui.onNode(isDialog()).assertDoesNotExist()
                 assertEquals(listOf(today), removals)
                 tap("Exclude and delete local history…")
                 assertFalse(exclude)
