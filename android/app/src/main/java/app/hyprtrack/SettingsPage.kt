@@ -196,20 +196,7 @@ private val sections = linkedMapOf(
         val order = sections.values.flatten()
         visible.minByOrNull { kotlin.math.abs(order.indexOf(it) - order.indexOf(origin)) }
     }
-    val requester = remember { FocusRequester() }
-    val anchor = remember { BringIntoViewRequester() }
-    LaunchedEffect(returnTo, target) {
-        if (returnTo != null) {
-            // Wait for the saved scroll offset to be applied before asking the viewport
-            // to reveal a row whose size may have changed with the theme or font scale.
-            withFrameNanos { }
-            if (target != null) {
-                requester.requestFocus()
-                anchor.bringIntoView()
-            }
-            restored()
-        }
-    }
+    if (returnTo != null && target == null) LaunchedEffect(returnTo) { restored() }
     for ((title, items) in sections) {
         val matches = filtered.getValue(title)
         if (matches.isEmpty()) continue
@@ -237,11 +224,22 @@ private val sections = linkedMapOf(
             }
             key(item) {
                 var focused by remember { mutableStateOf(false) }
-                val anchorModifier = if (item == target) Modifier.bringIntoViewRequester(anchor)
-                    .focusRequester(requester) else Modifier
-                Box(anchorModifier.onFocusChanged { focused = it.hasFocus }.focusProperties { canFocus = true }
-                    .then(if (focused) Modifier.border(2.dp, accent, RoundedCornerShape(8.dp)) else Modifier)) {
-                    SettingAction(item.label, summary) { open(item) }
+                // Keep the requester on the actual clickable row after the
+                // navigation event has been consumed. Its parent isn't a focus target.
+                val requester = remember { FocusRequester() }
+                val anchor = remember { BringIntoViewRequester() }
+                SettingAction(item.label, summary, modifier = Modifier.bringIntoViewRequester(anchor)
+                    .focusRequester(requester).onFocusChanged { focused = it.isFocused }
+                    .focusProperties { canFocus = true }
+                    .then(if (focused) Modifier.border(2.dp, accent, RoundedCornerShape(8.dp)) else Modifier)
+                ) { open(item) }
+                if (item == target) LaunchedEffect(returnTo) {
+                    // Apply the saved scroll position before revealing a row
+                    // that might have changed size after a theme or text change.
+                    withFrameNanos { }
+                    requester.requestFocus()
+                    anchor.bringIntoView()
+                    restored()
                 }
             }
         }

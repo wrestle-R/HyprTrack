@@ -196,10 +196,11 @@ class ReportInteractionTest {
         tap("Filters")
         tap("All types")
         tap("Productive")
-        tap("Done")
+        // AlertDialog actions sit outside the scrolling filter content.
+        ui.onNodeWithText("Done").assertIsDisplayed().performTouchInput { click() }
         ui.onNodeWithText("No apps match your search and filters.").assertExists()
         tap("Filters (1)")
-        tap("Reset")
+        ui.onNodeWithText("Reset").assertIsDisplayed().performTouchInput { click() }
         ui.onNodeWithText("Reader").assertExists()
     }
 

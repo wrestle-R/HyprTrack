@@ -99,9 +99,9 @@ fun Context.askUsage() {
 }
 
 @Composable internal fun SettingAction(
-    label: String, detail: String, destructive: Boolean = false, action: () -> Unit
+    label: String, detail: String, destructive: Boolean = false, modifier: Modifier = Modifier, action: () -> Unit
 ) {
-    Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = action)
+    Column(modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = action)
         .padding(vertical = 12.dp), verticalArrangement = Arrangement.Center) {
         Text(label, color = if (destructive) MaterialTheme.colorScheme.error else ink,
             style = MaterialTheme.typography.titleMedium)

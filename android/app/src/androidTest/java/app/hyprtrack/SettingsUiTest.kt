@@ -106,6 +106,10 @@ class SettingsUiTest {
                     ui.onNodeWithText("Connection diagnostics").assertIsDisplayed()
                     ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 }
+                // Focus is restored after the index has measured its saved scroll offset.
+                ui.waitUntil(5_000) {
+                    ui.onAllNodes(hasText(label) and isFocused()).fetchSemanticsNodes().size == 1
+                }
                 val returned = ui.onNodeWithText(label).assertIsDisplayed().assertIsFocused()
                 assertEquals(y, returned.fetchSemanticsNode().positionInRoot.y, 2f)
                 if (filter.isNotEmpty()) ui.onNode(hasSetTextAction()).assertTextContains(filter)
