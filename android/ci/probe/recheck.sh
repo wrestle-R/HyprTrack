@@ -51,4 +51,7 @@ if [[ "${TRACE_EDITS:-false}" == true ]]; then
     done
     exit "$failed"
 fi
-timeout -k 10 780 bash -x ci/emulator-tests.sh
+# Match the primary workflow. The test runner bounds each class, reboot,
+# broadcast delivery and upgrade separately. A second, shorter suite-wide
+# deadline could kill the final 30s of sampling after a successful reboot.
+bash -x ci/emulator-tests.sh

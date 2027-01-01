@@ -17,7 +17,7 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 24
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
