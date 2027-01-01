@@ -127,7 +127,23 @@ for name in firstVisitAndFocus importedReportAndLimits settingsAndRetention samp
 done
 mkdir -p evidence/screens
 adb exec-out run-as app.hyprtrack tar -cf - files/evidence | tar -xf - -C evidence/screens --strip-components=2 || failed=1
-test -s evidence/screens/06-today.png || failed=1
+# The accessibility tree can advance while the scroll layer still displays
+# the previous page. Reject missing pages and pixel-identical screenshots.
+for page in 01-welcome 02-permissions 03-skip-pairing 04-setup-options 05-tracking-off \
+    06-today 07-week 08-insights 09-dataflow 10-activity 10b-timeline 11-app-details \
+    12-settings 13-connected-devices 14-appearance 14b-widgets 15-retention 15b-privacy \
+    15c-export-import 16-wellbeing 17-app-limits 18-focus 19-wrapped 20-wrapped-time \
+    21-wrapped-summary 22-wrapped-landscape; do
+    if [[ ! -s evidence/screens/$page.png ]]; then
+        echo "Missing screenshot for $page" >&2
+        failed=1
+    fi
+done
+sha256sum evidence/screens/*.png | awk '
+    seen[$1] { print "Identical screenshots:", seen[$1], $2; problem=1 }
+    { seen[$1]=$2 }
+    END { exit problem }
+' || failed=1
 run_test LiveReportTest || failed=1
 run_test 'JourneysTest#recoverFromBatterySaverAndDoze'
 run_test "JourneysTest#measureRefreshesAndPrepareReboot"
