@@ -322,14 +322,14 @@ test("Mac commands carry explicit consent and link to the matching release asset
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(MAC_INSTALL);
     if (path === "/") continue;
     for (const [label, href, file] of [
-      ["Apple Silicon", "/mac", "HyprTrack.Desktop_2.4.1_aarch64.dmg"],
-      ["Intel", "/intel", "HyprTrack.Desktop_2.4.1_x64.dmg"],
+      ["Apple Silicon", "/mac", "HyprTrack.Desktop_2.5.0_aarch64.dmg"],
+      ["Intel", "/intel", "HyprTrack.Desktop_2.5.0_x64.dmg"],
       ["Mac checksums", "/macsums", "SHA256SUMS"],
     ]) {
       await expect(page.getByRole("link", {name:label, exact:true})).toHaveAttribute("href",href);
       const response = await request.get(href, {maxRedirects:0});
       expect(response.status()).toBe(307);
-      expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.4.1/" + file);
+      expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.5.0/" + file);
     }
   }
   await expect(page.locator("#login")).toContainText("After a restart");

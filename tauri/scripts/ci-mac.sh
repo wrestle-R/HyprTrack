@@ -4,6 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname -s)" == Darwin ]]
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_OS:-} == macOS && ${RUNNER_KIND:-} == github-hosted ]]
+version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+installer_version=$(sed -n 's/^  version=\([0-9.]*\)$/\1/p' ../next/public/install.sh)
+if [[ $installer_version != "$version" ]]; then
+  echo "The Mac installer requests ${installer_version:-an unknown version}. This bundle is $version." >&2
+  exit 1
+fi
 python3 -m PyInstaller --noconfirm --clean --onedir --name hyprtrack-recorder \
   --distpath "$RUNNER_TEMP/recorder" --workpath "$RUNNER_TEMP/build" --specpath "$RUNNER_TEMP" \
   --paths ../collector --add-data "$PWD/../collector/network-schema.sql:." ../collector/hyprtrack-monitor.py
@@ -17,7 +23,6 @@ case "$(uname -m)" in
   x86_64) arch=x64 ;;
   *) echo 'Unsupported macOS runner architecture' >&2; exit 1 ;;
 esac
-version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
 staging=$(mktemp -d "$RUNNER_TEMP/hyprtrack-dmg.XXXXXX")
 ditto "$app" "$staging/HyprTrack Desktop.app"
 ln -s /Applications "$staging/Applications"

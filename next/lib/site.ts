@@ -1,6 +1,6 @@
 export const VERSION = "2.4.1";
 export const WINDOWS_VERSION = "2.4.1";
-export const MAC_VERSION = "2.4.1";
+export const MAC_VERSION = "2.5.0";
 export const ANDROID_VERSION = "1.2.0";
 export const CONNECT_VERSION = "2.5.0";
 export const REPO = "https://github.com/wrestle-R/HyprTrack";
