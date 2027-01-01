@@ -230,12 +230,18 @@ class ReportInteractionTest {
     }
 
     @Test fun exclusionPickerRequiresConfirmationAndBackAndCancelLeaveTheAppTracked() {
-        val s = State(today = today, labels = mapOf(id to "Reader"))
+        val s = State(today = today, labels = mapOf(id to "Reader", "another" to "Browser"))
         val changes = mutableListOf<Pair<String, Boolean>>()
         ui.setContent { HyprTheme { ExclusionList(s, {}) { key, excluded -> changes += key to excluded } } }
+        ui.onNode(hasSetTextAction()).performTextInput("Read")
+        ui.onNode(hasSetTextAction()).performImeAction()
         fun open() {
+            ui.onNode(hasSetTextAction()).assertTextContains("Read")
+            ui.onNodeWithText("Browser").assertDoesNotExist()
             ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Reader"))
             ui.onNodeWithText("Reader").performScrollTo().performClick()
+            ui.onAllNodes(isDialog()).assertCountEquals(1)
+            ui.onNode(hasSetTextAction()).assertDoesNotExist()
             ui.onNodeWithText("Exclude Reader?").assertExists()
             ui.onNodeWithText("$id) on this phone", substring = true).assertExists()
             ui.onNodeWithText("daily limit, goal and notification count", substring = true).assertExists()
