@@ -1,9 +1,19 @@
 package app.hyprtrack
 
+import android.appwidget.AppWidgetManager
 import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.drawable.BitmapDrawable
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import androidx.core.graphics.ColorUtils
 import androidx.compose.ui.graphics.toArgb
 import androidx.test.platform.app.InstrumentationRegistry
 import app.hyprtrack.WidgetKind.*
@@ -15,6 +25,7 @@ import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
+import java.util.Locale
 
 class WidgetArtTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext
@@ -183,6 +194,51 @@ class WidgetArtTest {
             readWidget(Focus, state.copy(focusEnabled = false), running))
     }
 
+    @Test fun focusStartTargetAndItsPaintShareTheSameBoundary() {
+        val idle = readWidget(Focus, state, settings)
+        val active = readWidget(Focus, state, running)
+        val finished = readWidget(Focus, state.copy(days = listOf(day.copy(focusMs = 75 * MINUTE))), settings)
+        val off = readWidget(Focus, state.copy(focusEnabled = false), settings)
+        val accent = hyprScheme(app, "light", false).primary.toArgb()
+        for (look in listOf(light, light.copy(plain = true))) {
+            for ((w, h) in listOf(129 to 60, 130 to 59, 130 to 60, 148 to 148, 316 to 232)) {
+                val eligible = w >= 130 && h >= 60
+                val width = w.toFloat()
+                val height = h.toFloat()
+                val frame = FrameLayout(app)
+                fun views(reading: WidgetReading, id: Int = 1_000_001) =
+                    app.widgetViews(id, reading, look, settings, emptyMap(), width, height).apply(app, frame)
+                val view = views(idle)
+                val play = view.findViewById<View>(R.id.widget_play)
+                assertEquals(eligible, play.visibility == View.VISIBLE)
+                if (eligible) {
+                    assertEquals("Start 25 minute focus session", play.contentDescription)
+                    assertTrue(play.hasOnClickListeners())
+                    assertTrue(runs(idle, w, h, look).filter { it.text == idle.value }
+                        .single().bounds.right < width - 60)
+                }
+                fun painted(view: View): Boolean {
+                    val image = view.findViewById<ImageView>(R.id.widget_face)
+                    val bitmap = (image.drawable as BitmapDrawable).bitmap
+                    return bitmap.getPixel(((width - 23f) * bitmap.width / width).toInt(), bitmap.height / 2) == accent
+                }
+                assertEquals(eligible, painted(view))
+                assertFalse(painted(views(idle, AppWidgetManager.INVALID_APPWIDGET_ID)))
+                for (reading in listOf(active, off)) {
+                    val other = views(reading)
+                    assertEquals(View.GONE, other.findViewById<View>(R.id.widget_play).visibility)
+                    assertTrue(other.findViewById<View>(R.id.widget_play).contentDescription.isNullOrEmpty())
+                }
+                val lines = runs(active, w, h, look)
+                assertTrue(lines.any { it.text.lowercase().contains("ends") })
+                assertTrue(lines.any { it.text == active.value })
+                if (h >= 148) assertTrue(runs(finished, w, h, look).any { it.text == "1h 15m completed" })
+            }
+        }
+        assertTrue(runs(active, 64, 64).any { it.text == "Ends" })
+        assertTrue("1h 15m completed today" in finished.description)
+    }
+
     @Test fun resizeRevealsTheHourlyChartAndSimpleModeHidesIt() {
         val normal = readWidget(Screen, state, settings)
         val hours = day.hours.toMutableList().apply { Collections.swap(this, 8, 11) }
@@ -217,6 +273,198 @@ class WidgetArtTest {
                     }
                 }
             }
+        }
+    }
+
+    // Observe the final strings and glyph bounds, after fitting, on a real raster canvas.
+    private data class Run(val text: String, val bounds: RectF, val color: Int)
+    private fun runs(reading: WidgetReading, width: Int, height: Int, look: WidgetLook = light,
+        scale: Float = 1f, rtl: Boolean = false): List<Run> {
+        val result = mutableListOf<Run>()
+        val context = if (!rtl) app else app.createConfigurationContext(Configuration(app.resources.configuration).apply {
+            setLayoutDirection(Locale.forLanguageTag("ar"))
+        })
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).useFrame { bitmap ->
+            val canvas = object : Canvas(bitmap) {
+                override fun drawText(text: String, x: Float, y: Float, paint: Paint) {
+                    super.drawText(text, x, y, paint)
+                    val advance = when (paint.textAlign) {
+                        Paint.Align.CENTER -> paint.measureText(text) / 2
+                        Paint.Align.RIGHT -> paint.measureText(text)
+                        else -> 0f
+                    }
+                    val rect = Rect()
+                    paint.getTextBounds(text, 0, text.length, rect)
+                    result += Run(text, RectF(rect).apply { offset(x - advance, y) }, paint.color)
+                }
+            }
+            WidgetArt(context, reading, look, settings.copy(fontScale = scale))
+                .draw(canvas, width.toFloat(), height.toFloat())
+        }
+        for (run in result) {
+            assertTrue("${reading.kind} ${width}x$height clipped $run", run.bounds.left >= -1 &&
+                run.bounds.top >= -1 && run.bounds.right <= width + 1 && run.bounds.bottom <= height + 1)
+        }
+        return result
+    }
+
+    @Test fun simpleScreenKeepsUnitsAndUsesTallSpaceAtEveryGridSize() {
+        val look = dark.copy(plain = true)
+        val sample = readWidget(Screen, state, settings)
+        for (value in listOf("0m", "59m", "10h 05m")) {
+            val current = sample.copy(value = value)
+            val tiny = runs(current, 64, 64, look)
+            val tall = runs(current, 64, 316, look)
+            val parts = value.split(' ')
+            assertTrue(tall.map { it.text }.containsAll(parts + "Today"))
+            assertTrue(tall.filter { it.text in parts }.sumOf { it.bounds.height().toDouble() } >
+                tiny.first { it.text.any(Char::isDigit) }.bounds.height())
+            for (w in listOf(64, 148, 232, 316)) for (h in listOf(64, 148, 232, 316)) {
+                val texts = runs(current, w, h, look, 2f).map { it.text }
+                assertTrue("$value on ${w}x$h", texts.containsAll(parts) || value in texts || value.replace(" ", "") in texts)
+            }
+        }
+        val stale = sample.copy(stale = true)
+        assertTrue(runs(stale, 64, 316, look).any { it.text.contains("Stale") })
+        val leading = listOf(232, 316).map { h -> runs(sample, 316, h, look).single { it.text == sample.value }.bounds.left }
+        assertEquals(leading[0], leading[1], 2f)
+    }
+
+    @Test fun goalAlwaysPairsThePercentWithItsOwnStatus() {
+        val target = settings.copy(goal = 100 * MINUTE)
+        for ((used, status) in listOf(0 to "1h 40m left", 99 to "1m left", 100 to "Goal reached", 102 to "2m over")) {
+            val reading = readWidget(Goal, state.copy(days = listOf(day.copy(apps = mapOf("app" to used * MINUTE)))), target)
+            assertEquals("$used%", reading.value)
+            assertEquals(status, reading.detail)
+            assertTrue(reading.description.contains(status))
+            for ((w, h) in listOf(64 to 64, 64 to 316, 148 to 148, 316 to 64, 316 to 232)) {
+                for (look in listOf(light, dark.copy(plain = true))) {
+                    val lines = runs(reading, w, h, look, 2f)
+                    val percent = lines.single { it.text == "$used%" }.bounds
+                    val detail = lines.single { it.text == status }.bounds
+                    assertTrue("$lines", percent.bottom < detail.top)
+                }
+            }
+        }
+        assertEquals("Set goal", readWidget(Goal, state, settings.copy(goal = 0)).value)
+    }
+
+    @Test fun rankingsReserveTheLongestVisibleDurationAndSpeakFullNames() {
+        val names = (1..6).associate { "id$it" to "Similar name $it and a very long title" }
+        val times = names.keys.zip(listOf(665, 665, 380, 56, 23, 1)).associate { it.first to it.second * MINUTE }
+        val input = state.copy(labels = names, days = listOf(day.copy(apps = times)))
+        val reading = readWidget(Apps, input, settings)
+        assertEquals(names.values.toList(), reading.apps.map { it.label })
+        names.values.forEach { assertTrue(it in reading.description) }
+        val lines = runs(reading, 316, 316, scale = 2f)
+        val durations = lines.filter { run -> reading.apps.any { it.time == run.text } }
+        assertTrue(durations.size in 3..6)
+        for (time in durations) {
+            val name = lines.single { it.text.startsWith("Similar") && kotlin.math.abs(it.bounds.centerY() - time.bounds.centerY()) < 5 }
+            assertTrue(name.bounds.right < time.bounds.left && name.text.endsWith("…"))
+            assertEquals(durations.first().bounds.right, time.bounds.right, 3f)
+        }
+        val only = readWidget(Apps, input.copy(days = listOf(day.copy(apps = times.entries.take(1).associate { it.toPair() }))), settings)
+        for (item in listOf(only, reading)) {
+            val simple = runs(item, 148, 316, dark.copy(plain = true), 2f)
+            assertEquals(1, simple.count { it.text == duration(665 * MINUTE) })
+        }
+        val hidden = readWidget(Apps, input, settings, hidden = true)
+        assertEquals(listOf("HyprTrack"), runs(hidden, 316, 232).map { it.text })
+        assertEquals("HyprTrack", hidden.description)
+    }
+
+    @Test fun weekKeepsMissingWeekdaysAndMirrorsTodaySeparatelyFromPeak() {
+        val end = LocalDate.of(2026, 8, 2)
+        val days = listOf(10, 72, 0, 16, 5, 3, 2).mapIndexedNotNull { index, minutes ->
+            if (index == 3) null else Day(end.minusDays(6L - index), mapOf("app" to minutes * MINUTE), sessions = emptyList())
+        }
+        val saved = settings.copy(now = end.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+        val reading = readWidget(Week, state.copy(today = end, days = days, updated = saved.now), saved)
+        assertEquals("1h 32m", reading.value)
+        assertNull(reading.bins[3])
+        assertEquals(0L, reading.bins[2])
+        assertTrue(reading.description.contains("Peak ${reading.labels[1]}, 1h 12m"))
+        assertTrue(reading.description.contains("Today 2m"))
+        for (rtl in listOf(false, true)) {
+            val lines = runs(reading, 316, 232, rtl = rtl)
+            val labels = lines.filter { it.text in reading.labels }.sortedBy { it.bounds.centerX() }
+            assertEquals(if (rtl) reading.labels.reversed() else reading.labels, labels.map { it.text })
+            assertTrue(lines.any { it.text == reading.value })
+            val context = if (!rtl) app else app.createConfigurationContext(Configuration(app.resources.configuration).apply {
+                setLayoutDirection(Locale.forLanguageTag("ar"))
+            })
+            val ink = hyprScheme(context, "light", false).onSurface.toArgb()
+            WidgetArt(context, reading, light, saved).bitmap(316f, 232f, 2f).useFrame { tile ->
+                // The high dot and bottom tick belong to different weekdays. Sample
+                // at the measured weekday centers, independent of the direction.
+                fun inkRows(index: Int): List<Int> {
+                    val x = (2 * lines.single { it.text == reading.labels[index] }.bounds.centerX()).toInt()
+                    return (200 until 396).filter { y -> tile.getPixel(x, y) == ink }
+                }
+                val peak = inkRows(1)
+                val today = inkRows(6)
+                assertTrue(peak.isNotEmpty() && today.isNotEmpty() && peak.last() < today.first())
+                assertTrue(inkRows(3).isEmpty())
+            }
+        }
+    }
+
+    @Test fun pickupBaselinePositivePeakAndUnknownAreDifferentPixels() {
+        val midnight = date.plusDays(1).start(ZoneId.systemDefault())
+        val counts = List(24) { if (it == 23 || it == 19) 30 else if (it == 1) 1 else 0 }
+        val sample = day.copy(pickupHours = counts, pickups = counts.sum(), coverageThrough = midnight - 1)
+        val reading = readWidget(Pickups, state.copy(days = listOf(sample)), settings.copy(now = midnight - 1))
+        assertTrue("61 pickups today. 32 unlocks" in reading.description)
+        assertTrue("Peak ${hourLabel(19)}, 30 pickups" in reading.description)
+        val late = reading.copy(bins = reading.bins.mapIndexed { i, v -> if (i == 19) null else v })
+        assertTrue("Peak ${hourLabel(23)}, 30 pickups" in late.description)
+        val zero = late.copy(bins = List(24) { 0L })
+        val none = zero.copy(bins = List(24) { null })
+        val one = zero.copy(bins = List(24) { if (it == 23) 1L else 0L })
+        for (look in listOf(light, dark)) {
+            assertSamePixels(zero, none, false, look = look)
+            assertSamePixels(zero, one, false, look = look)
+            assertSamePixels(late, reading, false, look = look)
+            val text = runs(reading, 316, 232, look).map { it.text }
+            assertTrue(text.containsAll(listOf("Pickups", "61", "32 unlocks")))
+            WidgetArt(app, late, look, settings).bitmap(316f, 232f, 2f).useFrame { tile ->
+                val surface = hyprScheme(app, look.theme, false).surface.toArgb()
+                fun mark(hour: Int): List<Int> {
+                    val x = ((20f + (hour + .5f) * 276f / 24f) * 2).toInt()
+                    return (200 until 390).filter { tile.getPixel(x, it) != surface }
+                }
+                assertTrue(mark(19).isEmpty())
+                assertTrue(mark(0).size in 1..4)
+                assertTrue(mark(1).size >= 9)
+                val peak = mark(23)
+                assertTrue(peak.size > mark(1).size && peak.zipWithNext().any { (y, next) -> next - y > 2 })
+            }
+        }
+    }
+
+    @Test fun networkKeepsUnitsGroupsAndContrastOverEitherWallpaper() {
+        for (amount in listOf(850L, 633_000L, 1_350_000_000L)) {
+            val wifi = mapOf("app" to Transfer(amount, 5))
+            val reading = readWidget(Network, state.copy(days = listOf(day.copy(wifi = wifi, mobile = emptyMap()))), settings)
+            assertEquals(formatBytes(amount + 5), reading.value)
+            assertEquals(1f, reading.fraction!!, .0001f)
+            for (look in listOf(light, dark)) {
+                val faint = look.copy(opacity = WidgetLook.MIN_OPACITY)
+                val lines = runs(reading, 316, 232, faint)
+                assertTrue(lines.map { it.text }.containsAll(listOf(reading.value, reading.detail, reading.footer) + reading.labels))
+                assertTrue(lines.first { it.text == reading.footer }.bounds.bottom + 5 <
+                    lines.first { it.text == reading.labels.first() }.bounds.top)
+                val paper = hyprScheme(app, look.theme, false).surface.toArgb()
+                for (wall in listOf(Color.BLACK, Color.WHITE)) {
+                    val background = ColorUtils.compositeColors(ColorUtils.setAlphaComponent(paper, 191), wall)
+                    for (run in lines) assertTrue("$run", ColorUtils.calculateContrast(run.color, background) >= 4.5)
+                }
+                assertFalse(runs(reading, 316, 64, faint).any { it.text in reading.labels })
+            }
+            val single = readWidget(Network, state.copy(days = listOf(day.copy(wifi = wifi, mobile = null))), settings)
+            assertTrue("Mobile unavailable" in single.description)
+            assertTrue(runs(single, 316, 232).any { it.text == "Mobile unavailable" })
         }
     }
 

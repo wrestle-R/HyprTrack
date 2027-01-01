@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.Bundle
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
@@ -65,6 +66,18 @@ fun clock(ms: Long): String = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefau
 // lock between requests, never a cache of bitmaps or app names.
 private val launcherPublication = Mutex()
 
+private fun Bundle.isKeyguard() = getInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY) and
+    AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD != 0
+
+internal fun Context.widgetHidden(id: Int) =
+    id != AppWidgetManager.INVALID_APPWIDGET_ID && AppWidgetManager.getInstance(this)
+        .getAppWidgetOptions(id).isKeyguard()
+
+// AppOps can change between an import and the next host request. A granted
+// permission must also wait for a fresh, allowed snapshot.
+internal fun Tracker.widgetSnapshot(kind: WidgetKind, raw: State): State =
+    if (kind != WidgetKind.Focus && raw.allowed && !widgetUsageAllowed()) raw.copy(allowed = false) else raw
+
 abstract class HomeWidget : GlanceAppWidgetReceiver() {
     private val kind = WidgetKind.entries.first { it.provider == javaClass }
     override val glanceAppWidget: GlanceAppWidget get() = UsageWidget(kind)
@@ -105,6 +118,7 @@ abstract class HomeWidget : GlanceAppWidgetReceiver() {
         val placement = glance.getGlanceIdBy(id)
         val options = manager.getAppWidgetOptions(id)
         val original = app.widgetState.value
+        val allowed = app.widgetSnapshot(kind, original).allowed
         val look = app.widgetLook(id)
         val sizes = glance.getAppWidgetSizes(placement)
         val views = glanceAppWidget.compose(app, placement, options)
@@ -114,7 +128,7 @@ abstract class HomeWidget : GlanceAppWidgetReceiver() {
             glance.getAppWidgetSizes(placement) != sizes) return
         val host = AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY
         if (manager.getAppWidgetOptions(id).getInt(host) != options.getInt(host) ||
-            app.widgetState.value !== original) return
+            app.widgetState.value !== original || app.widgetSnapshot(kind, original).allowed != allowed) return
         manager.updateAppWidget(id, views)
         if (BuildConfig.DEBUG) android.util.Log.i("HTWidgetHost", "Published id=$id")
     }
@@ -153,9 +167,11 @@ internal suspend fun Context.widgetLook(id: Int): WidgetLook {
 }
 
 internal suspend fun Context.saveWidgetLook(kind: WidgetKind, id: Int, look: WidgetLook) {
-    require(WidgetKind.find(this, id) == kind)
     val glanceId = GlanceAppWidgetManager(this).getGlanceIdBy(id)
-    updateAppWidgetState(this, glanceId) { it[widgetLookKey] = look.encoded() }
+    launcherPublication.withLock {
+        require(WidgetKind.find(this, id) == kind)
+        updateAppWidgetState(this, glanceId) { it[widgetLookKey] = look.encoded() }
+    }
     UsageWidget(kind).update(this, glanceId)
 }
 
@@ -198,21 +214,24 @@ internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val app = context.tracker
         val readings = app.widgetState
-        if (!readings.value.ready) app.refresh()
         val number = GlanceAppWidgetManager(app).getAppWidgetId(id)
-        val initialIcons = if (kind == WidgetKind.Apps) withContext(Dispatchers.IO) {
-            app.widgetIcons(readWidget(kind, readings.value, app.widgetSettings()))
+        val hiddenAtStart = app.widgetHidden(number)
+        if (!hiddenAtStart && !readings.value.ready) app.refresh()
+        val initialIcons = if (!hiddenAtStart && kind == WidgetKind.Apps) withContext(Dispatchers.IO) {
+            val state = app.widgetSnapshot(kind, readings.value)
+            app.widgetIcons(readWidget(kind, state, app.widgetSettings(), app.widgetHidden(number)))
         } else emptyMap()
         provideContent {
             val size = LocalSize.current
             val options = LocalAppWidgetOptions.current
-            val category = options.getInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY)
-            val hidden = category and AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD != 0
+            // The Glance session may still hold the options from before a host switch.
+            val hidden = options.isKeyguard() || app.widgetHidden(number)
             val look = WidgetLook.decode(currentState<Preferences?>()?.get(widgetLookKey))
             val raw by readings.collectAsState()
             val changes by widgetChanges.collectAsState()
-            val settings = remember(changes,raw.timer) { app.widgetSettings() }
-            val reading = remember(hidden, raw, settings) { readWidget(kind,raw,settings,hidden) }
+            val settings = remember(changes, raw, options, look) { app.widgetSettings() }
+            val visible = if (hidden) raw else app.widgetSnapshot(kind, raw)
+            val reading = remember(hidden, visible, settings) { readWidget(kind, visible, settings, hidden) }
             // A newly ranked app can enter the list while the same session is active.
             val ids = reading.apps.map { it.id }
             val icons by produceState(initialIcons, ids) {
@@ -222,12 +241,13 @@ internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
             }
             val alternatives = if (Build.VERSION.SDK_INT >= 31) {
                 BundleCompat.getParcelableArrayList(options, AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
-                    ?.size?.coerceAtLeast(1) ?: 2
+                    ?.size?.takeIf { it > 0 } ?: 2
             } else 2
             // Avoid rerasterizing when the import time changes but the visible minute,
             // chart, timer and appearance are identical.
             val views = remember(size, reading, look, alternatives, icons, settings.theme,
-                settings.fontScale, app.resources.configuration.uiMode, app.resources.configuration.densityDpi) {
+                settings.fontScale, app.resources.configuration.uiMode, app.resources.configuration.densityDpi,
+                app.resources.configuration.layoutDirection) {
                 val w = size.width.value.takeIf { it > 0 } ?: (kind.columns * 84f - 16f)
                 val h = size.height.value.takeIf { it > 0 } ?: 152f
                 app.widgetViews(number, reading, look, settings, icons, w, h, alternatives)
@@ -241,7 +261,7 @@ internal fun Context.widgetViews(
     id: Int, reading: WidgetReading, look: WidgetLook, settings: WidgetSettings,
     icons: Map<String,Bitmap>, w: Float, h: Float, alternatives: Int = 1
 ): RemoteViews {
-    val art = WidgetArt(this, reading, look, settings, icons)
+    val art = WidgetArt(this, reading, look, settings, icons, allowStart = id != AppWidgetManager.INVALID_APPWIDGET_ID)
     val bitmap = art.bitmap(w,h,resources.displayMetrics.density,alternatives)
     if (id == AppWidgetManager.INVALID_APPWIDGET_ID) {
         return RemoteViews(packageName, R.layout.widget_pin).apply {
@@ -249,7 +269,8 @@ internal fun Context.widgetViews(
             setContentDescription(R.id.widget_face, reading.description)
         }
     }
-    val route = pageIntent(this,reading.open).putExtra("fromWidget",reading.kind.name)
+    val route = pageIntent(this,reading.open).setIdentifier("widget-$id-${reading.open}")
+        .putExtra("fromWidget",reading.kind.name)
     val pending = PendingIntent.getActivity(this,id,route,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     return RemoteViews(packageName, R.layout.widget_face).apply {
         setImageViewBitmap(R.id.widget_face, bitmap)
@@ -259,7 +280,12 @@ internal fun Context.widgetViews(
         setViewVisibility(R.id.widget_play, if (start) View.VISIBLE else View.GONE)
         if (start) {
             setContentDescription(R.id.widget_play, "Start ${reading.startMinutes} minute focus session")
-            setOnClickPendingIntent(R.id.widget_play,WidgetActions.start(this@widgetViews,id))
+            setOnClickPendingIntent(R.id.widget_play, WidgetActions.start(this@widgetViews, id,
+                requireNotNull(reading.startMinutes)))
+        } else {
+            // A host can reapply this layout over the previous idle state.
+            setContentDescription(R.id.widget_play, null)
+            setOnClickPendingIntent(R.id.widget_play, null)
         }
     }
 }

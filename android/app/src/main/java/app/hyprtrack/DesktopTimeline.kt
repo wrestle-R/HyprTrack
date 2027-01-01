@@ -9,7 +9,8 @@ import org.json.JSONObject
 // Only exists inside an active remote report. Never use a saved state handle,
 // Room, shared preferences or a widget to retain any of these values.
 internal data class DesktopSource(
-    val peer: String, val days: List<Day>, val phone: List<Day>?, val manualRefresh: Int
+    val peer: String, val days: List<Day>, val phone: List<Day>?, val manualRefresh: Int,
+    val name: String = ""
 )
 internal val LocalDesktopSource = compositionLocalOf<DesktopSource?> { null }
 

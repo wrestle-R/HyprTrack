@@ -43,6 +43,11 @@ replace(code / "Tracker.kt", "val labels = state.value.labels.ifEmpty { appLabel
         "val labels = SyntheticHistory.labels")
 replace(code / "Tracker.kt", "val next = State(allowed = hasUsageAccess(),",
         'val next = State(allowed = prefs.getBoolean("synthetic", false),')
+# Do not flip the display back to the absent system grant during a refresh.
+# The private demo can only show seeded data. Keep the actual collection guard
+# below this assignment tied to the real Android permission.
+replace(code / "Tracker.kt", "state.value.copy(refreshing = true, allowed = allowed)",
+        'state.value.copy(refreshing = true, allowed = prefs.getBoolean("synthetic", false))')
 # The recorded laptop is a local example. Never weaken the live report's secure
 # window or pretend there is a paired peer. Keep this code outside every APK
 # built by the normal pipeline.

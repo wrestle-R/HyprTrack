@@ -462,8 +462,9 @@ class JourneysTest {
         val report = Report(listOf(Day(date, mapOf(SyntheticHistory.NOTES to 3 * MINUTE))))
         val story = YearStory(report, date.year, SyntheticHistory.labels)
         val art = StoryArt(app)
-        for (light in listOf(true, false)) for (landscape in listOf(true, false)) {
-            val image = art.poster(story, light, landscape, hideApps = landscape)
+        val choices = listOf(true, false)
+        for (light in choices) for (landscape in choices) for (hide in choices) {
+            val image = art.poster(story, light, landscape, hideApps = hide)
             try {
                 assertEquals(if (landscape) 1600 else 1080, image.width)
                 assertEquals(if (landscape) 1080 else 1600, image.height)

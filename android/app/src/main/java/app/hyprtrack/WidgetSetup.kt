@@ -57,7 +57,8 @@ internal fun Context.openWidgetEditor(kind: WidgetKind, id: Int = INVALID_APPWID
 
 /** Only the foreground editor draws an editable preview. The system picker uses static examples. */
 @Composable internal fun WidgetPreview(
-    kind: WidgetKind, look: WidgetLook, width: Int, height: Int, modifier: Modifier
+    kind: WidgetKind, look: WidgetLook, width: Int, height: Int, modifier: Modifier,
+    placement: Int = INVALID_APPWIDGET_ID
 ) {
     val context = LocalContext.current
     val config = LocalConfiguration.current
@@ -65,7 +66,11 @@ internal fun Context.openWidgetEditor(kind: WidgetKind, id: Int = INVALID_APPWID
     val state by app.widgetState.collectAsStateWithLifecycle()
     val version = prefVersion()
     val settings = remember(state, version, config) { app.widgetSettings() }
-    val reading = remember(state, settings, kind) { readWidget(kind, state, settings) }
+    val resume = resumeVersion()
+    val reading = remember(state, settings, kind, placement, resume) {
+        val source = if (placement == INVALID_APPWIDGET_ID) state else app.widgetSnapshot(kind, state)
+        readWidget(kind, source, settings, app.widgetHidden(placement))
+    }
     val icons by produceState<Map<String, Bitmap>>(emptyMap(),reading.apps) {
         value = withContext(Dispatchers.IO) { app.widgetIcons(reading) }
     }
@@ -84,7 +89,7 @@ internal fun Context.openWidgetEditor(kind: WidgetKind, id: Int = INVALID_APPWID
 
 // Android 12+ can provide a list of exact host sizes. Older launchers give a
 // portrait and landscape range, normalized by Glance. Avoid guessing a grid size.
-private suspend fun Context.placementSize(id: Int): DpSize? = withContext(Dispatchers.IO) {
+internal suspend fun Context.placementSize(id: Int): DpSize? = withContext(Dispatchers.IO) {
     val manager = GlanceAppWidgetManager(this@placementSize)
     val options = AppWidgetManager.getInstance(this@placementSize).getAppWidgetOptions(id)
     val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -135,7 +140,7 @@ class WidgetSetupActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize().safeDrawingPadding(),contentAlignment=Alignment.Center) {
                         val look = initial
                         if (look == null) CircularProgressIndicator()
-                        else WidgetEditor(kind,look.first,!adding,saving,error, actualSize = look.second,
+                        else WidgetEditor(kind,look.first,!adding,saving,error, actualSize = look.second, placement = id,
                             onCancel = { if (!saving) finish() },
                             onSave = { chosen ->
                                 if (!saving) lifecycleScope.launch {
@@ -168,7 +173,7 @@ class WidgetSetupActivity : ComponentActivity() {
         if (!host.isRequestPinAppWidgetSupported) return false
         val preview = withContext(Dispatchers.IO) {
             val settings = tracker.widgetSettings()
-            val data = readWidget(kind, tracker.widgetState.value, settings)
+            val data = readWidget(kind, tracker.widgetSnapshot(kind, tracker.widgetState.value), settings)
             widgetViews(INVALID_APPWIDGET_ID, data, look, settings, widgetIcons(data),kind.columns * 84f - 16f,152f)
         }
         // The system supplies the new appWidgetId. One explicit, one-shot callback per pin
@@ -196,8 +201,13 @@ class WidgetActions : BroadcastReceiver() {
                     PINNED -> if (intent.getStringExtra(KIND) == kind.name) {
                         app.saveWidgetLook(kind,id,WidgetLook.decode(intent.getStringExtra(LOOK)))
                     }
-                    START -> if (kind == WidgetKind.Focus) {
-                        app.startFocus(app.prefs.getInt("focusMinutes",25).coerceIn(1,180)).join()
+                    START -> if (kind == WidgetKind.Focus && !app.widgetHidden(id)) {
+                        // A stale host tap cannot silently start a different preset.
+                        // Tracker serializes starts and rechecks the timer and break.
+                        val minutes = intent.getIntExtra("minutes", 0)
+                        if (minutes == app.prefs.getInt("focusMinutes", 25).coerceIn(1, 180)) {
+                            app.startFocus(minutes).join()
+                        }
                     }
                 }
             } catch (e: CancellationException) { throw e }
@@ -210,8 +220,9 @@ class WidgetActions : BroadcastReceiver() {
     }
 
     companion object {
-        fun start(context: Context, id: Int): PendingIntent {
-            val action = Intent(context,WidgetActions::class.java).setAction(START).putExtra(EXTRA_APPWIDGET_ID,id)
+        fun start(context: Context, id: Int, minutes: Int): PendingIntent {
+            val action = Intent(context, WidgetActions::class.java).setAction(START)
+                .setIdentifier("focus-$id-$minutes").putExtra(EXTRA_APPWIDGET_ID, id).putExtra("minutes", minutes)
             return PendingIntent.getBroadcast(context,id,action,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
     }

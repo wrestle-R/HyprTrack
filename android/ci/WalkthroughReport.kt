@@ -32,7 +32,7 @@ private fun sampleDesktop(date: LocalDate, zone: ZoneId): Day {
     val range = remember(from, through) { ReportRange(from, through) }
     var index by remember { mutableIntStateOf(-1) }
     var both by remember { mutableStateOf(false) }
-    val rows = observedDays(range) ?: return
+    val rows = observedDays(range) ?: return ReportPending()
     val desktop = remember(rows) { rows.map { sampleDesktop(it.date, ZoneId.systemDefault()) } }
     Column(Modifier.fillMaxSize()) {
         DeviceTabs(index < 0, both, listOf("Demo laptop"), index) { selected, together ->
@@ -55,7 +55,7 @@ private fun sampleDesktop(date: LocalDate, zone: ZoneId): Day {
         }
         val overlap = if (!both) null else Overlap(rows.sumOf { it.total }, desktop.sumOf { it.total },
             series?.sumOf { it.simultaneous!! }, series?.sumOf { it.combined!! })
-        val source = DesktopSource("walkthrough", desktop, phone, 0)
+        val source = DesktopSource("walkthrough", desktop, phone, 0, "Demo laptop")
         val labels = s.labels + mapOf("desktop:studio" to "Lumen Studio", "desktop:web" to "Orbit Browser",
             "desktop:mail" to "Finch Mail", "desktop:code" to "Cedar Code")
         CompositionLocalProvider(LocalDesktopSource provides source, LocalOverlap provides overlap,

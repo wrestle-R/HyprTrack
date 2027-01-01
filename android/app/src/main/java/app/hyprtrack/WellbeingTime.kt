@@ -77,3 +77,17 @@ internal fun pomodoroBreak(completed: Int, short: Int, long: Int, late: Long): P
     val duration = (if (round == 4) long else short).coerceIn(1, 60) * MINUTE
     return PomodoroBreak(round, duration - late.coerceIn(0L, duration))
 }
+
+internal fun focusMinutes(minutes: Long) = if (minutes == 1L) "1 minute" else "$minutes minutes"
+
+internal fun focusTimeDescription(seconds: Long, running: Boolean): String {
+    val minutes = seconds / 60
+    val remainder = seconds % 60
+    if (!running) return "Session length, ${focusMinutes(minutes)}"
+    val partial = if (remainder == 1L) "1 second" else "$remainder seconds"
+    return when {
+        minutes == 0L -> "$partial remaining"
+        remainder == 0L -> "${focusMinutes(minutes)} remaining"
+        else -> "${focusMinutes(minutes)}, $partial remaining"
+    }
+}

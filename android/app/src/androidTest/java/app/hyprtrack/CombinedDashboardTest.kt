@@ -81,6 +81,7 @@ class CombinedDashboardTest {
 
     private var dark by mutableStateOf(false)
     private var verified by mutableStateOf(true)
+    private var labels by mutableStateOf(state.labels)
     private val inspected = mutableListOf<String>()
     private val destinations = mutableListOf<String>()
     private val choices = mutableListOf<Pair<Int, Boolean>>()
@@ -117,7 +118,7 @@ class CombinedDashboardTest {
                 DeviceTabs(phone = false, both = true, names = listOf("Studio laptop"), selected = 0) { index, both ->
                     choices += index to both
                 }
-                CombinedDashboard(state, range, source,
+                CombinedDashboard(state.copy(labels = labels), range, source,
                     if (verified) totals else Overlap(phone.total, desktop.total, null, null),
                     series.takeIf { verified }, wide, inspect = { inspected += it }, go = { destinations += it })
             }
@@ -143,6 +144,8 @@ class CombinedDashboardTest {
         assertEquals(totals, Overlap(series.sumOf { it.phone }, series.sumOf { it.desktop },
             series.sumOf { requireNotNull(it.simultaneous) }, series.sumOf { requireNotNull(it.combined) }))
         ui.onNodeWithTag("combined-total").assertIsDisplayed().assertTextEquals("10h 48m")
+        ui.onNodeWithText("1h 12m of shared time", substring = true).assertIsDisplayed()
+        ui.onNodeWithContentDescription("2h 6m phone only, 1h 12m both, 7h 30m desktop only").assertIsDisplayed()
         val root = ui.onNodeWithTag("report-screen").getUnclippedBoundsInRoot()
         for (name in listOf("This phone", "Studio laptop", "Combined")) {
             val tab = ui.onNode(hasText(name) and hasClickAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -152,10 +155,10 @@ class CombinedDashboardTest {
         ui.onNodeWithTag("combined-incomplete").assertDoesNotExist()
         captureBoth("overview")
 
-        val chart = reveal(hasTestTag("combined-chart"))
+        val chart = reveal(hasTestTag("combined-chart")).assertIsNotSelected()
         ui.onNodeWithTag("combined-reset").assertDoesNotExist()
         chart.performTouchInput { click(Offset(width * 17.5f / 24, centerY)) }
-        chart.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+        chart.assertIsSelected().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
             "5 PM to 6 PM, 44m total, 14m phone only, 6m both, 24m desktop only"))
         reveal(hasText(hourWindow(17)))
         reveal(hasText("Desktop only"))
@@ -174,7 +177,29 @@ class CombinedDashboardTest {
         reveal(hasTestTag("combined-reset")).performClick()
         ui.onNodeWithTag("combined-reset").assertDoesNotExist()
         ui.onNodeWithText(hourWindow(17)).assertDoesNotExist()
+        chart.assertIsNotSelected()
         ui.onNode(hasText("Both") and hasText("1h 12m")).assertExists()
+    }
+
+    @Test fun emptyHourStaysSelectedAcrossScrollingUntilReset() {
+        val target = hasTestTag("combined-chart")
+        reveal(target).performTouchInput { click(Offset(width * .5f / 24, centerY)) }
+        reveal(hasText("Details"))
+        reveal(target).assertIsSelected().assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.StateDescription, "12 AM to 1 AM, 0m total, 0m phone only, 0m both, 0m desktop only"))
+        reveal(hasTestTag("combined-reset")).performClick()
+        ui.onNode(target).assertIsNotSelected()
+        ui.onNodeWithText("Day total").assertExists()
+    }
+
+    @Test fun identicalAppNamesAnnounceTheirSourceAndOpenDifferentDetails() {
+        ui.runOnIdle { labels = labels + mapOf("chat" to "Browser", "desktop:studio" to "Browser") }
+        val browser = hasText("Browser") and hasClickAction()
+        reveal(browser and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+            "This phone · Read only")).assertTextContains("1h 25m").performClick()
+        reveal(browser and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+            "Desktop · Read only")).assertTextContains("3h 58m").performClick()
+        ui.runOnIdle { assertEquals(listOf("chat", "desktop:studio"), inspected) }
     }
 
     @Test fun rankingsRouteEachAppToItsOwnDevice() {

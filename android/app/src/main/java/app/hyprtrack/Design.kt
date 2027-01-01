@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.*
@@ -97,7 +98,7 @@ val base @Composable get() = MaterialTheme.colorScheme.background
     }
 }
 
-@Composable fun AppRow(name: String, id: String, value: String, share: Float,
+@Composable fun AppRow(name: String, id: String, value: String, share: Float?,
                        detail: String? = null, modifier: Modifier = Modifier, meterColor: Color = accent,
                        onClick: (() -> Unit)? = null) {
     val click = if (onClick == null) Modifier else Modifier.clickable(role=Role.Button,onClick=onClick)
@@ -105,12 +106,23 @@ val base @Composable get() = MaterialTheme.colorScheme.background
         horizontalArrangement=Arrangement.spacedBy(13.dp)) {
         Badge(id,name)
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text(name,Modifier.weight(1f),ink, fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(value,color=ink, fontSize=15.sp, fontWeight=FontWeight.SemiBold)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val stack = maxWidth < 175.dp * LocalDensity.current.fontScale
+                val valueWidth = maxWidth * .55f
+                if (stack) Column(Modifier.fillMaxWidth()) {
+                    Text(name, color = ink, fontWeight = FontWeight.SemiBold)
+                    Text(value, Modifier.align(Alignment.End), color = ink, style = MaterialTheme.typography.labelLarge)
+                } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(name, Modifier.weight(1f).alignByBaseline(), ink, fontWeight = FontWeight.SemiBold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(value, Modifier.alignByBaseline().widthIn(max = valueWidth), color = ink,
+                        style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End)
+                }
             }
-            Gap(6)
-            Meter(share, meterColor)
+            if (share != null) {
+                Gap(6)
+                Meter(share, meterColor)
+            }
             if (detail!=null) { Gap(3); Note(detail) }
         }
     }

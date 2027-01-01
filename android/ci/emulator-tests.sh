@@ -78,6 +78,14 @@ run_test() {
 run_test HistoryTest
 run_test LedgerV2Test
 run_test WrappedPosterTest
+run_test WrappedPreviewTest
+mkdir -p evidence/story
+adb exec-out run-as app.hyprtrack tar -cf - files/story |
+    tar -xf - -C evidence/story --strip-components=2
+test "$(wc -l < evidence/story/calendar.csv)" -eq 25
+for name in 365-landscape 365-portrait phone desktop-time combined hidden-landscape preparing retry; do
+    test -s "evidence/story/$name.png"
+done
 run_test ConnectTest
 run_test DesktopTimelineTest
 failed=0
@@ -104,6 +112,8 @@ if [[ "$api" == 32 ]]; then
 fi
 run_test DeviceTabsTest || failed=1
 run_test CombinedDataflowTest || failed=1
+run_test ReportInteractionTest || failed=1
+run_test SettingsUiTest || failed=1
 run_test CombinedDashboardTest || failed=1
 mkdir -p evidence/combined
 adb exec-out run-as app.hyprtrack tar -cf - files/combined |

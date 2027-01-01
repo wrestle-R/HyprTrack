@@ -37,6 +37,26 @@ class DesktopTimelineTest {
         assertNull(mergeDesktopDay(desktop, local, false).sessions)
     }
 
+    @Test fun sameAppNameAndIdOnTwoDevicesKeepTheirOwnUsageAndTransfers() {
+        val remoteId = desktopId("editor")
+        val phone = day.copy(networks = 1, traffic = mapOf("editor" to Transfer(24, 5)))
+            .withSessions(listOf(AppSession("editor", start, start + 18 * MINUTE)))
+        val desktop = day.copy(networks = 4, apps = mapOf(remoteId to 7 * MINUTE),
+            traffic = mapOf(remoteId to Transfer(61, 12)))
+        val source = DesktopSource("studio", listOf(desktop), listOf(phone), 0, "Studio laptop")
+        val detail = desktop.withSessions(listOf(AppSession(remoteId, start, start + 9 * MINUTE)))
+        val labels = mapOf("editor" to "Editor", remoteId to "Editor")
+        val timeline = TimelineDetail(day = mergeDesktopDay(detail, phone, true), labels = labels, desktop = detail)
+        val range = ReportRange(day.date, day.date)
+        val localReport = Report(source.appDays("editor", range, timeline))
+        val peerReport = Report(source.appDays(remoteId, range, timeline))
+        assertEquals(listOf("editor" to 18 * MINUTE), localReport.apps)
+        assertEquals(Transfer(24, 5), localReport.bytes)
+        assertEquals(listOf(remoteId to 9 * MINUTE), peerReport.apps)
+        assertEquals(Transfer(61, 12), peerReport.bytes)
+        assertEquals(7 * MINUTE, Report(source.appDays(remoteId, range, null)).total)
+    }
+
     @Test fun summariesAndIncompletePagesNeverInventSessions() = runBlocking {
         val archived = day.copy(detailed = false)
         assertNull(readTimeline(archived) { error("summary should not fetch") }.day?.sessions)

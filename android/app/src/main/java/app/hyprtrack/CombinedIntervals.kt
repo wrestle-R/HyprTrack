@@ -6,6 +6,33 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
+// The two device totals include shared time. A stack must count it only once.
+internal data class DeviceSplit(val phoneOnly: Long, val both: Long, val desktopOnly: Long) {
+    val total get() = phoneOnly + both + desktopOnly
+}
+
+internal fun Overlap.deviceSplit(): DeviceSplit? {
+    val shared = simultaneous ?: return null
+    if (shared !in 0..minOf(phone, desktop)) return null
+    return DeviceSplit(phone - shared, shared, desktop - shared).takeIf { it.total == combined }
+}
+
+// A period total alone cannot validate the segments shown when a bar is selected.
+internal fun Overlap.verifiedSplit(days: Int, series: List<Overlap>?): DeviceSplit? {
+    val period = deviceSplit() ?: return null
+    if (series == null || series.size != (if (days == 1) 24 else days)) return null
+    var phoneOnly = 0L
+    var both = 0L
+    var desktopOnly = 0L
+    for (bin in series) {
+        val split = bin.deviceSplit() ?: return null
+        phoneOnly += split.phoneOnly
+        both += split.both
+        desktopOnly += split.desktopOnly
+    }
+    return period.takeIf { it == DeviceSplit(phoneOnly, both, desktopOnly) }
+}
+
 // Walk forward in real time. A start inside an active span can extend its
 // end, but cannot start a second copy of the same device's time.
 private class ActivityCursor(spans: List<Span>) {

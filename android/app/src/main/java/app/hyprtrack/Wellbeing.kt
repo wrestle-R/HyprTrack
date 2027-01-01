@@ -1,29 +1,26 @@
 package app.hyprtrack
 
-import android.Manifest
-import android.app.NotificationManager
-import android.content.Intent
-import android.os.Build
-import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -38,13 +35,24 @@ import java.util.Locale
 
 @Composable private fun NumberField(value: String, label: String, max: Int, onValue: (String) -> Unit) {
     val invalid = value.toIntOrNull() !in 1..max
-    OutlinedTextField(value, { text ->
-        if (text.length <= max.toString().length && text.all(Char::isDigit)) onValue(text)
-    }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(label) },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(16.dp),
-        isError = value.isNotEmpty() && invalid, supportingText = if (invalid) {{ Text("Choose 1 to $max minutes") }} else null)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val separate = maxWidth < 210.dp * LocalDensity.current.fontScale
+        Column {
+            if (separate) {
+                Note(label, Modifier.clearAndSetSemantics {})
+                Gap(4)
+            }
+            OutlinedTextField(value, { text ->
+                if (text.length <= max.toString().length && text.all(Char::isDigit)) onValue(text)
+            }, Modifier.fillMaxWidth().semantics { if (separate) contentDescription = label },
+                singleLine = true, label = if (separate) null else {{ Text(label) }},
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(16.dp),
+                isError = value.isNotEmpty() && invalid, supportingText = if (invalid) {{ Text("Choose 1 to $max minutes") }} else null)
+        }
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable fun LimitDialog(s: State, id: String, close: () -> Unit) {
     val ctx = LocalContext.current
     val app = ctx.tracker
@@ -59,9 +67,10 @@ import java.util.Locale
         if (goal) app.setAppGoal(id, minutes) else app.setLimit(id, minutes)
         close()
     }
-    AlertDialog(onDismissRequest = close, title = { Title(s.label(id), 22) }, text = {
+    AlertDialog(onDismissRequest = close, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Note(id)
+            Title(s.label(id), 22, modifier = Modifier.semantics { heading() })
+            if (s.label(id) != id) Note(id)
             Gap(16)
             Row {
                 Metric("Today", duration(s.current.apps[id] ?: 0L), Modifier.weight(1f))
@@ -71,7 +80,7 @@ import java.util.Locale
             Gap()
             if (excluded) Note("This app is unavailable for reminders.")
             else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(!goal, { goal = false }, { Text("Limit") })
                     FilterChip(goal, { goal = true }, { Text("Goal") })
                 }
@@ -103,17 +112,15 @@ import java.util.Locale
             .sortedBy { s.label(it).lowercase() }
     }
     AlertDialog(onDismissRequest = close, title = { Title("Choose an app", 22) }, text = {
-        Column {
-            SettingsSearch("Search apps", query) { query = it }
-            val matches = options.filter { s.label(it).contains(query.trim(), true) || it.contains(query.trim(), true) }
-            if (matches.isEmpty()) Note("No matching apps")
-            LazyColumn(Modifier.heightIn(max = 345.dp)) {
-                items(matches, key = { it }) { id ->
-                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { choose(id) }.padding(vertical = 9.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Badge(id, s.label(id))
-                        Text(s.label(id))
-                    }
+        val matches = options.filter { s.label(it).contains(query.trim(), true) || it.contains(query.trim(), true) }
+        LazyColumn(Modifier.heightIn(max = 410.dp)) {
+            item { SettingsSearch("Search apps", query) { query = it } }
+            if (matches.isEmpty()) item { Note("No matching apps") }
+            items(matches, key = { it }) { id ->
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { choose(id) }.padding(vertical = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Badge(id, s.label(id))
+                    Text(s.label(id))
                 }
             }
         }
@@ -121,40 +128,20 @@ import java.util.Locale
 }
 
 @Composable fun AlertOptions() {
-    val ctx = LocalContext.current
-    val app = ctx.tracker
-    var denied by rememberSaveable { mutableStateOf(false) }
-    var result by remember { mutableIntStateOf(0) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        denied = !ok
-        result++
-        app.refreshWellbeing()
-    }
-    val focus = app.prefs.getBoolean("focusEnabled", false)
-    val enabled = remember(resumeVersion(), result, focus) {
-        val manager = app.getSystemService(NotificationManager::class.java)
-        fun muted(id: String) = manager.getNotificationChannel(id)?.importance == NotificationManager.IMPORTANCE_NONE
-        app.notificationsEnabled() && !muted("limits") && (!focus || !muted("sessions"))
-    }
-    if (!enabled) {
-        Gap(6)
-        Note(if (focus) "Enable notifications for reminders and the end of a session or break."
-            else "Enable notifications to receive reminders.")
-        val ask = Build.VERSION.SDK_INT >= 33 && !denied && !app.notificationsEnabled()
-        TextButton(onClick = {
-            if (Build.VERSION.SDK_INT >= 33 && ask) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            else ctx.launchSafely(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
-        }) { Text(if (ask) "Allow notifications" else "Notification settings") }
-    }
+    NotificationPermission(showOnlyProblems = true)
 }
 
-@Composable private fun AppTargets(s: State, edit: (String) -> Unit) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun AppTargets(s: State, edit: (String) -> Unit, showReminderSettings: Boolean = true) {
     val ctx = LocalContext.current
     val app = ctx.tracker
     var picker by rememberSaveable { mutableStateOf(false) }
     val goals = remember(prefVersion()) { app.appGoals() }
     Panel {
-        Header("Daily limits", "Add limit") { picker = true }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Title("Daily limits", 20, modifier = Modifier.alignByBaseline().semantics { heading() })
+            TextButton(onClick = { picker = true }, modifier = Modifier.alignByBaseline()) { Text("Add limit") }
+        }
         val ids = (s.limits.keys + goals.keys).minus(s.excluded).sortedBy { s.label(it) }
         if (ids.isEmpty()) Note("Choose an app, then set a daily limit or a goal for time you want to spend there.")
         for (id in ids) {
@@ -169,50 +156,64 @@ import java.util.Locale
         }
         Gap()
         if (!s.allowed) {
-            Note("Limits and goals need Usage Access to count time.")
-            TextButton(onClick = { ctx.askUsage() }) { Text("Allow Usage Access") }
+            UsagePermission(s)
+            Gap(8)
         }
-        Note("Each target sends one reminder a day. Apps stay available. HyprTrack checks on open and about every 15 minutes in the background. Android can delay reminders.")
-        AlertOptions()
+        Note("Each target can send one reminder a day. Apps stay available. HyprTrack checks on open and about every 15 minutes in the background. Android can delay reminders.")
+        if (showReminderSettings) AlertOptions()
     }
     if (picker) AppPicker(s, { picker = false }) { picker = false; edit(it) }
 }
 
 @Composable fun LimitsPage(s: State, edit: (String) -> Unit) {
-    val app = LocalContext.current.tracker
+    val context = LocalContext.current
+    val app = context.tracker
     prefVersion()
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         AppTargets(s, edit)
         Panel {
             Header("Phone goals")
             GoalSettings()
-            val minutes = app.prefs.getInt("goalMinutes", 0)
-            if (s.allowed && minutes > 0 && s.current.hasUsageReading) {
-                Gap(6)
-                Note("Today · ${duration(s.current.total)} of ${duration(minutes * MINUTE)}")
-                Gap(6)
-                Meter(s.current.total.toFloat() / (minutes * MINUTE))
-            }
-            Gap(6)
-            AddWidgetButton(WidgetKind.Goal)
-            val mb = app.prefs.getInt("dataGoalMB", 0)
-            if (mb > 0) {
-                Gap()
-                val cycle = ReportRange.cycle(s.today, app.prefs.getInt("billingDay", 1))
-                val days = s.days.filter { it.date in cycle.from..cycle.through && it.mobile != null }
-                if (s.allowed && days.isNotEmpty()) {
-                    val bytes = days.sumOf { day -> day.mobile.orEmpty().values.sumOf { it.total } }
-                    Note("Mobile · ${formatBytes(bytes)} of ${formatBytes(mb * 1_000_000L)}")
-                    Gap(6)
-                    Meter(bytes.toFloat() / (mb * 1_000_000L))
-                    Gap(6)
-                    if (days.size < cycle.count) Note("Recorded on ${days.size} of ${cycle.count} days this cycle.")
-                } else Note("No mobile data recorded this cycle.")
-                Note("Get warnings at 80% and 100% of your mobile goal. Your carrier may count data differently.")
-            }
+            GoalProgress(s, app.prefs.getInt("goalMinutes", 0), app.prefs.getInt("dataGoalMB", 0),
+                app.prefs.getInt("billingDay", 1))
         }
         BedtimePanel(s)
         NotificationFrequency(s)
+    }
+}
+
+@Composable internal fun GoalProgress(s: State, minutes: Int, mb: Int, billingDay: Int) {
+    val context = LocalContext.current
+    if (minutes > 0) {
+        Gap(6)
+        if (s.allowed && s.current.hasUsageReading) {
+            Note("Today · ${duration(s.current.total)} of ${duration(minutes * MINUTE)}")
+            Gap(6)
+            Meter(s.current.total.toFloat() / (minutes * MINUTE))
+        } else Note(if (s.allowed) "No screen time recorded today." else "Screen time needs Usage Access.")
+    }
+    if (mb > 0) {
+        Gap()
+        val cycle = ReportRange.cycle(s.today, billingDay)
+        val days = s.days.filter { it.date in cycle.from..cycle.through && it.mobile != null }
+        if (s.allowed && days.isNotEmpty()) {
+            val bytes = days.sumOf { day -> day.mobile.orEmpty().values.sumOf { it.total } }
+            Note("Mobile · ${formatBytes(bytes)} of ${formatBytes(mb * 1_000_000L)}")
+            Gap(6)
+            Meter(bytes.toFloat() / (mb * 1_000_000L))
+            Gap(6)
+            if (days.size < cycle.count) Note("Recorded on ${days.size} of ${cycle.count} days this cycle.")
+        } else Note(if (s.allowed) "No mobile data recorded this cycle." else "Mobile data needs Usage Access.")
+        Gap(6)
+        Note("Get warnings at 80% and 100% of your mobile goal. Your carrier may count data differently.")
+    }
+    Gap(14)
+    FilledTonalButton(onClick = { context.openWidgetEditor(WidgetKind.Goal) },
+        modifier = Modifier.testTag("widget-add-Goal"),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+        Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Add screen time goal widget")
     }
 }
 
@@ -270,11 +271,8 @@ private fun Tracker.setTime(key: String, minutes: Int) {
                 val longest = recorded.maxOf { it.used ?: 0L }.coerceAtLeast(1L)
                 for (night in nights) {
                     Gap(8)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Note(night.date.shortName(), Modifier.weight(1f))
-                        val time = night.used?.let { duration(it) } ?: "No record"
-                        Text(if (night.used != null && night.partial) "$time · Partial" else time, color = ink)
-                    }
+                    val time = night.used?.let { duration(it) } ?: "No record"
+                    HistoryLabel(night.date.shortName(), if (night.used != null && night.partial) "$time · Partial" else time)
                     night.used?.let {
                         Gap(4)
                         Meter(it.toFloat() / longest)
@@ -287,6 +285,7 @@ private fun Tracker.setTime(key: String, minutes: Int) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable fun FocusPage(s: State, wide: Boolean, edit: (String) -> Unit) {
     if (!s.focusEnabled) return
     val app = LocalContext.current.tracker
@@ -307,32 +306,37 @@ private fun Tracker.setTime(key: String, minutes: Int) {
                 else -> "Focus session"
             })
             Gap(8)
-            TimerDial(app, timer, breakEnd, mins)
-            Gap(14)
+            key(timer?.started, breakEnd) { TimerDial(app, timer, breakEnd, mins) }
+            Gap(8)
             when {
                 onBreak -> {
+                    OutlinedButton(onClick = { app.clearBreak(); app.refreshWellbeing() },
+                        modifier = Modifier.fillMaxWidth()) { Text("Skip break") }
+                    Gap(8)
                     Note("The next session starts when you choose. Breaks don't count toward focus time.")
-                    TextButton(onClick = { app.clearBreak(); app.refreshWellbeing() }) { Text("Skip break") }
                 }
-                timer != null -> Button(onClick = { cancel = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("End session")
+                timer != null -> {
+                    Note("Session length · ${focusMinutes(timer.duration / MINUTE)}")
+                    Gap(8)
+                    Button(onClick = { cancel = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("End session")
+                    }
                 }
                 else -> {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (p in listOf(15, 25, 50)) {
-                            FilterChip(mins == p, { input = p.toString() }, { Text("$p min") })
-                        }
-                    }
-                    Gap(5)
                     NumberField(input, "Session length in minutes", 180) { input = it }
-                    Gap(14)
+                    Gap(10)
                     Button(onClick = {
                         val minutes = input.toInt()
                         app.prefs.edit().putInt("focusMinutes", minutes).apply()
                         app.startFocus(minutes)
                     }, enabled = mins in 1..180, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
                         Text("Start focus")
+                    }
+                    Gap(4)
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (p in listOf(15, 25, 50)) {
+                            FilterChip(mins == p, { input = p.toString() }, { Text("$p min") })
+                        }
                     }
                 }
             }
@@ -354,7 +358,10 @@ private fun Tracker.setTime(key: String, minutes: Int) {
                 BreakLength("Long break", "longBreak", 15)
                 if (onBreak) Note("Changes apply to the next break.")
             }
-            HorizontalDivider(color = divider)
+        }
+        Gap(14)
+        Panel {
+            Header("Schedule")
             val time = app.prefs.getInt(FOCUS_AT, -1)
             SettingSwitch("Daily reminder", "Get a reminder to start a session.", time >= 0) {
                 app.setTime(FOCUS_AT, if (it) 9 * 60 else -1)
@@ -371,10 +378,10 @@ private fun Tracker.setTime(key: String, minutes: Int) {
     }, {
         FocusHistory(s)
         Gap(14)
-        AppTargets(s, edit)
+        AppTargets(s, edit, showReminderSettings = false)
     })
     if (cancel && timer != null) {
-        Confirmation("End this session?", "Only completed sessions count toward your focus time.",
+        HistoryConfirmation("End this session?", "Only completed sessions count toward your focus time.",
             "End session", { cancel = false }) { app.cancelFocus() }
     }
 }
@@ -400,19 +407,30 @@ private fun Tracker.setTime(key: String, minutes: Int) {
         }
     }
     val seconds = if (running) (left + 999) / 1000 else (minutes ?: 0).coerceIn(0, 180) * 60L
-    val expandedText = LocalDensity.current.fontScale > 1.3f
-    Box(Modifier.fillMaxWidth().heightIn(min = if (expandedText) 112.dp else 210.dp), contentAlignment = Alignment.Center) {
-        val fraction = if (!running) 1f else (left.toFloat() / span.coerceAtLeast(1)).coerceIn(0f, 1f)
-        if (!expandedText) {
-            CircularProgressIndicator(progress = { fraction }, modifier = Modifier.size(196.dp), color = accent,
-                strokeWidth = 8.dp, trackColor = divider, strokeCap = StrokeCap.Round)
+    val scale = LocalDensity.current.fontScale
+    val short = LocalConfiguration.current.screenHeightDp < 720 * scale
+    val diameter = if (short) 136.dp else 196.dp
+    val fraction = if (!running) 1f else (left.toFloat() / span.coerceAtLeast(1)).coerceIn(0f, 1f)
+    BoxWithConstraints(Modifier.fillMaxWidth().clearAndSetSemantics {
+        contentDescription = focusTimeDescription(seconds, running)
+    }, contentAlignment = Alignment.Center) {
+        val ring = scale <= 1.3f && maxWidth >= diameter
+        if (ring) {
+            CircularProgressIndicator(progress = { fraction }, modifier = Modifier.size(diameter), color = accent,
+                strokeWidth = if (short) 6.dp else 8.dp, trackColor = divider, strokeCap = StrokeCap.Round)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            val size = if (expandedText) 28 else if (seconds >= 6000) 33 else 38
+            val size = when {
+                !ring -> 28
+                short && seconds >= 6000 -> 25
+                short -> 29
+                seconds >= 6000 -> 33
+                else -> 38
+            }
             Title(String.format(Locale.getDefault(), "%02d:%02d", seconds / 60, seconds % 60), size)
             Note(if (running) "Remaining" else "Minutes")
-            if (expandedText) {
-                Gap()
+            if (!ring) {
+                Gap(8)
                 Meter(fraction)
             }
         }
@@ -427,7 +445,9 @@ private fun Tracker.setTime(key: String, minutes: Int) {
     if (editing) {
         var input by rememberSaveable { mutableStateOf(minutes.toString()) }
         AlertDialog(onDismissRequest = { editing = false }, title = { Title(label, 22) }, text = {
-            NumberField(input, "Minutes", 60) { input = it }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                NumberField(input, "Minutes", 60) { input = it }
+            }
         }, confirmButton = {
             Button(enabled = input.toIntOrNull() in 1..60, onClick = {
                 app.prefs.edit().putInt(key, input.toInt()).apply()
@@ -437,6 +457,16 @@ private fun Tracker.setTime(key: String, minutes: Int) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun HistoryLabel(date: String, value: String) {
+    FlowRow(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.SpaceBetween) {
+        Note(date, Modifier.alignByBaseline().padding(end = 8.dp))
+        Text(value, Modifier.alignByBaseline(), color = ink)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun FocusHistory(s: State) {
     val app = LocalContext.current.tracker
     val current = YearMonth.from(s.today)
@@ -457,10 +487,11 @@ private fun Tracker.setTime(key: String, minutes: Int) {
     }
     Panel {
         Header("Focus history")
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { offset++ }, enabled = month.year > 1970 || month.monthValue > 1) { Text("Earlier") }
-            Text(month.format(DateTimeFormatter.ofPattern("MMM yyyy")), color = ink)
-            TextButton(onClick = { offset-- }, enabled = offset > 0) { Text("Later") }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton(onClick = { offset++ }, enabled = month.year > 1970 || month.monthValue > 1,
+                modifier = Modifier.alignByBaseline()) { Text("Earlier") }
+            Text(month.format(DateTimeFormatter.ofPattern("MMM yyyy")), Modifier.alignByBaseline(), color = ink)
+            TextButton(onClick = { offset-- }, enabled = offset > 0, modifier = Modifier.alignByBaseline()) { Text("Later") }
         }
         val days = if (month == current) s.days.filter { YearMonth.from(it.date) == current } else older
         when {
@@ -476,10 +507,7 @@ private fun Tracker.setTime(key: String, minutes: Int) {
                     Note("Completed in ${month.format(DateTimeFormatter.ofPattern("MMMM"))}")
                     for (day in if (expanded) records else records.take(7)) {
                         Gap()
-                        Row {
-                            Note(day.date.shortName(), Modifier.weight(1f))
-                            Text(duration(day.focusMs), color = ink)
-                        }
+                        HistoryLabel(day.date.shortName(), duration(day.focusMs))
                         Gap(5)
                         Meter(day.focusMs.toFloat() / peak)
                     }

@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -13,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -20,8 +23,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected as tabSelected
+import androidx.compose.ui.semantics.selected as isSelected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,7 +50,10 @@ import androidx.compose.ui.unit.*
         val labelSize = if (compact) 12.sp else 14.sp
 
         @Composable fun tab(label: String, active: Boolean, id: Int, combined: Boolean, width: Modifier) {
-            ReportTab(label, active, compact, width) { choose(id, combined) }
+            // Keep the complete device label available even when two visible lines end in an ellipsis.
+            val target = if (id >= 0 && (!combined || names.size > 1))
+                width.semantics { contentDescription = label } else width
+            ReportTab(label, active, compact, target) { choose(id, combined) }
         }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(3.dp).selectableGroup()) {
@@ -57,15 +65,19 @@ import androidx.compose.ui.unit.*
                     return
                 }
                 val active = !phone && !both && index != null
+                val label = if (index == null) "Choose desktop" else labels[index]
                 Box(width) {
                     TextButton(onClick = { menu = true },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { tabSelected = active },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                            isSelected = active
+                            contentDescription = label
+                        },
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
                         colors = ButtonDefaults.textButtonColors(
                             containerColor = if (active) sheet else Color.Transparent,
                             contentColor = if (active) accent else hint
                         ), shape = RoundedCornerShape(10.dp)) {
-                        Text(if (index == null) "Choose desktop" else labels[index], Modifier.fillMaxWidth(), maxLines = 2,
+                        Text(label, Modifier.fillMaxWidth(), maxLines = 2,
                             fontSize = labelSize, lineHeight = if (compact) 15.sp else 18.sp,
                             textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                     }
@@ -73,7 +85,10 @@ import androidx.compose.ui.unit.*
                         labels.forEachIndexed { id, name ->
                             DropdownMenuItem(
                                 text = { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                                modifier = Modifier.semantics { tabSelected = id == index },
+                                modifier = Modifier.semantics {
+                                    isSelected = id == index
+                                    contentDescription = name
+                                },
                                 onClick = { menu = false; choose(id, false) }
                             )
                         }
@@ -96,7 +111,12 @@ import androidx.compose.ui.unit.*
     }
 }
 
-private data class Point(val label: String, val tick: String, val amount: Overlap)
+private class Point(val label: String, val tick: String, amount: Overlap) {
+    val split = requireNotNull(amount.deviceSplit())
+}
+
+private fun DeviceSplit.description() =
+    "${duration(phoneOnly)} phone only, ${duration(both)} both, ${duration(desktopOnly)} desktop only"
 
 private fun points(range: ReportRange, series: List<Overlap>): List<Point> {
     if (range.count == 1) return series.mapIndexed { h, a -> Point(hourWindow(h), hour(h), a) }
@@ -152,21 +172,19 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
 }
 
 @Composable private fun PairSummary(
-    range: ReportRange, overlap: Overlap, phone: Report, desktop: Report,
+    range: ReportRange, split: DeviceSplit?, phone: Report, desktop: Report,
     alongside: List<Overlap>? = null, modifier: Modifier = Modifier
 ) {
     val palette = deviceColors()
-    val shared = overlap.simultaneous
-    val total = overlap.combined
-    val exact = shared != null && total != null
     Panel(modifier) {
-        Note(if (exact) "Combined screen time" else "Screen time by device")
+        Note(if (split != null) "Combined screen time" else "Screen time by device")
         Gap(4)
-        if (shared != null && total != null) {
+        if (split != null) {
+            val total = split.total
             Title(duration(total), if (total >= 1000 * 60 * MINUTE) 36 else 42, modifier = Modifier.testTag("combined-total"))
             Gap(4)
             Note(when {
-                shared > 0L -> "${duration(shared)} shared, counted\u00a0once."
+                split.both > 0L -> "Both device totals include ${duration(split.both)} of shared time. Combined counts it once."
                 total > 0L -> "No time on both screens at once."
                 else -> "Neither device recorded screen time."
             })
@@ -177,27 +195,36 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
                 "Both devices need a reading for these dates. Try a different range."
                 else "Only separate totals are reliable. Check both clocks or try a shorter range with session details.")
         }
-        if (shared != null && total != null && total > 0) {
+        if (split != null && split.total > 0) {
             Gap(14)
-            Canvas(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))) {
-                val first = size.width * fraction(overlap.phone - shared, total)
-                val last = size.width * fraction(overlap.phone, total)
+            Canvas(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
+                .semantics { contentDescription = split.description() }) {
+                val first = size.width * fraction(split.phoneOnly, split.total)
+                val last = size.width * fraction(split.phoneOnly + split.both, split.total)
                 drawRect(palette.phone, size = Size(first, size.height))
                 drawRect(palette.both, Offset(first, 0f), Size(last-first, size.height))
                 drawRect(palette.desktop, Offset(last, 0f), Size(size.width-last, size.height))
             }
             Gap(14)
         } else Rule()
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            DeviceTotal(true, phone, range.count, palette.phone, Modifier.weight(1f))
-            VerticalDivider(color = divider)
-            DeviceTotal(false, desktop, range.count, palette.desktop, Modifier.weight(1f))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val scale = LocalDensity.current.fontScale
+            if (maxWidth < 232.dp * scale) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    DeviceTotal(true, phone, range.count, palette.phone, Modifier.fillMaxWidth())
+                    DeviceTotal(false, desktop, range.count, palette.desktop, Modifier.fillMaxWidth())
+                }
+            } else Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                DeviceTotal(true, phone, range.count, palette.phone, Modifier.weight(1f))
+                VerticalDivider(color = divider)
+                DeviceTotal(false, desktop, range.count, palette.desktop, Modifier.weight(1f))
+            }
         }
-        if (range.count > 1 && total != null) {
+        if (range.count > 1 && split != null) {
             Gap(12)
-            Note("${duration(total / range.count)} per day · ${range.label}")
+            Note("${duration(split.total / range.count)} per day · ${range.label}")
         }
-        if (alongside != null && total != null) {
+        if (alongside != null && split != null) {
             Spacer(Modifier.weight(1f))
             Gap(16)
             HorizontalDivider(color = divider)
@@ -232,23 +259,23 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
     }
 }
 
-@Composable private fun TimeBreakdown(range: ReportRange, series: List<Overlap>, total: Overlap) {
+@Composable private fun TimeBreakdown(
+    range: ReportRange, series: List<Overlap>, period: DeviceSplit, cursor: MutableIntState
+) {
     val bins = remember(range,series) { points(range,series) }
     if (bins.isEmpty()) return
-    val peak = bins.indices.maxBy { bins[it].amount.combined ?: 0L }
-    val high = requireNotNull(bins[peak].amount.combined).coerceAtLeast(1L)
-    var selection by remember(range) { mutableIntStateOf(-1) }
+    val peak = bins.indices.maxBy { bins[it].split.total }
+    val high = bins[peak].split.total.coerceAtLeast(1L)
+    var selection by cursor
     val selected = selection in bins.indices
     val index = if (selected) selection else peak
     val point = bins[index]
-    val focus = point.amount
-    val shared = requireNotNull(focus.simultaneous)
+    val focus = point.split
     val colors = deviceColors()
     val grid = divider
     val marker = ink
     val scale = LocalDensity.current.fontScale
-    val detail = if (selected) focus else total
-    val common = requireNotNull(detail.simultaneous)
+    val detail = if (selected) focus else period
     val title = when {
         range.count == 1 -> "By hour"
         range.count <= 31 -> "By day"
@@ -256,28 +283,44 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
         else -> "By month"
     }
     Panel {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Title(title, 20)
-                if (selected) Note(point.label)
-                else if (total.combined != 0L) Note("Peak · ${point.label}")
+        val interval = when {
+            selected -> point.label
+            period.total > 0L -> "Peak · ${point.label}"
+            else -> null
+        }
+        @Composable fun reset() {
+            TextButton(onClick = { selection = -1 }, modifier = Modifier.testTag("combined-reset")) { Text("Reset") }
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val stack = maxWidth < 236.dp * scale
+            Column {
+                Row(Modifier.fillMaxWidth().heightIn(min = if (stack) 0.dp else 48.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Title(title, 20)
+                        if (!stack && interval != null) Note(interval)
+                    }
+                    if (!stack && selected) reset()
+                    Title(duration(focus.total), 19)
+                }
+                if (stack && interval != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Note(interval, Modifier.weight(1f))
+                    if (selected) reset()
+                }
             }
-            if (selected) {
-                TextButton(onClick = { selection = -1 }, modifier = Modifier.testTag("combined-reset")) { Text("Reset") }
-            }
-            Title(duration(requireNotNull(focus.combined)), 19)
         }
         Gap(12)
-        val summary = "${point.label}, ${duration(requireNotNull(focus.combined))} total, " +
-            "${duration(focus.phone-shared)} phone only, ${duration(shared)} both, ${duration(focus.desktop-shared)} desktop only"
+        val summary = "${point.label}, ${duration(focus.total)} total, ${focus.description()}"
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             // Leave room for all three values when the key stacks vertically.
             val plotHeight = (maxWidth / 2.65f).coerceIn(76.dp, 123.dp)
-            val inline = maxWidth < 284.dp * scale
+            val stacked = maxWidth < 284.dp * scale
+            val inline = stacked && maxWidth >= 196.dp * scale
             val ticks = if (maxWidth < 245.dp * scale || range.count > 1) listOf(0, bins.lastIndex)
                 else listOf(0, 6, 12, 18, 23)
             Column(Modifier.fillMaxWidth()) {
                 Canvas(Modifier.fillMaxWidth().height(plotHeight).testTag("combined-chart")
+                    .semantics { isSelected = selected }
                     .inspect(bins.size, 1, index, "Combined screen time ${title.lowercase()}", summary) { selection = it }) {
                     val step = size.width / bins.size
                     val width = minOf(step * .72f, 34.dp.toPx())
@@ -287,9 +330,8 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
                         drawLine(grid, Offset(0f,y), Offset(size.width,y), 1.dp.toPx())
                     }
                     bins.forEachIndexed { i, bin ->
-                        val a = bin.amount
-                        val both = requireNotNull(a.simultaneous)
-                        val sum = requireNotNull(a.combined)
+                        val split = bin.split
+                        val sum = split.total
                         val center = (i + .5f) * step
                         val left = center - width / 2f
                         val h = if (sum > 0L) maxOf(2.dp.toPx(), maxHeight * (sum.toFloat() / high)) else 0f
@@ -298,7 +340,7 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
                             val radius = CornerRadius(minOf(3.dp.toPx(), width/2f, h/2f))
                             var bottom = size.height
                             for (segment in 0..2) {
-                                val time = when (segment) { 0 -> a.phone-both; 1 -> both; else -> a.desktop-both }
+                                val time = when (segment) { 0 -> split.phoneOnly; 1 -> split.both; else -> split.desktopOnly }
                                 if (time == 0L) continue
                                 val color = when (segment) { 0 -> colors.phone; 1 -> colors.both; else -> colors.desktop }
                                 val top = bottom - h * (time.toFloat() / sum)
@@ -309,8 +351,18 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
                                 bottom = top
                             }
                         }
-                        if (index == i && (selected || sum > 0L))
+                        if (index == i && selected) {
+                            // A pointer also marks empty intervals. The dot is reserved for the automatic peak.
+                            val half = minOf(step * .45f, 5.dp.toPx())
+                            drawPath(Path().apply {
+                                moveTo(center - half, y - 10.dp.toPx())
+                                lineTo(center + half, y - 10.dp.toPx())
+                                lineTo(center, y - 2.dp.toPx())
+                                close()
+                            }, marker)
+                        } else if (index == i && sum > 0L) {
                             drawCircle(marker, 2.4.dp.toPx(), Offset(center, y - 5.5.dp.toPx()))
+                        }
                     }
                 }
                 Gap(6)
@@ -321,11 +373,11 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
                 Note(if (selected) "Time in this interval" else if (range.count == 1) "Day total" else "Period total")
                 Gap(4)
                 @Composable fun keys(width: Modifier) {
-                    DeviceKey("Phone only", detail.phone - common, colors.phone, width, inline)
-                    DeviceKey("Both", common, colors.both, width, inline)
-                    DeviceKey("Desktop only", detail.desktop - common, colors.desktop, width, inline)
+                    DeviceKey("Phone only", detail.phoneOnly, colors.phone, width, inline)
+                    DeviceKey("Both", detail.both, colors.both, width, inline)
+                    DeviceKey("Desktop only", detail.desktopOnly, colors.desktop, width, inline)
                 }
-                if (inline) Column(verticalArrangement = Arrangement.spacedBy(5.dp)) { keys(Modifier.fillMaxWidth()) }
+                if (stacked) Column(verticalArrangement = Arrangement.spacedBy(5.dp)) { keys(Modifier.fillMaxWidth()) }
                 else Row(Modifier.fillMaxWidth()) { keys(Modifier.weight(1f)) }
             }
         }
@@ -346,7 +398,9 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
         apps.forEachIndexed { index, (id, ms) ->
             key(id) {
                 AppRow(s.label(id), id, duration(ms), fraction(ms,report.total),
-                    modifier = Modifier.testTag("combined-app-$device-$index"), meterColor = color) { inspect(id) }
+                    modifier = Modifier.testTag("combined-app-$device-$index").semantics {
+                        stateDescription = if (phone) "This phone · Read only" else "Desktop · Read only"
+                    }, meterColor = color) { inspect(id) }
             }
         }
     }
@@ -378,11 +432,11 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
 // The chart sets the minimum height on tablets, so scrubbing a bar or
 // increasing the text size never leaves a hole below the adjacent summary.
 @Composable private fun WideOverview(
-    range: ReportRange, overlap: Overlap, phone: Report, desktop: Report, series: List<Overlap>
+    range: ReportRange, split: DeviceSplit, phone: Report, desktop: Report, series: List<Overlap>, selection: MutableIntState
 ) {
     Layout(modifier = Modifier.fillMaxWidth(), content = {
-        TimeBreakdown(range, series, overlap)
-        PairSummary(range, overlap, phone, desktop, series, Modifier.fillMaxHeight())
+        TimeBreakdown(range, series, split, selection)
+        PairSummary(range, split, phone, desktop, series, Modifier.fillMaxHeight())
     }) { children, constraints ->
         val gap = 16.dp.roundToPx()
         val width = constraints.maxWidth - gap
@@ -400,25 +454,31 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
 // the peer's chart, selection and rankings, including when the phone goes idle.
 @Composable internal fun CombinedDashboard(
     s: State, range: ReportRange, source: DesktopSource, overlap: Overlap, series: List<Overlap>?,
-    wide: Boolean, inspect: (String) -> Unit, go: (String) -> Unit
+    wide: Boolean, inspect: (String) -> Unit, go: (String) -> Unit,
+    list: LazyListState = rememberLazyListState(),
+    selection: MutableIntState = remember(range, source.peer, series != null) { mutableIntStateOf(-1) }
 ) {
     val phone = remember(source.phone) { Report(source.phone.orEmpty()) }
     val desktop = remember(source.days) { Report(source.days) }
     val colors = deviceColors()
-    val full = series != null && overlap.combined != null && overlap.simultaneous != null
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp),
+    val split = remember(range, overlap, series, phone.total, desktop.total) {
+        if (overlap.phone == phone.total && overlap.desktop == desktop.total)
+            overlap.verifiedSplit(range.count, series) else null
+    }
+    val full = series != null && split != null
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (wide && full) {
-            item { WideOverview(range, overlap, phone, desktop, series) }
+            item { WideOverview(range, split, phone, desktop, series, selection) }
         } else {
-            item { PairSummary(range, overlap, phone, desktop) }
-            if (full) item { TimeBreakdown(range, series, overlap) }
+            item { PairSummary(range, split, phone, desktop) }
+            if (full) item { TimeBreakdown(range, series, split, selection) }
         }
         item {
             Panel {
                 Header("Top apps", "All apps") { go(APPS) }
                 Gap(7)
-                val shared = overlap.simultaneous
+                val shared = split?.both
                 if (shared != null && shared >= MINUTE && overlap.phone >= 5 * MINUTE) {
                     Note("Your desktop was active during ${percent(shared, overlap.phone)} of your phone time.")
                     Gap(14)

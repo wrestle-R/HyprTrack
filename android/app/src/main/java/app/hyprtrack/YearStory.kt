@@ -177,6 +177,8 @@ internal class YearStory(
         else -> pickupDays.map { StoryDay(it.date, requireNotNull(it.pickups).toLong()) }
     }
     val span = span(records)
+    val calendarLabel = (if (active.isNotEmpty()) "active" else "recorded") +
+        (if (records.size == 1) " day" else " days")
     fun formatChartValue(value: Long) = when {
         active.isNotEmpty() || focusDays.isNotEmpty() -> duration(value)
         hasTraffic -> formatBytes(value)
@@ -319,6 +321,7 @@ internal class YearStory(
         Chapter.TICKET -> "HyprTrack Wrapped $year. $source. $span. ${headline.first} ${headline.second}. " +
             summary.joinToString(". ") { (key,value) -> "$key, $value" }
         Chapter.POSTER -> "HyprTrack Wrapped $year. $source. $span. ${headline.first} ${headline.second}. " +
+            "${records.size} $calendarLabel. " +
             (listOf(spotlight(hideApps)) + metrics).joinToString(". ") { "${it.name}, ${it.value}, ${it.detail}" } +
             if (overlap != null && active.isNotEmpty()) ". The chart shows $chartLabel." else ""
     }

@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -48,7 +49,7 @@ private val widgetThemes = buildMap {
 }
 private val widgetStyles = mapOf("detailed" to "Detailed", "simple" to "Simple")
 private val WidgetLook.style get() = if (plain) "simple" else "detailed"
-private data class WidgetCopy(val id: Int, val look: WidgetLook?)
+private data class WidgetCopy(val id: Int, val look: WidgetLook?, val size: DpSize? = null)
 
 @Composable internal fun AddWidgetButton(kind: WidgetKind) {
     val context = LocalContext.current
@@ -79,7 +80,7 @@ private data class WidgetCopy(val id: Int, val look: WidgetLook?)
             kinds.associateWith { kind ->
                 manager.getAppWidgetIds(kind.component(context)).sorted().mapNotNull { id ->
                     try {
-                        WidgetCopy(id, context.widgetLook(id))
+                        WidgetCopy(id, context.widgetLook(id), context.placementSize(id))
                     } catch (_: IllegalArgumentException) {
                         null // The launcher removed this copy while Glance was loading it.
                     } catch (_: IOException) {
@@ -120,13 +121,18 @@ private data class WidgetCopy(val id: Int, val look: WidgetLook?)
         AddWidgetButton(kind)
     }
     Gap(6)
-    WidgetStage(kind, WidgetLook(), kind.defaultPreview.bounds, Modifier.height(180.dp))
-    copies.forEachIndexed { index, (id, look) ->
+    WidgetStage(kind, WidgetLook(), kind.defaultPreview.bounds, Modifier.height(180.dp).testTag("widget-gallery-${kind.name}"))
+    copies.forEachIndexed { index, (id, look, bounds) ->
         val name = if (copies.size == 1) "Edit widget" else "Edit copy ${index + 1}"
         Row(Modifier.fillMaxWidth().testTag("widget-edit-$id").heightIn(min = 56.dp)
             .clickable(role = Role.Button, onClickLabel = "Edit ${kind.label} widget") { edit(id) }
             .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (look != null) {
+                WidgetStage(kind, look, bounds ?: kind.defaultPreview.bounds,
+                    Modifier.size(76.dp, 62.dp).testTag("widget-copy-$id").clearAndSetSemantics {},
+                    placement = id, compact = true)
+            }
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.titleMedium)
                 Note(if (look == null) "Appearance unavailable" else
@@ -138,19 +144,23 @@ private data class WidgetCopy(val id: Int, val look: WidgetLook?)
 }
 
 // A two-tone backdrop makes changes to the widget's background opacity visible.
-@Composable private fun WidgetStage(kind: WidgetKind, look: WidgetLook, bounds: DpSize, modifier: Modifier) {
+@Composable private fun WidgetStage(
+    kind: WidgetKind, look: WidgetLook, bounds: DpSize, modifier: Modifier,
+    placement: Int = AppWidgetManager.INVALID_APPWIDGET_ID, compact: Boolean = false, enlarge: Boolean = false
+) {
     val palette = MaterialTheme.colorScheme
     val backdrop = palette.surfaceContainerHigh
     val warm = lerp(backdrop, palette.primary, .22f)
     val cool = lerp(backdrop, palette.secondary, .24f)
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).drawBehind {
+    val zoom = if (enlarge) 1.75f else 1f
+    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(if (compact) 10.dp else 20.dp)).drawBehind {
         drawRect(backdrop)
         drawCircle(warm, size.width * .55f, Offset(size.width * .12f, size.height * 1.2f))
         drawCircle(cool, size.width * .46f, Offset(size.width, 0f))
-    }.padding(14.dp), contentAlignment = Alignment.Center) {
+    }.padding(if (compact) 5.dp else 14.dp), contentAlignment = Alignment.Center) {
         WidgetPreview(kind, look, bounds.width.value.roundToInt(), bounds.height.value.roundToInt(),
-            Modifier.sizeIn(maxWidth = bounds.width, maxHeight = bounds.height)
-                .aspectRatio(bounds.width / bounds.height))
+            Modifier.sizeIn(maxWidth = bounds.width * zoom, maxHeight = bounds.height * zoom)
+                .aspectRatio(bounds.width / bounds.height), placement)
     }
 }
 
@@ -168,9 +178,10 @@ private val lookSaver = Saver<WidgetLook, String>(save = { it.encoded() }, resto
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun WidgetEditor(
     kind: WidgetKind, initial: WidgetLook, editing: Boolean, saving: Boolean, error: String?,
-    onCancel: () -> Unit, onSave: (WidgetLook) -> Unit, actualSize: DpSize? = null
+    onCancel: () -> Unit, onSave: (WidgetLook) -> Unit, actualSize: DpSize? = null,
+    placement: Int = AppWidgetManager.INVALID_APPWIDGET_ID
 ) {
-    var look by rememberSaveable(kind, initial, stateSaver = lookSaver) {
+    var look by rememberSaveable(kind, placement, initial, stateSaver = lookSaver) {
         mutableStateOf(if (initial.theme in widgetThemes) initial else initial.copy(theme = "app"))
     }
     val current = actualSize?.takeIf {
@@ -178,25 +189,30 @@ private val lookSaver = Saver<WidgetLook, String>(save = { it.encoded() }, resto
             it.width.value in 1f..Float.MAX_VALUE && it.height.value in 1f..Float.MAX_VALUE
     }
     // A null preset shows the launcher's bounds, which need not match any standard grid.
-    var preset by rememberSaveable(kind) { mutableStateOf<PreviewSize?>(null) }
+    var preset by rememberSaveable(kind, placement) { mutableStateOf<PreviewSize?>(null) }
     val size = if (current == null) preset ?: kind.defaultPreview else preset
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 18.dp), contentAlignment = Alignment.TopCenter) {
         val split = maxWidth >= 640.dp || (maxWidth > maxHeight && maxWidth >= 536.dp)
-        val keepPreview = !split && maxWidth >= 256.dp && maxHeight >= 560.dp * maxOf(1f, LocalDensity.current.fontScale)
+        val keepPreview = !split && maxWidth >= 292.dp && maxHeight >= 636.dp * maxOf(1f, LocalDensity.current.fontScale)
         val previewHeight = (if (split) maxHeight - 132.dp else maxHeight * .31f).coerceIn(180.dp, 246.dp)
         val preview: @Composable () -> Unit = {
             Gap(14)
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Title("${kind.label} widget", 23, modifier = Modifier.align(Alignment.CenterVertically)
-                    .padding(end = 12.dp).semantics { heading() })
-                Text(if (size == null) "Current size" else "${size.columns} × ${size.rows}",
-                    modifier = Modifier.align(Alignment.CenterVertically), color = hint,
-                    style = MaterialTheme.typography.labelLarge)
-            }
+            Title("${kind.label} widget", 23, modifier = Modifier.semantics { heading() })
             Gap(14)
             WidgetStage(kind, look, size?.bounds ?: requireNotNull(current),
-                Modifier.height(previewHeight).testTag("widget-preview"))
+                Modifier.height(previewHeight).testTag("widget-preview"), placement, enlarge = size == PreviewSize.Small)
             Gap(8)
+            val dimensions = if (size == null) "Current size" else "${size.columns} × ${size.rows}"
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Preview · $dimensions", modifier = Modifier.padding(end = 8.dp)
+                    .testTag("widget-preview-size").semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        contentDescription = if (size == null) "Preview, current size"
+                            else "Preview, ${size.columns} by ${size.rows} cells"
+                    }, color = ink, style = MaterialTheme.typography.labelLarge)
+                Note("Resize on home screen")
+            }
+            Gap(4)
             PreviewSizes(size, current != null) { preset = it }
         }
         val controls: @Composable (Modifier) -> Unit = { modifier ->
@@ -276,6 +292,7 @@ private val lookSaver = Saver<WidgetLook, String>(save = { it.encoded() }, resto
                 modifier = Modifier.testTag("widget-theme-$key").semantics {
                     role = Role.RadioButton
                     selected = active
+                    if (key == "app") stateDescription = "Follows the app theme"
                 },
                 border = if (active) null else BorderStroke(1.dp, divider),
                 leadingIcon = { ThemeSwatch(key, active) })
@@ -305,7 +322,8 @@ private val lookSaver = Saver<WidgetLook, String>(save = { it.encoded() }, resto
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun StyleChoices(selected: String, enabled: Boolean, choose: (String) -> Unit) {
     FlowRow(Modifier.fillMaxWidth().selectableGroup().alpha(if (enabled) 1f else .38f)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)).padding(4.dp)) {
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)).padding(4.dp),
+        maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.3f) 1 else 2) {
         for ((key, label) in widgetStyles) {
             val active = key == selected
             val color = if (active) accent else hint
@@ -348,22 +366,36 @@ private val lookSaver = Saver<WidgetLook, String>(save = { it.encoded() }, resto
     val night = isSystemInDarkTheme()
     val colors = if (key == "app") MaterialTheme.colorScheme else
         remember(context, key, night, LocalConfiguration.current) { hyprScheme(context, key, night) }
-    Box(Modifier.size(20.dp).background(colors.surface, CircleShape).border(1.dp, divider, CircleShape),
-        contentAlignment = Alignment.Center) {
-        if (selected) Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = colors.onSurface)
-        else Box(Modifier.size(9.dp).background(colors.primary, CircleShape))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (key == "app") {
+            // Linked rings mean the widget follows the app, even when both swatches are light.
+            val strokeColor = LocalContentColor.current
+            Canvas(Modifier.size(20.dp)) {
+                val ring = Stroke(1.7.dp.toPx())
+                drawCircle(strokeColor, size.width * .27f, Offset(size.width * .33f, center.y), style = ring)
+                drawCircle(strokeColor, size.width * .27f, Offset(size.width * .67f, center.y), style = ring)
+            }
+            if (selected) Icon(Icons.Default.Check, null, Modifier.size(16.dp))
+        } else Box(Modifier.size(20.dp).background(colors.surface, CircleShape).border(1.dp, divider, CircleShape),
+            contentAlignment = Alignment.Center) {
+            if (selected) Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = colors.onSurface)
+            else Box(Modifier.size(9.dp).background(colors.primary, CircleShape))
+        }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun EditorActions(editing: Boolean, saving: Boolean, cancel: () -> Unit, save: () -> Unit) {
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)) {
-        TextButton(cancel, Modifier.testTag("widget-cancel"), enabled = !saving) { Text("Cancel") }
-        Button(save, Modifier.testTag("widget-save"), enabled = !saving) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically) {
+        val padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+        TextButton(cancel, Modifier.testTag("widget-cancel").weight(1f, fill = false), enabled = !saving,
+            contentPadding = padding) { Text("Cancel") }
+        Button(save, Modifier.testTag("widget-save").weight(1f, fill = false), enabled = !saving,
+            contentPadding = padding) {
             Text(when {
                 saving -> "Saving…"
-                editing -> "Save changes"
-                else -> "Add widget"
+                editing -> "Save"
+                else -> "Add"
             })
         }
     }

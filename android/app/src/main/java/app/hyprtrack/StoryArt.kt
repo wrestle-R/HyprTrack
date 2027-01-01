@@ -7,6 +7,9 @@ import android.text.TextUtils
 import androidx.core.graphics.withSave
 import kotlin.math.*
 
+internal const val POSTER_SHORT_SIDE = 1080
+internal const val POSTER_LONG_SIDE = 1600
+
 // Coordinates match the desktop artwork. Use the same paths for the entry,
 // cover and exported poster so there is no second, lower resolution asset.
 internal class StoryArt(context: Context) {
@@ -62,9 +65,10 @@ internal class StoryArt(context: Context) {
     }
 
     // Baselines are optically centered. Bound unusual app labels without
-    // shrinking all the other text on a page.
+    // shrinking all the other text on a page. Return the fitted advance so
+    // adjacent text can follow this exact run, including any canvas scaling.
     private fun Canvas.write(value:String, x:Float, y:Float, size:Float, color:Int,
-                             width:Float=322f, bold:Boolean=true, align:Paint.Align=Paint.Align.CENTER) {
+                             width:Float=322f, bold:Boolean=true, align:Paint.Align=Paint.Align.CENTER): Float {
         paint(color)
         pen.typeface = if (bold) display else body
         pen.textAlign = align
@@ -74,7 +78,7 @@ internal class StoryArt(context: Context) {
         val baseline = -(pen.ascent()+pen.descent())*.5f
         if (measured <= width) {
             drawText(value,x,y+baseline,pen)
-            return
+            return measured
         }
         // Re-measuring at a new font size rounds the advances again. Even a
         // two-pixel difference used to turn a six-digit total into "203,4…".
@@ -91,6 +95,7 @@ internal class StoryArt(context: Context) {
             scale(factor,factor)
             drawText(label,0f,baseline,pen)
         }
+        return factor * if (shorten) pen.measureText(label) else measured
     }
     private fun Canvas.left(value:String,x:Float,y:Float,size:Float,color:Int,width:Float,bold:Boolean=true) =
         write(value,x,y,size,color,width,bold,Paint.Align.LEFT)
@@ -522,7 +527,8 @@ internal class StoryArt(context: Context) {
     // The preview, saved PNG and shared PNG all use the same in-memory print.
     @JvmOverloads
     fun poster(story:YearStory, light:Boolean, landscape:Boolean = false, hideApps:Boolean = false):Bitmap {
-        val image=Bitmap.createBitmap(if (landscape) 1600 else 1080,if (landscape) 1080 else 1600,Bitmap.Config.ARGB_8888)
+        val image=Bitmap.createBitmap(if (landscape) POSTER_LONG_SIDE else POSTER_SHORT_SIDE,
+            if (landscape) POSTER_SHORT_SIDE else POSTER_LONG_SIDE, Bitmap.Config.ARGB_8888)
         val panel=if (light) 0xffe7e4dd.toInt() else 0xff292635.toInt()
         val text=if (light) plum else cream
         val metrics=story.metrics
@@ -558,7 +564,7 @@ internal class StoryArt(context: Context) {
             val second = if (landscape) first else 480f
             val lower = if (landscape) rowY else 960f
             tile(24f,rowY,first,rowH,36f,0xff89e3bb.toInt()) {
-                calendar(story,first)
+                calendar(story,first,landscape)
             }
             fun metric(x:Float,y:Float,w:Float,color:Int,item:StoryMetric,bar:Boolean=false) {
                 tile(x,y,w,rowH,36f,color) {
@@ -581,11 +587,17 @@ internal class StoryArt(context: Context) {
         return image
     }
 
-    private fun Canvas.calendar(story:YearStory,w:Float) {
+    private fun Canvas.calendar(story:YearStory,w:Float,landscape:Boolean) {
         val days = story.records
-        left(days.size.toString(),30f,75f,105f,plum,w*.39f)
-        val kind = if (story.active.isNotEmpty()) "active" else "recorded"
-        left(if (days.size==1) "$kind day" else "$kind days",w*.465f,79f,42f,plum,w*.48f)
+        // Leave room for the longer "recorded days" on a traffic-only print.
+        val maxCount = when {
+            !landscape -> 208f
+            story.active.isEmpty() -> 132f
+            else -> 146f
+        }
+        val advance = left(days.size.toString(),30f,75f,105f,plum,maxCount)
+        val labelX = 30f + advance + if (landscape) 15f else 28f
+        left(story.calendarLabel,labelX,79f,42f,plum,w-labelX-24f)
         if (days.isEmpty()) return
         val stamps=days.associate { it.date to it.total }
         val peak=stamps.values.max().coerceAtLeast(1)

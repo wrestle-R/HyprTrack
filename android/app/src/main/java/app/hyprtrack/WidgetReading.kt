@@ -106,6 +106,11 @@ internal data class WidgetReading(
                 add("Screen time over the last 7 days, $value")
                 add(detail.replace("daily avg", "daily average"))
                 add(footer)
+                if (bins.contains(null)) {
+                    add(bins.lastOrNull()?.let { "Today " + duration(it) } ?: "Today unavailable")
+                    val missing = labels.filterIndexed { i, _ -> bins[i] == null }
+                    add("No reading for " + missing.joinToString(", "))
+                }
             }
             WidgetKind.Pickups -> {
                 add(if (value == "1") "1 pickup today" else "$value pickups today")
@@ -114,11 +119,7 @@ internal data class WidgetReading(
             WidgetKind.Network -> {
                 add("Data used today, $value")
                 add(detail)
-                when (detail) {
-                    "Wi-Fi only" -> add("Mobile unavailable")
-                    "Mobile only" -> add("Wi-Fi unavailable")
-                    else -> add(footer)
-                }
+                add(footer)
                 addAll(labels)
             }
             WidgetKind.Focus -> {
@@ -146,7 +147,7 @@ internal data class WidgetReading(
 internal fun hourLabel(hour: Int): String = java.time.LocalTime.of(hour, 0)
     .format(DateTimeFormatter.ofPattern("h a"))
 
-private fun List<Long?>.peakIndex() = indices.maxByOrNull { this[it] ?: 0L }?.takeIf { (this[it] ?: 0L) > 0 }
+internal fun List<Long?>.peakIndex() = indices.maxByOrNull { this[it] ?: 0L }?.takeIf { (this[it] ?: 0L) > 0 }
 
 private fun List<Long?>.peakNote() = peakIndex()?.let { "Peak " + hourLabel(it) }.orEmpty()
 
@@ -205,7 +206,8 @@ internal fun readWidget(kind: WidgetKind, s: State, settings: WidgetSettings, hi
                 time > 0 && !id.startsWith('#') && !id.startsWith("desktop:") && id !in s.excluded
             }
             val phoneTime = eligible.values.sum()
-            val top = eligible.entries.sortedByDescending { it.value }.take(7).map { (id, time) ->
+            val top = eligible.entries.sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }
+                .thenBy { s.label(it.key) }.thenBy { it.key }).take(7).map { (id, time) ->
                 WidgetApp(id, s.label(id).ifBlank { id }, duration(time), time.toFloat() / phoneTime)
             }
             if (top.isEmpty()) status("No apps", "No activity yet")
@@ -227,7 +229,11 @@ internal fun readWidget(kind: WidgetKind, s: State, settings: WidgetSettings, hi
                 mobile == null -> "Wi-Fi only"
                 wifi == null -> "Mobile only"
                 else -> "Wi-Fi " + formatBytes(wifi.total)
-            }, footer = if (wifi != null && mobile != null) "Mobile " + formatBytes(mobile.total) else "",
+            }, footer = when {
+                mobile == null -> "Mobile unavailable"
+                wifi == null -> "Wi-Fi unavailable"
+                else -> "Mobile " + formatBytes(mobile.total)
+            },
                 fraction = share, labels = listOf("Down " + formatBytes(sum.rx), "Up " + formatBytes(sum.tx)))
         }
         WidgetKind.Focus -> {

@@ -18,3 +18,7 @@ internal fun withWidgetTestState(source: StateFlow<State>, test: () -> Unit) {
         widgetTestState = null
     }
 }
+
+// Both fixtures use synthetic days with system usage access intentionally denied.
+internal fun Tracker.widgetUsageAllowed(): Boolean =
+    widgetTestState != null || packageName == "app.hyprtrack.walkthrough" || hasUsageAccess()

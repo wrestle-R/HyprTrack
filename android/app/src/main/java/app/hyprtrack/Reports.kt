@@ -8,6 +8,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -15,9 +17,24 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @Composable internal fun PairOfMetrics(first: String, value: String, second: String, other: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Metric(first, value, Modifier.weight(1f))
-        Metric(second, other, Modifier.weight(1f))
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 205.dp * LocalDensity.current.fontScale) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Metric(first, value)
+                Metric(second, other)
+            }
+        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Metric(first, value, Modifier.weight(1f))
+            Metric(second, other, Modifier.weight(1f))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun ReportHeader(title: String, action: String, onAction: () -> Unit) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Title(title, 20, modifier = Modifier.padding(vertical = 12.dp))
+        TextButton(onClick = onAction) { Text(action) }
     }
 }
 
@@ -53,7 +70,7 @@ internal fun percent(part: Long, total: Long): String {
 @Composable internal fun Overview(
     s: State, report: Report, range: ReportRange, previous: Report?, priorNote: String?,
     categories: Map<String, Classification>, remote: Boolean, wide: Boolean,
-    inspect: (String) -> Unit, go: (String) -> Unit
+    inspect: (String) -> Unit, go: (String) -> Unit, plotHeight: Dp = 136.dp
 ) {
     val readings = report.days.count { it.hasUsageReading }
     val hourly = range.count == 1
@@ -77,20 +94,22 @@ internal fun percent(part: Long, total: Long): String {
             }
             Gap(3)
             if (readings == 0) {
-                Title("No activity yet", 26)
+                Title("No readings", 26)
                 Gap(6)
-                Note("Choose a different date range or refresh after using an app.")
+                Note("No screen time was recorded for these dates. Try another date range.")
             } else {
                 Title(duration(report.total), 42)
-                if (range.count > 1) Note("${duration(report.total / readings)} per recorded day · $readings of ${range.count} days")
-                else if (!remote && s.updated > 0 && range.through == s.today) Note("Updated at ${clock(s.updated)}")
-                Gap(14)
+                Gap(8)
                 if (!hourly || report.hours.sum() > 0 || report.total == 0L)
                     SeriesChart(points, "Screen time by ${if (hourly) "hour" else if (range.count > 62) "month" else "day"}",
-                        selectedIndex = selected) {
+                        selectedIndex = selected, plotHeight = plotHeight) {
                         selected = it
                     }
                 else Note("Hourly history is unavailable for this day.")
+                if (range.count > 1) {
+                    Gap(8)
+                    Note("${duration(report.total / readings)} per recorded day · $readings of ${range.count} days")
+                } else if (!remote && s.updated > 0 && range.through == s.today) Note("Updated at ${clock(s.updated)}")
                 if (!remote) {
                     Gap(8)
                     UsageComparison(s, range, report.total, previous, priorNote)
@@ -99,7 +118,7 @@ internal fun percent(part: Long, total: Long): String {
         }
     }, {
         Panel {
-            Header("Top apps", "All apps") { go(APPS) }
+            ReportHeader("Top apps", "All apps") { go(APPS) }
             val apps = remember(report, selected) {
                 when {
                     selected < 0 -> report.apps
@@ -136,42 +155,40 @@ internal fun percent(part: Long, total: Long): String {
     val traffic = report.days.any { it.hasTraffic }
     prefVersion()
     val goal = LocalContext.current.tracker.prefs.getInt("goalMinutes", 0) * MINUTE
-    Split(wide, {
-        Panel {
-            Header("Activity", "Insights") { go(INSIGHTS) }
-            if (days.isNotEmpty()) {
-                val single = !remote && range.count == 1
-                val streak = if (single) {
-                    val dates = s.days.filter { it.total > 0 }.mapTo(mutableSetOf()) { it.date }
-                    var n = 0
-                    while (range.through.minusDays(n.toLong()) in dates) n++
-                    maxOf(report.streak, n)
-                } else report.streak
-                val openEnded = single && streak > 0 &&
-                    range.through.minusDays(streak.toLong()) !in s.days.map { it.date }
-                val suffix = if (streak == 1) "day" else "days"
-                PairOfMetrics("Apps used", report.apps.count { !it.first.startsWith('#') }.toString(),
-                    if (single) "Active streak" else "Longest streak", "$streak${if (openEnded) "+" else ""} $suffix")
-                Gap(16)
-                PairOfMetrics("Most active hour", if (report.hours.sum() > 0) hour(report.peak) else "Unknown",
-                    "Longest session", if (longest > 0) duration(longest) else "Unknown")
-                if (!remote || report.pickups != null || report.unlocks != null) {
-                    Rule()
-                    PairOfMetrics("Unlocks", report.unlocks?.toString() ?: "Unknown",
-                        "Pickups", report.pickups?.toString() ?: "Unknown")
-                    Gap(6)
-                    Note("Pickups use screen wakes as an estimate. Counts include only days with readings.")
-                }
-                if (!remote) {
-                    Rule()
-                    val classified = report.apps.any { (categories[it.first]?.kind ?: "Neutral") != "Neutral" }
-                    PairOfMetrics("Productive", if (classified) duration(report.classTime(categories, "Productive")) else "Unset",
-                        "Entertainment", if (classified) duration(report.classTime(categories, "Entertainment")) else "Unset")
-                    Gap(6)
-                    Note(if (classified) "Only time in apps you classified is included."
-                        else "Open an app in Activity to classify how you use it.")
-                }
-            } else Note("Session details appear after the first recording.")
+    Split(wide && days.isNotEmpty(), {
+        if (days.isNotEmpty()) Panel {
+            ReportHeader("Activity", "Insights") { go(INSIGHTS) }
+            val single = !remote && range.count == 1
+            val streak = if (single) {
+                val dates = s.days.filter { it.total > 0 }.mapTo(mutableSetOf()) { it.date }
+                var n = 0
+                while (range.through.minusDays(n.toLong()) in dates) n++
+                maxOf(report.streak, n)
+            } else report.streak
+            val openEnded = single && streak > 0 &&
+                range.through.minusDays(streak.toLong()) !in s.days.map { it.date }
+            val suffix = if (streak == 1) "day" else "days"
+            PairOfMetrics("Apps used", report.apps.count { !it.first.startsWith('#') }.toString(),
+                if (single) "Active streak" else "Longest streak", "$streak${if (openEnded) "+" else ""} $suffix")
+            Gap(16)
+            PairOfMetrics("Most active hour", if (report.hours.sum() > 0) hour(report.peak) else "Unknown",
+                "Longest session", if (longest > 0) duration(longest) else "Unknown")
+            if (!remote || report.pickups != null || report.unlocks != null) {
+                Rule()
+                PairOfMetrics("Unlocks", report.unlocks?.toString() ?: "Unknown",
+                    "Pickups", report.pickups?.toString() ?: "Unknown")
+                Gap(6)
+                Note("Pickups use screen wakes as an estimate. Counts include only days with readings.")
+            }
+            if (!remote) {
+                Rule()
+                val classified = report.apps.any { (categories[it.first]?.kind ?: "Neutral") != "Neutral" }
+                PairOfMetrics("Productive", if (classified) duration(report.classTime(categories, "Productive")) else "Unset",
+                    "Entertainment", if (classified) duration(report.classTime(categories, "Entertainment")) else "Unset")
+                Gap(6)
+                Note(if (classified) "Only time in apps you classified is included."
+                    else "Open an app in Activity to classify how you use it.")
+            }
         }
     }, {
         Panel {
@@ -183,7 +200,7 @@ internal fun percent(part: Long, total: Long): String {
             }
             if (!remote) {
                 Rule()
-                Header("Daily goal", if (goal > 0) "Edit" else "Set goal") { go("Limits") }
+                ReportHeader("Daily goal", if (goal > 0) "Edit" else "Set goal") { go("Limits") }
                 if (goal <= 0L) Note("Set a screen time goal and choose when to get a reminder.")
                 else {
                     val complete = days.filter { it.completeUsage() }
@@ -205,7 +222,7 @@ internal fun percent(part: Long, total: Long): String {
                 }
                 if (s.focusEnabled) {
                     Rule()
-                    Header("Focus", "Open") { go(FOCUS) }
+                    ReportHeader("Focus", "Open") { go(FOCUS) }
                     Note(if (s.timer != null) "Session in progress" else "${duration(report.focused)} recorded in this period")
                 }
             }
@@ -221,8 +238,8 @@ internal fun percent(part: Long, total: Long): String {
         Note("Choose a shorter range with detailed activity on both devices, or select one device above.")
         return
     }
-    val modes = listOf("Together", "Phone only", "Desktop only")
-    var mode by remember { mutableStateOf(modes.first()) }
+    val modes = listOf("Phone only", "Both", "Desktop only")
+    var mode by remember { mutableStateOf("Both") }
     val colors = deviceColors()
     val color = when (mode) {
         "Phone only" -> colors.phone
@@ -332,7 +349,8 @@ internal fun percent(part: Long, total: Long): String {
             Note(range.label)
             Gap(14)
             when {
-                days.isEmpty() || report.hours.sum() == 0L -> Note("No hourly activity recorded for these dates.")
+                days.isEmpty() || report.hours.sum() == 0L && report.total > 0L ->
+                    Note("No hourly readings for these dates.")
                 range.count > 1 -> WeeklyRhythm(report)
                 else -> SeriesChart(hourReadings(report.hours, days.singleOrNull()), "Time by hour")
             }
@@ -358,7 +376,11 @@ internal fun percent(part: Long, total: Long): String {
                 Text(fact.heading, color = ink, style = MaterialTheme.typography.labelLarge)
                 Gap(4)
                 Note(fact.text)
-                fact.id?.let { id -> TextButton(onClick = { inspect(id) }) { Text(s.label(id)) } }
+                fact.id?.let { id ->
+                    Text(s.label(id), color = accent, style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { inspect(id) }
+                            .padding(vertical = 14.dp))
+                }
             }
             if (s.focusEnabled && combined != null && range.count == 1) LongDesktopSessions(combined)
             if (!remote && days.isNotEmpty()) {

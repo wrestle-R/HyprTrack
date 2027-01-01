@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
@@ -73,14 +75,17 @@ internal class ActivityFilters(private val prefs: SharedPreferences) {
 }
 
 @Composable internal fun ChooseValue(
-    heading: String, active: String, options: List<String>, label: String = active, select: (String) -> Unit
+    heading: String, active: String, options: List<String>, label: String = active,
+    destructive: Boolean = false, select: (String) -> Unit
 ) {
     var dialogVisible by remember { mutableStateOf(false) }
-    TextButton(onClick = { dialogVisible = true }) { Text(label) }
+    if (destructive) RemovalAction(label) { dialogVisible = true }
+    else TextButton(onClick = { dialogVisible = true }) { Text(label) }
     if (dialogVisible) AlertDialog(
-        onDismissRequest = { dialogVisible = false }, title = { Title(heading, 21) },
+        onDismissRequest = { dialogVisible = false },
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                item { Title(heading, 21); Gap(8) }
                 items(options) { option ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.RadioButton) {
                         dialogVisible = false
@@ -123,6 +128,7 @@ internal class ActivityFilters(private val prefs: SharedPreferences) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.applications(
     s: State, report: Report, range: ReportRange, classes: Map<String, Classification>,
     filters: ActivityFilters, remote: Boolean, inspect: (String) -> Unit, history: TimelineDetail?, combined: Overlap?
@@ -135,8 +141,8 @@ internal fun LazyListScope.applications(
             SettingsSearch("Find an app", f.query) { f.query = it }
             Gap(4)
             ActivityViews(remote, f.view) { f.view = it }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                if (f.view != "Timeline") ChooseValue("Sort apps by", order, sorts, "Sort · $order", f::sortBy)
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                if (f.view != "Timeline") ChooseValue("Sort apps by", order, sorts, "Sort · $order", select = f::sortBy)
                 if (!remote) ActivityFilterButton(classes, f)
             }
             Note(range.label)
@@ -171,6 +177,7 @@ internal fun LazyListScope.applications(
             else -> "No app activity for these dates. Try a different range."
         })
     }
+    val sessionTotal = report.sessionCounts.values.sumOf { it.toLong() }
     items(apps) { id ->
         key(id) {
             val ms = times[id]
@@ -199,10 +206,10 @@ internal fun LazyListScope.applications(
             }
             val share = when (order) {
                 "Data usage" -> fraction(bytes ?: 0L, report.bytes.total)
-                "Sessions" -> fraction(count?.toLong() ?: 0L, report.sessionCounts.values.sumOf { it.toLong() })
+                "Sessions" -> fraction(count?.toLong() ?: 0L, sessionTotal)
                 else -> fraction(ms ?: 0L, deviceTime)
             }
-            AppRow(s.label(id), if (remote) "#remote" else id, value ?: "No reading", share, detail) { inspect(id) }
+            AppRow(s.label(id), if (remote) "#remote" else id, value ?: "No reading", share.takeIf { value != null }, detail) { inspect(id) }
         }
     }
 }
@@ -212,9 +219,11 @@ internal fun LazyListScope.applications(
     var dialogVisible by remember { mutableStateOf(false) }
     val active = listOf(f.kind != "All types", f.category != ANY_CATEGORY).count { it }
     TextButton(onClick = { dialogVisible = true }) { Text(if (active > 0) "Filters ($active)" else "Filters") }
-    if (dialogVisible) AlertDialog(onDismissRequest = { dialogVisible = false }, title = { Title("Filter activity", 22) },
+    if (dialogVisible) AlertDialog(onDismissRequest = { dialogVisible = false },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Title("Filter activity", 22)
+                Gap()
                 Note("Category")
                 ChooseValue("Category", f.category, categories) { f.category = it }
                 Note("Type of use")
@@ -248,13 +257,14 @@ private fun LazyListScope.timeline(
         key(day.date) {
             Panel {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (dates.size > 1) ChooseValue("Timeline date", day.date.toString(),
-                        dates.map { it.date.toString() }, day.date.shortName()) {
-                        f.date = LocalDate.parse(it)
-                        f.hour = null
+                    Box(Modifier.weight(1f)) {
+                        if (dates.size > 1) ChooseValue("Timeline date", day.date.toString(),
+                            dates.map { it.date.toString() }, day.date.shortName()) {
+                            f.date = LocalDate.parse(it)
+                            f.hour = null
+                        }
+                        else Title(day.date.shortName(), 19)
                     }
-                    else Title(day.date.shortName(), 19)
-                    Spacer(Modifier.weight(1f))
                     if (!remote) DeleteDayButton(day)
                 }
                 history?.note?.let { Note(it) }
@@ -280,12 +290,18 @@ private fun LazyListScope.timeline(
                 Row(Modifier.weight(1f).heightIn(min = 52.dp).clickable(role = Role.Button) { inspect(session.id) },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Badge(if (remote) "#remote" else session.id, s.label(session.id))
-                    Column(Modifier.weight(1f)) {
-                        Text(s.label(session.id), style = MaterialTheme.typography.labelLarge)
-                        val device = if (!remote) "" else if (session.id.startsWith("desktop:")) "Desktop · " else "Phone · "
-                        Note("$device${day.stamp(session.start)} to ${day.stamp(session.end)}")
+                    BoxWithConstraints(Modifier.weight(1f)) {
+                        val stack = maxWidth < 160.dp * LocalDensity.current.fontScale
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(s.label(session.id), style = MaterialTheme.typography.labelLarge)
+                                val device = if (!remote) "" else if (session.id.startsWith("desktop:")) "Desktop · " else "Phone · "
+                                Note("$device${day.stamp(session.start)} to ${day.stamp(session.end)}")
+                                if (stack) Text(duration(session.duration), color = accent)
+                            }
+                            if (!stack) Text(duration(session.duration), color = accent)
+                        }
                     }
-                    Text(duration(session.duration), color = accent)
                 }
                 if (!remote) DeleteSessionButton(day, session, s.label(session.id))
             }
@@ -304,8 +320,10 @@ private fun AppSession.inHour(date: LocalDate, zone: ZoneId, hour: Int): Boolean
 @Composable private fun DeleteDayButton(day: Day) {
     val app = LocalContext.current.tracker
     var confirm by remember { mutableStateOf(false) }
-    IconButton(onClick = { confirm = true }) { Icon(Icons.Default.Delete, "Delete day", tint = hint) }
-    if (confirm) Confirmation("Delete this day?",
+    IconButton(onClick = { confirm = true }) {
+        Icon(Icons.Default.Delete, "Delete all history for ${day.date} on this phone", tint = MaterialTheme.colorScheme.error)
+    }
+    if (confirm) HistoryConfirmation("Delete this day?",
         "Remove all history for ${day.date} from this phone and prevent it from being imported again from Android. This cannot be undone.",
         "Delete day", { confirm = false }) { app.deleteDay(day.date) }
 }
@@ -314,9 +332,10 @@ private fun AppSession.inHour(date: LocalDate, zone: ZoneId, hour: Int): Boolean
     val app = LocalContext.current.tracker
     var confirm by remember { mutableStateOf(false) }
     IconButton(onClick = { confirm = true }) {
-        Icon(Icons.Default.Delete, "Delete $name session at ${day.stamp(session.start)}", tint = hint)
+        Icon(Icons.Default.Delete, "Delete $name session at ${day.stamp(session.start, true)} on this phone",
+            tint = MaterialTheme.colorScheme.error)
     }
-    if (confirm) Confirmation("Delete session?",
-        "Remove $name activity from ${day.stamp(session.start, true)} to ${day.stamp(session.end)} on this phone. Data transfers are unchanged.",
+    if (confirm) HistoryConfirmation("Delete session?",
+        "Permanently remove only the $name session from ${day.stamp(session.start, true)} to ${day.stamp(session.end, true)} on this phone. Data transfers are unchanged.",
         "Delete session", { confirm = false }) { app.deleteSession(day.date, session) }
 }
