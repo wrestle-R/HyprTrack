@@ -279,6 +279,9 @@ class WrappedPreviewTest {
         disabled()
         assertTrue(outputs.isEmpty())
         wide.result.completeExceptionally(IllegalStateException("Synthetic failure"))
+        // This rule uses StandardTestDispatcher. Let the suspended renderer
+        // finish and the replacement action reach the measured layout.
+        ui.waitUntil(10_000) { ui.onNodeWithText("Retry preview").isDisplayed() }
         ui.onNodeWithText("Retry preview").assertIsDisplayed()
         disabled()
         capture("retry")
@@ -293,11 +296,13 @@ class WrappedPreviewTest {
         val saveNow = action("Save PNG")
         val shareNow = action("Share")
         ui.runOnIdle { saveNow(); saveNow(); shareNow() }
+        ui.waitUntil(10_000) { outputs.isNotEmpty() }
         ui.onNodeWithText("Share").assertIsNotEnabled()
         assertEquals(listOf(true to current), outputs.toList())
         save.complete(Unit)
         ready("Busiest day,")
         ui.onNodeWithText("Share").performClick()
+        ui.waitUntil(10_000) { outputs.size >= 2 }
         ui.onNodeWithText("Save PNG").assertIsNotEnabled()
         assertEquals(listOf(true to current, false to current), outputs.toList())
         // Refresh a report in place, while its outgoing share is still suspended.
