@@ -5,9 +5,13 @@ cd "$(dirname "$0")/.."
 [[ "$(uname -s)" == Darwin ]]
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_OS:-} == macOS && ${RUNNER_KIND:-} == github-hosted ]]
 version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+published=$(node --experimental-strip-types --input-type=module -e '
+  import { MAC_VERSION } from "../next/lib/site.ts"
+  console.log(MAC_VERSION)
+')
 installer_version=$(sed -n 's/^  version=\([0-9.]*\)$/\1/p' ../next/public/install.sh)
-if [[ $installer_version != "$version" ]]; then
-  echo "The Mac installer requests ${installer_version:-an unknown version}. This bundle is $version." >&2
+if [[ ! "$published" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ || "$installer_version" != "$published" ]]; then
+  echo "The Mac installer requests ${installer_version:-an unknown version}. The site offers $published." >&2
   exit 1
 fi
 python3 -m PyInstaller --noconfirm --clean --onedir --name hyprtrack-recorder \

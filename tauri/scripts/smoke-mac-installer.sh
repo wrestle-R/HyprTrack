@@ -12,7 +12,12 @@ trap 'rm -rf "$fixtures"' EXIT
 mkdir "$fixtures/bin"
 filename=${dmg##*/}
 [[ $filename =~ ^HyprTrack[.]Desktop_([0-9]+[.][0-9]+[.][0-9]+)_(aarch64|x64)[.]dmg$ ]]
-export HYPRTRACK_TEST_RELEASE="https://github.com/wrestle-R/HyprTrack/releases/download/macos-v${BASH_REMATCH[1]}"
+candidate=${BASH_REMATCH[1]}
+export HYPRTRACK_TEST_RELEASE="https://github.com/wrestle-R/HyprTrack/releases/download/macos-v$candidate"
+# A Linux-only release can put the build ahead of the public Mac download.
+# Exercise the candidate DMG with the same installer and its version check intact.
+sed "s/^  version=[0-9.]*$/  version=$candidate/" "$installer" > "$fixtures/install.sh"
+installer="$fixtures/install.sh"
 (cd "$(dirname "$dmg")" && shasum -a 256 "$filename") > "$fixtures/SHA256SUMS"
 printf '%064d  %s\n' 0 "$filename" > "$fixtures/bad-sums"
 export HYPRTRACK_TEST_DMG="$dmg"
