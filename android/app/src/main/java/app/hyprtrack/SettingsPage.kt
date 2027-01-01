@@ -5,6 +5,9 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
@@ -14,66 +17,70 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
-private enum class Section(val label: String, val detail: String, val keywords: String = "") {
-    Appearance("Appearance", "Theme, motion and haptics",
-        "original HyprTrack follow system light dark AMOLED mode material you dynamic wallpaper colors colours reduce motion vibration haptic feedback"),
-    Tracking("Tracking", "Screen time, mobile data and billing cycle",
-        "usage access dashboard daily goal minutes network dataflow category categories analytics activity"),
-    Wellbeing("Focus and wellbeing", "App limits, daily goals and reminders",
-        "well being timer pomodoro break session enable schedule bedtime screen time Focus widget"),
-    Permissions("Permissions", "Usage Access, camera and background activity",
-        "notification listener access battery optimization network internet permission"),
-    Notifications("Notifications", "Reminders and notification counts",
-        "alerts android permission app limits count notifications frequency"),
-    Exclusions("Application exclusions", "Choose which apps to track", "exclude exclusions ignore privacy hidden apps package"),
-    Widgets("Widgets", "Add or edit home screen widgets", "widget launcher pin goal top apps phone pickups network weekly screen time"),
-    Devices("Connected devices", "Pair a desktop or manage access", "connect QR code scan sync pairing laptop revoke unpair reconnect rename latency"),
-    Connection("Connection preferences", "Choose how your devices connect",
-        "sync synchronization direct internet Tailscale local only Wi-Fi wifi LAN relay network disable offline"),
-    Storage("Storage and retention", "History storage", "space size database cache app bytes MB smart keep everything privacy mode delete months"),
-    Privacy("Privacy", "Inspect records, clear history or reset", "delete erase backup local data pairings disconnect remove"),
-    Archives("Data export and import", "Save or restore a history file", "download transfer JSON backup archive"),
-    Help("Troubleshooting", "Missing activity, late reminders and pairing issues",
-        "support fix help battery background permission recovery refresh connection diagnostics"),
-    About("About and updates", "Android version and releases", "HyprTrack github license source code developer Wrapped preview year review")
+// Keep descriptive terms available to search without repeating them under each link.
+private enum class Section(val label: String, val icon: SettingsIcon, val keywords: String) {
+    Devices("Connected devices", SettingsIcon.Devices,
+        "pair a desktop or manage access QR code scan sync pairing laptop revoke unpair reconnect rename latency"),
+    Connection("Connection preferences", SettingsIcon.Connection,
+        "choose how your devices connect sync synchronization direct internet Tailscale local only Wi-Fi wifi LAN relay network disable offline"),
+    Appearance("Appearance", SettingsIcon.Appearance,
+        "theme original HyprTrack follow system light dark AMOLED mode material you dynamic wallpaper colors colours reduce motion and haptics vibration feedback"),
+    Widgets("Widgets", SettingsIcon.Widgets,
+        "add edit home screen widget launcher pin goal top apps phone pickups network weekly screen time"),
+    Notifications("Notifications", SettingsIcon.Notifications,
+        "activity reminders alerts android permission app limits count notifications counts frequency"),
+    Wellbeing("Focus and wellbeing", SettingsIcon.Focus,
+        "activity app limits daily goals reminders well being timer pomodoro break session enable schedule bedtime screen time Focus widget"),
+    Tracking("Tracking", SettingsIcon.Tracking,
+        "on this device screen time mobile data and billing cycle usage access dashboard daily goal minutes network dataflow category categories analytics activity"),
+    Permissions("Permissions", SettingsIcon.Permissions,
+        "usage access camera and background activity reminders notification listener battery optimization network internet permission"),
+    Exclusions("Application exclusions", SettingsIcon.Exclusions,
+        "choose which apps to track activity and reminders exclude exclusions ignore privacy hidden apps package delete history"),
+    Storage("Storage and retention", SettingsIcon.Storage,
+        "history space size database cache app bytes MB smart keep everything privacy mode delete months"),
+    Privacy("Privacy", SettingsIcon.Privacy,
+        "inspect records clear history reset delete erase backup local data pairings disconnect remove"),
+    Archives("Data export and import", SettingsIcon.Transfer,
+        "save restore history file download transfer JSON backup archive"),
+    Help("Troubleshooting", SettingsIcon.Help,
+        "missing activity late reminders and pairing issues support fix help battery background permission recovery refresh connection diagnostics"),
+    About("About and updates", SettingsIcon.About,
+        "Android version releases HyprTrack github license source code developer Wrapped preview year review")
 }
 
 private val sections = linkedMapOf(
-    "On this device" to listOf(Section.Appearance, Section.Tracking, Section.Widgets),
     "HyprTrack Connect" to listOf(Section.Devices, Section.Connection),
-    "Activity and reminders" to listOf(Section.Permissions, Section.Wellbeing, Section.Notifications, Section.Exclusions),
+    "On this device" to listOf(Section.Appearance, Section.Widgets),
+    "Reminders and focus" to listOf(Section.Notifications, Section.Wellbeing),
+    "Activity" to listOf(Section.Tracking, Section.Permissions, Section.Exclusions),
     "Your data" to listOf(Section.Storage, Section.Privacy, Section.Archives),
     "Support" to listOf(Section.Help, Section.About)
 )
@@ -118,7 +125,7 @@ private val sections = linkedMapOf(
         pages.SaveableStateProvider(current?.name ?: "index") {
             val scroll = rememberScrollState()
             key(current) {
-                Column(Modifier.widthIn(max = 740.dp).fillMaxSize().verticalScroll(scroll)
+                Column(Modifier.widthIn(max = if (current == null) 980.dp else 740.dp).fillMaxSize().verticalScroll(scroll)
                     .padding(top = 6.dp, bottom = 28.dp)) {
                     if (current == null) {
                         s.problem?.let { Note(it, color = MaterialTheme.colorScheme.error); Gap(14) }
@@ -152,8 +159,9 @@ private val sections = linkedMapOf(
                                     HorizontalDivider(color = divider)
                                     GoalSettings()
                                     HorizontalDivider(color = divider)
-                                    SettingAction("Application exclusions", exclusionSummary(s)) { exclusions = true }
-                                    SettingAction("App categories", "Select an app in Activity to change its category or type.") { go(APPS) }
+                                    SettingsDestination(SettingsIcon.Exclusions, "Application exclusions", exclusionSummary(s)) { exclusions = true }
+                                    SettingsDestination(SettingsIcon.Categories, "App categories",
+                                        "Choose an app in Activity to edit its category.") { go(APPS) }
                                 }
                                 Section.Wellbeing -> WellbeingSettings(s, go)
                                 Section.Permissions -> PermissionSettings(s) { open(Section.Notifications) }
@@ -163,7 +171,8 @@ private val sections = linkedMapOf(
                                     NotificationCounts()
                                     Gap(12)
                                     HorizontalDivider(color = divider)
-                                    SettingAction("App limits", "Choose goals, reminders and which alerts to count.") { go("Limits") }
+                                    SettingsDestination(SettingsIcon.Limits, "App limits",
+                                        "Goals, reminders and alert counts") { go("Limits") }
                                 }
                                 Section.Storage -> StorageSettings(s) { open(Section.Privacy) }
                                 Section.Privacy -> PrivacySettings(s, go) { open(Section.Archives) }
@@ -187,77 +196,139 @@ private val sections = linkedMapOf(
     val app = LocalContext.current.tracker
     val version = prefVersion()
     val theme = remember(version) { app.themeName() }
-    val filtered = remember(query) {
+    val connection by Connect.state.collectAsState(context = Dispatchers.Main.immediate)
+    val groups = remember(query) {
         val words = query.split(Regex("\\s+"))
-        sections.mapValues { (title, items) ->
-            items.filter { item ->
-                val haystack = "$title ${item.label} ${item.detail} ${item.keywords}"
-                words.all { haystack.contains(it, ignoreCase = true) }
+        sections.mapNotNull { (title, items) ->
+            val matches = items.filter { item ->
+                val terms = "$title ${item.label} ${item.keywords}"
+                words.all { terms.contains(it, ignoreCase = true) }
             }
+            if (matches.isEmpty()) null else title to matches
         }
     }
-    val visible = filtered.values.flatten()
-    val target = returnTo?.let { origin ->
-        val order = sections.values.flatten()
-        visible.minByOrNull { kotlin.math.abs(order.indexOf(it) - order.indexOf(origin)) }
-    }
-    for ((title, items) in sections) {
-        val matches = filtered.getValue(title)
-        if (matches.isEmpty()) continue
-        Gap(21)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Icon(when (items.first()) {
-                Section.Appearance -> Icons.Default.Settings
-                Section.Devices -> Icons.Default.Share
-                Section.Permissions -> Icons.Default.Notifications
-                Section.Storage -> Icons.Default.Lock
-                else -> Icons.Default.Info
-            }, null, Modifier.size(20.dp), tint = accent)
-            Title(title, 19, modifier = Modifier.semantics { heading() })
-        }
-        Gap(5)
-        matches.forEachIndexed { index, item ->
-            if (index > 0) HorizontalDivider(color = divider)
-            val summary = when (item) {
-                Section.Appearance -> "$theme · Motion and haptics"
-                Section.Tracking -> if (s.allowed) item.detail else "Usage Access is off · Goals and billing cycle"
-                Section.Storage -> s.retention.displayName()
-                Section.Exclusions -> exclusionSummary(s)
-                Section.About -> "HyprTrack ${BuildConfig.VERSION_NAME}"
-                else -> item.detail
-            }
-            key(item) {
-                SettingsLink(item.label, summary, item == target) { open(item) }
-            }
-        }
-    }
-    if (visible.isEmpty()) {
+    if (groups.isEmpty()) {
         Gap(26)
         Title("No matching settings", 20)
         Gap(6)
         Note("Try searching for a feature like storage, theme or reminders.")
+        return
+    }
+
+    @Composable fun group(title: String, items: List<Section>) {
+        Gap(20)
+        Text(title, Modifier.padding(start = 16.dp).semantics { heading() },
+            color = hint, style = MaterialTheme.typography.labelLarge)
+        Gap(7)
+        val shape = RoundedCornerShape(18.dp)
+        // Some themes use exactly the same color for the panel and page.
+        Column(Modifier.fillMaxWidth().clip(shape).background(sheet)
+            .then(if (sheet == base) Modifier.border(1.dp, divider, shape) else Modifier)) {
+            items.forEachIndexed { index, item ->
+                if (index > 0) HorizontalDivider(Modifier.padding(start = 52.dp), color = divider)
+                val detail = when (item) {
+                    Section.Devices -> when {
+                        connection.error -> "Pairings unavailable"
+                        connection.devices.isEmpty() -> "Pair a desktop"
+                        else -> "${connection.devices.size} paired"
+                    }
+                    Section.Connection -> if (connection.error) "Unavailable" else when (connection.mode) {
+                        "off" -> "Sync off"
+                        "local" -> "Local network only"
+                        "tailscale" -> "Embedded Tailscale"
+                        "direct" -> "Direct internet"
+                        else -> null
+                    }
+                    Section.Tracking -> if (!s.allowed) "Usage Access is off" else null
+                    Section.Exclusions -> "Excluding an app deletes its local history."
+                    else -> null
+                }
+                val value = when (item) {
+                    Section.Appearance -> theme
+                    Section.Storage -> s.retention.displayName()
+                    Section.Exclusions -> if (s.excluded.isEmpty()) null else "${s.excluded.size} excluded"
+                    Section.About -> BuildConfig.VERSION_NAME
+                    else -> null
+                }
+                key(item) {
+                    val top = if (index == 0) 18.dp else 0.dp
+                    val bottom = if (index == items.lastIndex) 18.dp else 0.dp
+                    SettingsLink(item, detail, value, item == returnTo,
+                        RoundedCornerShape(top, top, bottom, bottom)) { open(item) }
+                }
+            }
+        }
+    }
+
+    // Keep each group intact, in traversal order, and allow one column at large font scales.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (groups.size > 1 && maxWidth >= 620.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                groups.chunked((groups.size + 1) / 2).forEach { column ->
+                    Column(Modifier.weight(1f)) {
+                        column.forEach { (title, items) -> group(title, items) }
+                    }
+                }
+            }
+        } else Column { groups.forEach { (title, items) -> group(title, items) } }
     }
 }
 
 // Keep the invoking row stable as it takes focus. Clear its saved key on a
 // new search, not during the frame that gives it back to the keyboard.
-@Composable private fun SettingsLink(label: String, summary: String, restore: Boolean, open: () -> Unit) {
+@Composable private fun SettingsLink(
+    item: Section, detail: String?, value: String?, restore: Boolean,
+    shape: RoundedCornerShape, open: () -> Unit
+) {
     val requester = remember { FocusRequester() }
-    val outline = accent
-    val focused = remember { mutableStateOf(false) }
-    SettingAction(label, summary, modifier = Modifier
-        .focusRequester(requester)
-        .onFocusChanged { focused.value = it.isFocused }
-        .focusProperties { canFocus = true }
-        .drawBehind {
-            if (focused.value) drawRoundRect(outline, cornerRadius = CornerRadius(8.dp.toPx()),
-                style = Stroke(2.dp.toPx()))
-        }, action = open)
+    var focused by remember { mutableStateOf(false) }
+    SettingsDestination(item.icon, item.label, detail, value, grouped = true,
+        featured = item == Section.Devices || item == Section.Connection,
+        modifier = Modifier.focusRequester(requester)
+            .onFocusChanged { focused = it.isFocused }
+            .focusProperties { canFocus = true }
+            .then(if (focused) Modifier.border(2.dp, accent, shape) else Modifier), action = open)
     // Clickable brings the focus target into view without a second scroll.
     LaunchedEffect(restore) {
         if (restore) {
             withFrameNanos { }
             requester.requestFocus()
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun SettingsDestination(
+    icon: SettingsIcon, label: String, detail: String? = null, value: String? = null,
+    grouped: Boolean = false, featured: Boolean = false, external: Boolean = false,
+    destructive: Boolean = false, modifier: Modifier = Modifier, action: () -> Unit
+) {
+    val error = MaterialTheme.colorScheme.error
+    Row(modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = action)
+        .padding(start = if (grouped) 16.dp else 0.dp, end = if (grouped) 12.dp else 0.dp,
+            top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon.vector, null, Modifier.size(22.dp), tint = when {
+            destructive -> error
+            featured -> accent
+            else -> hint
+        })
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            val color = if (destructive) error else ink
+            if (value == null) {
+                Text(label, color = color, style = MaterialTheme.typography.titleMedium)
+            } else FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(label, Modifier.padding(end = 8.dp).alignByBaseline(), color = color,
+                    style = MaterialTheme.typography.titleMedium)
+                Note(value, Modifier.alignByBaseline())
+            }
+            if (detail != null) Note(detail)
+        }
+        if (!destructive) {
+            Spacer(Modifier.width(8.dp))
+            Icon(if (external) SettingsIcon.External.vector else SettingsIcon.Next.vector,
+                null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.outline)
         }
     }
 }
@@ -279,13 +350,13 @@ private val sections = linkedMapOf(
 @Composable private fun WellbeingSettings(s: State, go: (String) -> Unit) {
     val app = LocalContext.current.tracker
     var confirm by rememberSaveable { mutableStateOf(false) }
-    SettingAction("App limits", "Set daily limits, screen time goals and bedtime reminders.") { go("Limits") }
+    SettingsDestination(SettingsIcon.Limits, "App limits", "Daily limits, goals and bedtime reminders") { go("Limits") }
     HorizontalDivider(color = divider)
     SettingSwitch("Enable Focus", "Show the optional session timer, scheduled reminders and Focus widget.", s.focusEnabled) { enabled ->
         if (!enabled && s.timer != null) confirm = true else app.setFocusEnabled(enabled)
     }
     if (s.focusEnabled) {
-        FilledTonalButton(onClick = { go(FOCUS) }) { Text("Open Focus") }
+        SettingsDestination(SettingsIcon.Focus, "Open Focus") { go(FOCUS) }
     }
     if (confirm) HistoryConfirmation("Turn off Focus?", "This cancels the running timer. Completed sessions stay saved.",
         "Turn off Focus", { confirm = false }) { app.setFocusEnabled(false) }
@@ -347,7 +418,8 @@ private val sections = linkedMapOf(
     HorizontalDivider(color = divider)
     Gap(16)
     symptom(2, "Pairing issues")
-    SettingAction("Connection diagnostics", "Open HyprTrack on both devices. Check that they allow the same connection method.") { go("Connect") }
+    SettingsDestination(SettingsIcon.Connection, "Connection diagnostics",
+        "Open HyprTrack on both devices and check that the connection methods match.") { go("Connect") }
     Gap(14)
     symptom(3, "Missing data usage")
     Gap(6)
@@ -368,10 +440,10 @@ private val sections = linkedMapOf(
     }
     Gap(12)
     Note("By Russel Daniel Paul. Released under the MIT license.")
-    SettingAction("View releases", "Open the Android releases page on GitHub.") {
+    SettingsDestination(SettingsIcon.Releases, "View releases", external = true) {
         context.launchSafely(Intent(Intent.ACTION_VIEW, Uri.parse("$project/releases?q=android")))
     }
-    SettingAction("Source code", "Open the Android source on GitHub.") {
+    SettingsDestination(SettingsIcon.Code, "Source code", external = true) {
         context.launchSafely(Intent(Intent.ACTION_VIEW, Uri.parse("$project/tree/main/android")))
     }
     Gap(12)

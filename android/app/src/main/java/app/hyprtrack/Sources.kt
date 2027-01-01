@@ -8,7 +8,6 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageEventsQuery
 import android.app.usage.UsageStatsManager
 import android.content.Context
-import android.content.Intent
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Process
@@ -19,11 +18,7 @@ fun Context.hasUsageAccess(): Boolean = getSystemService(AppOpsManager::class.ja
     .unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName) ==
     AppOpsManager.MODE_ALLOWED
 
-fun Context.appLabels(): Map<String, String> {
-    val pm = packageManager
-    val list = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-    return list.associate { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-}
+internal fun Tracker.appLabels() = identities.value.installed
 
 // Android 15 can discard irrelevant records before sending events to the app.
 // Older systems need the same selection on this side of the process boundary.

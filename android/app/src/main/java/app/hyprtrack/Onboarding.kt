@@ -200,7 +200,7 @@ import androidx.compose.ui.unit.dp
     Column(Modifier.fillMaxWidth().background(sheet, RoundedCornerShape(16.dp)).padding(18.dp)) {
         Text("On your computer", style = MaterialTheme.typography.titleMedium)
         Gap(4)
-        Note("Open HyprTrack Connect and show the pairing code. Scan it here, then check the device name before you confirm.")
+        Note("Open HyprTrack and choose Settings → Devices → Pair a phone. Check the phone name before you confirm.")
         Gap(16)
         Text("On this device", style = MaterialTheme.typography.titleMedium)
         Gap(4)

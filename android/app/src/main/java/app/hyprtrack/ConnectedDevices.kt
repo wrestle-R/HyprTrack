@@ -69,14 +69,14 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
     var rename by remember { mutableStateOf<Peer?>(null) }
     var launched by rememberSaveable { mutableStateOf(false) }
 
-    fun change(cmd: JSONObject, paired: Boolean = false) {
+    fun change(cmd: JSONObject, paired: Boolean = false, startLocal: Boolean = false) {
         if (busy) return
         busy = true
         routeChange = cmd.optString("op") == "mode"
         message = if (paired) "Approve this phone on your desktop before the code expires." else null
         scope.launch {
             try {
-                val ok = Connect.change(cmd)
+                val ok = (!startLocal || Connect.enableFirstLocal()) && Connect.change(cmd)
                 message = when {
                     ok && paired -> "Paired. Choose the desktop above your report."
                     ok -> null
@@ -91,7 +91,7 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         val raw = result.contents ?: return@rememberLauncherForActivityResult
         pending = runCatching { checkedInvite(raw) }.getOrNull()
-        message = if (pending == null) "This code is invalid or expired. Show a new code in HyprTrack Connect." else null
+        message = if (pending == null) "This code is invalid or expired. Show a new code in desktop Settings → Devices." else null
     }
     fun launchScanner() {
         denied = false
@@ -99,7 +99,7 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
         message = null
         scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
             .setOrientationLocked(false).setBeepEnabled(false).setBarcodeImageEnabled(false)
-            .setPrompt("Scan the code shown by HyprTrack Connect"))
+            .setPrompt("Scan the QR code in desktop Settings → Devices"))
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) launchScanner() else denied = true
@@ -159,7 +159,7 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
                 Title("Connected devices", 19, modifier = Modifier.semantics { heading() })
             }
             Gap()
-            Note("Choose the same connection on both devices. Open Connect on your desktop to show a one-time code. Camera access is only for scanning.")
+            Note("On your computer, open HyprTrack and choose Settings → Devices → Pair a phone. The camera only scans the code.")
             Gap()
             Button(onClick = { requestCamera() }, enabled = !busy && !status.error,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Scan desktop QR code") }
@@ -219,9 +219,9 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
         }
     }
     pending?.let { offer ->
-        InviteConfirmation(offer, status, dismiss = { pending = null }) {
+        InviteConfirmation(offer, status, dismiss = { pending = null }) { startLocal ->
             pending = null
-            change(operation("pair").put("qr", offer.toString()), paired = true)
+            change(operation("pair").put("qr", offer.toString()), paired = true, startLocal = startLocal)
         }
     }
     rename?.let { peer ->
@@ -244,11 +244,13 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
 
 private fun available(mode: String) = mode != "direct" || BuildConfig.DIRECT_CONFIGURED
 
-// Keep the scanned code in this live dialog only. Pairing never changes the chosen route.
+// Keep the scanned code in this live dialog only. An existing route or saved
+// desktop always requires a separate, deliberate change in preferences.
 @Composable internal fun InviteConfirmation(
-    offer: JSONObject, status: LinkState, dismiss: () -> Unit, pair: () -> Unit
+    offer: JSONObject, status: LinkState, dismiss: () -> Unit, pair: (Boolean) -> Unit
 ) {
     val mode = offer.getString("mode")
+    val firstLocal = mode == "local" && status.mode == "off" && status.devices.isEmpty()
     val route = methods.getValue(mode)
     val expires = offer.getLong("expires") * 1000
     var expired by remember(offer) { mutableStateOf(System.currentTimeMillis() >= expires) }
@@ -260,7 +262,7 @@ private fun available(mode: String) = mode != "direct" || BuildConfig.DIRECT_CON
         expired -> "This code has expired. Show a new code on your desktop."
         status.error -> "Secure pairing storage is unavailable. Reset connections before pairing."
         !available(mode) -> "$route is unavailable in this build. Choose another method on both devices."
-        mode != status.mode -> "Choose $route in Connection preferences, then scan a new code."
+        mode != status.mode && !firstLocal -> "Choose $route in Connection preferences, then scan a new code."
         else -> null
     }
     AlertDialog(
@@ -275,14 +277,18 @@ private fun available(mode: String) = mode != "direct" || BuildConfig.DIRECT_CON
                     Note("One-time code expires at $time.")
                 }
                 Gap()
-                Text(problem ?: "Check that the desktop name matches. Approve this phone there to let both devices read each other’s reports.")
+                if (firstLocal && problem == null) {
+                    Text("Turn on local sharing for this Wi-Fi network or hotspot. No internet connection is needed.")
+                    Gap()
+                }
+                Text(problem ?: "Check the computer name. Approve this phone there to let both devices read each other’s reports.")
             }
         },
         confirmButton = {
             if (problem == null) TextButton(onClick = {
                 // Also check at the tap, including after returning from the background.
-                if (System.currentTimeMillis() >= expires) expired = true else pair()
-            }) { Text("Pair") }
+                if (System.currentTimeMillis() >= expires) expired = true else pair(firstLocal)
+            }) { Text(if (firstLocal) "Enable local sharing and pair" else "Pair") }
             else TextButton(onClick = dismiss) { Text("Got it") }
         },
         dismissButton = {

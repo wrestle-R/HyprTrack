@@ -249,10 +249,10 @@ internal class UsageWidget(private val kind: WidgetKind) : GlanceAppWidget() {
             val reading = remember(hidden, visible, settings) { readWidget(kind, visible, settings, hidden) }
             // A newly ranked app can enter the list while the same session is active.
             val ids = reading.apps.map { it.id }
-            val icons by produceState(initialIcons, ids) {
-                if (ids.isEmpty()) value = emptyMap()
-                else if (ids.toSet() != initialIcons.keys || value !== initialIcons)
-                    value = withContext(Dispatchers.IO) { app.widgetIcons(reading) }
+            val identities by app.identities.collectAsState()
+            val icons by produceState(initialIcons, ids, identities) {
+                value = if (ids.isEmpty()) emptyMap()
+                    else withContext(Dispatchers.IO) { app.widgetIcons(reading) }
             }
             val alternatives = if (Build.VERSION.SDK_INT >= 31) {
                 BundleCompat.getParcelableArrayList(options, AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)

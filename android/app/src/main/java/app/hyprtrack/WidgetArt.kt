@@ -14,7 +14,6 @@ import android.text.TextUtils
 import android.view.View
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
-import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withSave
 import java.time.Instant
@@ -596,14 +595,11 @@ internal class WidgetArt(
             val background = ColorUtils.blendARGB(paper, color, .14f)
             fill(background)
             drawCircle(x,y,radius,paint)
-            val initial = app.label.take(Character.charCount(app.label.codePointAt(0))).uppercase()
-            center(initial,x,y,size*.84f,size*.57f,readable(color, surface = background))
+            val letters = badgeLetters(app.id, app.label)
+            center(letters,x,y,size*.84f,size*.46f,readable(color, surface = background))
         } else {
-            withSave {
-                clipPath(Path().apply { addCircle(x,y,radius,Path.Direction.CW) })
-                fill(ink)
-                drawBitmap(icon,null,RectF(x-radius,y-radius,x+radius,y+radius),paint)
-            }
+            fill(ink)
+            drawBitmap(icon,null,RectF(x-radius,y-radius,x+radius,y+radius),paint)
         }
     }
 
@@ -750,13 +746,6 @@ internal class WidgetArt(
 }
 
 internal fun Context.widgetIcons(reading: WidgetReading): Map<String, Bitmap> = buildMap {
-    for (app in reading.apps) {
-        try {
-            put(app.id, packageManager.getApplicationIcon(app.id).toBitmap(96,96))
-        } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
-            // Uninstalled, renamed or invisible on this Android version. Use its initial.
-        } catch (_: SecurityException) {
-            // Managed profiles can deny icon access.
-        }
-    }
+    val identities = tracker.identities.value
+    for (app in reading.apps) identities.icon(app.id)?.let { put(app.id, it) }
 }

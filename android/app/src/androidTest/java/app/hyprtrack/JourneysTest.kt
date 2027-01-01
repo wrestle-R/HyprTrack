@@ -160,8 +160,21 @@ class JourneysTest {
 
     private fun tab(name: String) {
         tap(hasTestTag("tab-$name"))
-        val selected = ui.onNodeWithTag("tab-$name").assertIsSelected()
-        if (name == "Apps") selected.assertTextContains("Activity")
+        ui.onNodeWithTag("tab-$name").assertIsSelected().assertTextContains(name)
+    }
+
+    private fun openActivity() {
+        tab(TODAY)
+        ui.onNodeWithTag("tab-$APPS").assertDoesNotExist()
+        find(hasScrollToIndexAction()).performScrollToNode(hasText("All apps") and hasClickAction())
+        tap("All apps")
+        find(hasContentDescription("Back"))
+        show("Activity")
+        ui.onNodeWithTag("tab-$TODAY").assertIsSelected()
+    }
+
+    private fun systemBack() {
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
     }
 
     private fun setup(capture: (String) -> Unit = {}) {
@@ -201,6 +214,12 @@ class JourneysTest {
         show("Tracking is off")
         ui.onNodeWithText("Get started").assertDoesNotExist()
         assertNoFocusTab()
+        // No permission and no readings. The app list must still be reachable.
+        openActivity()
+        activityList().performScrollToNode(hasText("Installed"))
+        tap("Installed")
+        icon("Back")
+        show("HyprTrack")
         runBlocking { app.startFocus(1).join() }
         assertNull(app.timer())
 
@@ -351,7 +370,7 @@ class JourneysTest {
         ui.onNodeWithText("Focus time").assertDoesNotExist()
         tab("Dataflow")
         show("Total transferred")
-        tab("Apps")
+        openActivity()
         show("Find an app")
         timeline()
         openNotes()
@@ -382,8 +401,13 @@ class JourneysTest {
         dialog("Save limit")
         ui.waitUntil(15_000) { app.state.value.limits[SyntheticHistory.NOTES] == 15 }
         ui.waitUntil(15_000) { scheduler.getPendingJob(104)?.intervalMillis == 15 * MINUTE }
-        icon("Back to report")
+        ui.onNodeWithContentDescription("Back").assertDoesNotExist()
+        systemBack()
         ui.onNodeWithContentDescription("Back to report").assertDoesNotExist()
+        show("Find an app")
+        systemBack()
+        show("HyprTrack")
+        ui.onNodeWithTag("tab-$TODAY").assertIsSelected()
         wellbeing()
         show("Enable Focus").assertIsOff()
         tap("App limits")
@@ -416,7 +440,7 @@ class JourneysTest {
     }
 
     private fun backFromConnect() {
-        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        systemBack()
         show("Search settings")
     }
 
@@ -444,6 +468,25 @@ class JourneysTest {
         backFromConnect()
         openConnect("Connection preferences")
         backFromConnect()
+        tap("Privacy")
+        tap("Inspect activity")
+        find(hasContentDescription("Back"))
+        ui.onNodeWithTag("tab-$MORE").assertIsSelected()
+        icon("Back")
+        show("Your records")
+        // A new widget intent must discard the previous Settings origin.
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.startActivity(Intent(activity, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra("page", WidgetKind.Apps.page).putExtra("fromWidget", WidgetKind.Apps.name))
+        }
+        find(hasContentDescription("Back"))
+        show("Activity")
+        ui.onNodeWithTag("tab-$TODAY").assertIsSelected()
+        find(hasContentDescription("Choose date range")).assertTextContains(TODAY)
+        systemBack()
+        show("HyprTrack")
+        tab(MORE)
         tap("Storage and retention")
         tap("Privacy mode")
         dialog("Cancel")
@@ -714,7 +757,7 @@ class JourneysTest {
             // Seven days of Wi-Fi and mobile counters in the fixture.
             show(formatBytes(3_490_000_000L))
             capture("09-dataflow")
-            tab("Apps")
+            openActivity()
             show("Find an app")
             val viewport = activityList().getUnclippedBoundsInRoot()
             for (label in listOf("Apps", "Timeline", "Installed", "Excluded")) {

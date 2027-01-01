@@ -31,7 +31,7 @@ internal fun Retention.displayName() = if (this == Retention.PRIVATE) "Privacy m
     Column(Modifier.selectableGroup()) {
         Retention.entries.forEach { mode ->
             val selected = mode == s.retention
-            Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton) {
                 if (!selected) {
                     if (mode == Retention.ALL) app.setRetention(mode) else confirm = mode
                 }
@@ -96,7 +96,7 @@ private fun Context.storageUse(): StorageUse {
     } else {
         StorageBreakdown(size)
         if (size.total == null) {
-            SettingAction("Android storage settings", "Check app storage in Android settings.") {
+            SettingsDestination(SettingsIcon.Storage, "Android storage settings", external = true) {
                 context.launchSafely(context.appDetails())
             }
         }
@@ -107,7 +107,7 @@ private fun Context.storageUse(): StorageUse {
     Title("History storage", 19, modifier = Modifier.semantics { heading() })
     RetentionChoices(s)
     HorizontalDivider(color = divider)
-    SettingAction("Manage local history", "Inspect records, clear history or reset HyprTrack.", action = privacy)
+    SettingsDestination(SettingsIcon.Privacy, "Manage local history", action = privacy)
 }
 
 @Composable internal fun StorageBreakdown(size: StorageUse) {
@@ -237,9 +237,9 @@ private fun Tracker.manageHistory(action: HistoryAction, start: String, failure:
     Title("Your records", 19, modifier = Modifier.semantics { heading() })
     Gap(6)
     Note("This device keeps its own history. HyprTrack leaves it out of Android backups. Paired devices can request reports while connected, even if the laptop is locked.")
-    SettingAction("Inspect activity", "Review apps and individual sessions. Select this device to make changes.") { go(APPS) }
-    SettingAction("Connected devices", "Check which devices can see your reports and revoke access.") { go("Connect") }
-    SettingAction("Data export and import", "Save a copy of this device's history or import missing days.", action = archive)
+    SettingsDestination(SettingsIcon.Tracking, "Inspect activity", "Select this device to edit its records.") { go(APPS) }
+    SettingsDestination(SettingsIcon.Devices, "Connected devices", "Review or revoke access to reports.") { go("Connect") }
+    SettingsDestination(SettingsIcon.Transfer, "Data export and import", action = archive)
     Gap(24)
     HorizontalDivider(color = divider)
     Gap(24)
@@ -247,11 +247,13 @@ private fun Tracker.manageHistory(action: HistoryAction, start: String, failure:
     Gap(6)
     Note("These actions can't erase Android's usage logs, activity on other devices, saved images or exported archives. Delete those copies separately.")
     if (!status.busy) {
-        SettingAction("Clear local history", "Delete records and app limits. Keep settings, goals, exclusions and paired devices.", destructive = true) {
+        SettingsDestination(SettingsIcon.Delete, "Clear local history",
+            "Delete records and app limits. Keep settings, goals, exclusions and paired devices.", destructive = true) {
             confirmation = "history"
         }
         HorizontalDivider(color = divider)
-        SettingAction("Reset HyprTrack", "Delete history, settings, goals and exclusions. Disconnect all devices and restart setup. Android permissions stay in place.", destructive = true) {
+        SettingsDestination(SettingsIcon.Reset, "Reset HyprTrack",
+            "Delete history, settings, goals and exclusions. Disconnect all devices and restart setup. Android permissions stay in place.", destructive = true) {
             confirmation = "reset"
         }
     }

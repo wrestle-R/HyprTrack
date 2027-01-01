@@ -207,6 +207,20 @@ internal object Connect : DefaultLifecycleObserver {
         }
     }
 
+    // Explicit consent on a first local scan only. Check the authoritative
+    // snapshot again after returning from the camera, before changing mode.
+    suspend fun enableFirstLocal(): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val current = openLocked() ?: return@withLock false
+            val snapshot = state.value
+            if (!visible || snapshot.error || snapshot.mode != "off" || snapshot.devices.isNotEmpty())
+                return@withLock false
+            val result = JSONObject(current.command(operation("mode").put("mode", "local").toString()))
+            publishLocked()
+            visible && !result.has("error") && state.value.mode == "local"
+        }
+    }
+
     suspend fun change(command: JSONObject): Boolean = withContext(Dispatchers.IO) {
         val n = lock.withLock { openLocked() } ?: return@withContext false
         val ok = !JSONObject(n.command(command.toString())).has("error")

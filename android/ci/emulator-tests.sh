@@ -124,6 +124,7 @@ run_test DeviceTabsTest || failed=1
 run_test CombinedDataflowTest || failed=1
 run_test ReportInteractionTest || failed=1
 run_test SettingsUiTest || failed=1
+run_test SettingsIndexUiTest || failed=1
 run_test CombinedDashboardTest || failed=1
 mkdir -p evidence/combined
 adb exec-out run-as app.hyprtrack tar -cf - files/combined |

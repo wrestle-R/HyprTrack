@@ -4,7 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,6 +16,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -23,9 +28,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -138,13 +145,34 @@ fun Context.askUsage() {
 
 @Composable internal fun SettingsSearch(label: String, query: String, change: (String) -> Unit) {
     val focus = LocalFocusManager.current
-    OutlinedTextField(query, change, Modifier.fillMaxWidth(), singleLine = true,
-        label = { Text(label) }, leadingIcon = { Icon(Icons.Filled.Search, null) },
-        trailingIcon = if (query.isEmpty()) null else {{
-            IconButton(onClick = { change("") }) { Icon(Icons.Filled.Clear, "Clear search") }
-        }}, shape = RoundedCornerShape(16.dp),
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(24.dp)
+    val style = MaterialTheme.typography.bodyLarge
+    BasicTextField(query, change,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
+            .then(if (focused) Modifier.border(1.5.dp, accent, shape) else Modifier)
+            .semantics { if (query.isNotEmpty()) contentDescription = label },
+        singleLine = true, interactionSource = interactions,
+        textStyle = style.copy(color = ink), cursorBrush = SolidColor(accent),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+        decorationBox = { field ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Search, null, Modifier.size(21.dp), tint = if (focused) accent else hint)
+                }
+                Box(Modifier.weight(1f).padding(vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) Text(label, color = hint, style = style)
+                    field()
+                }
+                if (query.isEmpty()) Spacer(Modifier.width(16.dp))
+                else IconButton(onClick = { change("") }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Filled.Clear, "Clear search", Modifier.size(20.dp), tint = hint)
+                }
+            }
+        })
 }
 
 @Composable internal fun GoalSettings(dailyOnly: Boolean = false) {

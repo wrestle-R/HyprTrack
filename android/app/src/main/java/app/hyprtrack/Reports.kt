@@ -31,10 +31,16 @@ import kotlin.math.roundToInt
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun ReportHeader(title: String, action: String, onAction: () -> Unit) {
+@Composable internal fun ReportHeader(title: String, action: String, glyph: String? = null, onAction: () -> Unit) {
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Title(title, 20, modifier = Modifier.padding(vertical = 12.dp))
-        TextButton(onClick = onAction) { Text(action) }
+        TextButton(onClick = onAction) {
+            if (glyph != null) {
+                Glyph(glyph, accent, 18)
+                Spacer(Modifier.width(7.dp))
+            }
+            Text(action)
+        }
     }
 }
 
@@ -118,7 +124,7 @@ internal fun percent(part: Long, total: Long): String {
         }
     }, {
         Panel {
-            ReportHeader("Top apps", "All apps") { go(APPS) }
+            ReportHeader("Top apps", "All apps", APPS) { go(APPS) }
             val apps = remember(report, selected) {
                 when {
                     selected < 0 -> report.apps
@@ -144,6 +150,13 @@ internal fun percent(part: Long, total: Long): String {
             }
         }
     })
+}
+
+@Composable internal fun ActivityEntry(open: () -> Unit) {
+    Panel {
+        ReportHeader("Activity", "All apps", APPS, open)
+        Note("Find installed or excluded apps and review your timeline.")
+    }
 }
 
 @Composable internal fun DashboardStats(
@@ -187,7 +200,7 @@ internal fun percent(part: Long, total: Long): String {
                     "Entertainment", if (classified) duration(report.classTime(categories, "Entertainment")) else "Unset")
                 Gap(6)
                 Note(if (classified) "Only time in apps you classified is included."
-                    else "Open an app in Activity to classify how you use it.")
+                    else "Choose All apps above to classify how you use each app.")
             }
         }
     }, {

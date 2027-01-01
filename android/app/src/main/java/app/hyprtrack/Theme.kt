@@ -63,11 +63,11 @@ private val lightScheme = lightColorScheme(
 )
 
 private val darkScheme = darkColorScheme(
-    primary = Color(0xffffa371), onPrimary = Color(0xff301400), primaryContainer = Color(0xff49291b),
-    onPrimaryContainer = Color(0xffffbc95), background = Color(0xff101114), surface = Color(0xff191a1e),
-    onSurface = Color(0xfff6f6f7), onBackground = Color(0xfff6f6f7), onSurfaceVariant = Color(0xffbabcc7),
-    outline = Color(0xff8e929e), outlineVariant = Color(0xff36383f), secondary = Color(0xff81d0c6),
-    secondaryContainer = Color(0xff49291b), onSecondaryContainer = Color(0xffffbb93)
+    primary = Color(0xffff8e48), onPrimary = Color(0xff301400), primaryContainer = Color(0xff422414),
+    onPrimaryContainer = Color(0xffffbc95), background = Color(0xff080809), surface = Color(0xff131314),
+    onSurface = Color(0xfff6f6f7), onBackground = Color(0xfff6f6f7), onSurfaceVariant = Color(0xffb2b2b7),
+    outline = Color(0xff909095), outlineVariant = Color(0xff2c2c2f), secondary = Color(0xff81d0c6),
+    secondaryContainer = Color(0xff422414), onSecondaryContainer = Color(0xffffbb93)
 )
 
 // Use the same neutral ramps on panels, text fields, menus and dialog surfaces.
@@ -92,8 +92,8 @@ private val desktopLight = lightScheme.copy(
     primaryContainer = Color(0xfff9e9dd), onSurfaceVariant = Color(0xff545b67)
 ).neutrals()
 private val desktopDark = darkScheme.copy(
-    background = Color(0xff121113), surface = Color(0xff171717), primary = Color(0xffe99359),
-    onSurface = Color(0xffe8e8e8), onSurfaceVariant = Color(0xffb2b2b2), outlineVariant = Color(0xff383838)
+    primary = Color(0xffff934d),
+    onSurface = Color(0xffe8e8e8), onSurfaceVariant = Color(0xffb2b2b2)
 ).neutrals()
 
 @Composable private fun themeScheme(key: String): ColorScheme {

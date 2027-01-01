@@ -70,7 +70,8 @@ internal fun Context.openWidgetEditor(kind: WidgetKind, id: Int = INVALID_APPWID
     val reading = remember(state, settings, kind, placement, resume, look, width, height) {
         readWidget(kind, app.widgetSnapshot(kind, state), settings, app.widgetHidden(placement))
     }
-    val icons by produceState<Map<String, Bitmap>>(emptyMap(),reading.apps) {
+    val identities by app.identities.collectAsStateWithLifecycle()
+    val icons by produceState<Map<String, Bitmap>>(emptyMap(), reading.apps, identities) {
         value = withContext(Dispatchers.IO) { app.widgetIcons(reading) }
     }
     val art = remember(settings, look, reading, icons, config) {

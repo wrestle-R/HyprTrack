@@ -5,7 +5,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -20,6 +25,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -28,8 +35,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
@@ -42,7 +51,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-val tabs = listOf(TODAY, INSIGHTS, FLOW, APPS, MORE)
+private val tabs = listOf(TODAY, INSIGHTS, FLOW, MORE)
+private val reports = listOf(TODAY, INSIGHTS, FLOW, APPS)
 private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
 
 @Composable fun Dashboard(s: State, page: String, widgetPeriod: String? = null, go: (String) -> Unit) = HyprTheme {
@@ -59,13 +69,15 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
     val current = when {
         page == FOCUS && !s.focusEnabled -> MORE
         page == WRAPPED && !wrapped -> MORE
-        page in tabs || page in listOf(FOCUS, WRAPPED, "Connect", "Connection", "Scan", "Limits") -> page
+        page in tabs || page in listOf(APPS, FOCUS, WRAPPED, "Connect", "Connection", "Scan", "Limits") -> page
         else -> TODAY
     }
     LaunchedEffect(s.ready, setup, current, page) {
         if (s.ready && !setup && page != current) go(current)
     }
-    var parent by rememberSaveable { mutableStateOf(MORE) }
+    // A Top apps widget opens Activity directly, without a preceding tab click.
+    var parent by rememberSaveable { mutableStateOf(if (page == APPS) TODAY else MORE) }
+    val selectedTab = if (current in tabs) current else parent
     val navigate: (String) -> Unit = { destination ->
         if (destination !in tabs) parent = if (current in tabs) current else MORE
         go(destination)
@@ -75,7 +87,7 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
     BackHandler(!setup && current != TODAY || connecting, back)
     Surface(Modifier.fillMaxSize(), color = base) {
         when {
-            !s.ready && (setup || current !in tabs || current == MORE) -> Box(
+            !s.ready && (setup || current !in reports) -> Box(
                 Modifier.safeDrawingPadding().padding(16.dp)
             ) { ReportPending() }
             connecting -> ConnectPage(current == "Scan", back, preferences = current == "Connection")
@@ -91,7 +103,8 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
                 val scale = LocalDensity.current.fontScale
                 val compact = maxWidth < 360.dp * scale
                 val wide = maxWidth >= 920.dp && scale < 1.5f
-                val compactPicker = compact || maxHeight < 275.dp * scale
+                val compactPicker = compact || maxHeight < 275.dp * scale ||
+                    (current == APPS && maxWidth < 400.dp * scale)
                 val pad = if (rail && maxWidth >= 800.dp) 24.dp else 16.dp
                 val haptics = LocalHapticFeedback.current
                 val selectTab: (String) -> Unit = {
@@ -102,52 +115,44 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
                 }
                 Column {
                     Row(Modifier.fillMaxWidth().weight(1f)) {
-                        if (rail) NavigationRail(containerColor = sheet, windowInsets = WindowInsets(0,0,0,0)) {
-                            Column(Modifier.verticalScroll(rememberScrollState()),
-                                horizontalAlignment = Alignment.CenterHorizontally) {
-                                Gap(8)
-                                Mark()
-                                Gap(12)
-                                for (tab in tabs) {
-                                    val active = current == tab
-                                    NavigationRailItem(active, { selectTab(tab) },
-                                        { Glyph(tab, if (active) accent else hint) },
-                                        modifier = Modifier.testTag("tab-$tab"), label = { Text(tabName(tab)) })
-                                }
-                            }
-                        }
+                        if (rail) DashboardNavigation(true, selectedTab, selectTab)
                         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                             Column(Modifier.widthIn(max = if (wide) 1100.dp else 680.dp).fillMaxSize()
                                 .padding(horizontal = pad)) {
-                                val reports = current in tabs && current != MORE
+                                val showingDetail = remember(current) { mutableStateOf(false) }
                                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    if (current !in tabs) IconButton(onClick = back) {
+                                    if (current !in tabs && !showingDetail.value) IconButton(onClick = back) {
                                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                                     } else if (!rail && !compact && current == TODAY) Mark(28)
                                     Title(if (current == TODAY) "HyprTrack" else tabName(current),
                                         if (compact) 19 else 22, modifier = Modifier.weight(1f))
-                                    if (reports) RangeButton(stored, range, s.today, compactPicker) {
+                                    if (current in reports) RangeButton(stored, range, s.today, compactPicker) {
                                         requestedPeriod = null
                                         prefs.edit().putString("range", it).apply()
                                     }
-                                    if (s.refreshing) CircularProgressIndicator(
+                                    if (current in reports && s.refreshing) CircularProgressIndicator(
                                         Modifier.padding(13.dp).size(22.dp), strokeWidth = 2.dp)
-                                    else IconButton(onClick = { app.scope.launch { app.refresh(force = true) } }) {
+                                    else if (current in reports) IconButton(onClick = { app.scope.launch { app.refresh(force = true) } }) {
                                         Icon(Icons.Default.Refresh, "Refresh report", tint = hint)
                                     }
                                 }
                                 if (!s.ready) ReportPending()
-                                else if (reports) {
+                                else if (current in reports) {
                                     // A phone app stays selected while a new date range loads.
                                     // Keep only its id in memory, outside the range subscription.
                                     val phoneApp = remember(current) { mutableStateOf<String?>(null) }
                                     DeviceReport(s, range.from, range.through) { state, days, remote ->
-                                        key(current, remote, if (remote) range else null) {
-                                            val registry = if (remote) null else LocalSaveableStateRegistry.current
-                                            CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
-                                                ReportBody(current, state, days, range, remote, wide, wrapped, phoneApp, navigate)
+                                        val registry = if (remote) null else LocalSaveableStateRegistry.current
+                                        CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                                            // Return to the same place in Today after browsing All apps.
+                                            // Keep that position inside the active source and range.
+                                            val overview = if (current == TODAY || current == APPS)
+                                                key(range) { rememberLazyListState() } else null
+                                            key(current, remote, if (remote) range else null) {
+                                                ReportBody(current, state, days, range, remote, wide, wrapped,
+                                                    phoneApp, showingDetail, overview, navigate)
                                             }
                                         }
                                     }
@@ -168,18 +173,60 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
                             }
                         }
                     }
-                    if (!rail) NavigationBar(containerColor = sheet, windowInsets = WindowInsets(0,0,0,0)) {
-                        for (tab in tabs) {
-                            val active = current == tab
-                            NavigationBarItem(active, { selectTab(tab) }, { Glyph(tab, if (active) accent else hint) },
-                                modifier = Modifier.testTag("tab-$tab"),
-                                label = { Text(tabName(tab), fontSize = 11.sp, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis) })
-                        }
-                    }
+                    if (!rail) DashboardNavigation(false, selectedTab, selectTab)
                 }
             }
         }
+    }
+}
+
+@Composable internal fun DashboardNavigation(rail: Boolean, selected: String, select: (String) -> Unit) {
+    val scale = LocalDensity.current.fontScale
+    if (rail) {
+        BoxWithConstraints(Modifier.width((76.dp * scale).coerceIn(88.dp, 144.dp)).fillMaxHeight()) {
+            val short = maxHeight < 384.dp * scale.coerceAtLeast(1f)
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).selectableGroup(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = if (short) Arrangement.Center else Arrangement.spacedBy(8.dp)) {
+                if (!short) {
+                    Gap(8)
+                    Mark()
+                    Gap(4)
+                }
+                for (tab in tabs) {
+                    DashboardTab(tab, selected == tab, select, Modifier.fillMaxWidth(), short)
+                }
+            }
+        }
+        VerticalDivider(color = divider)
+    } else {
+        HorizontalDivider(color = divider)
+        // Keep icons aligned and the entire row tappable when a larger label wraps.
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup()) {
+            for (tab in tabs) DashboardTab(tab, selected == tab, select, Modifier.weight(1f).fillMaxHeight())
+        }
+    }
+}
+
+@Composable private fun DashboardTab(
+    tab: String, active: Boolean, select: (String) -> Unit, modifier: Modifier, short: Boolean = false
+) {
+    val color = if (active) accent else hint
+    Column(modifier.testTag("tab-$tab").clip(RoundedCornerShape(16.dp))
+        .selectable(active, role = Role.Tab) { select(tab) }
+        .heightIn(min = if (short) 56.dp else 72.dp)
+        .padding(vertical = if (short) 2.dp else 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = if (short) Arrangement.Center else Arrangement.Top) {
+        Box(Modifier.size(54.dp, 32.dp)
+            .background(if (active) accent.copy(alpha = .14f) else Color.Transparent, CircleShape),
+            contentAlignment = Alignment.Center) {
+            Glyph(tab, color)
+        }
+        Gap(3)
+        Text(tab, style = MaterialTheme.typography.labelMedium, color = color,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -201,13 +248,14 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
 
 @Composable internal fun ReportBody(
     page: String, s: State, days: List<Day>, range: ReportRange, remote: Boolean,
-    wide: Boolean, wrapped: Boolean, phoneApp: MutableState<String?>, go: (String) -> Unit
+    wide: Boolean, wrapped: Boolean, phoneApp: MutableState<String?>,
+    showingDetail: MutableState<Boolean>? = null, overview: LazyListState? = null, go: (String) -> Unit
 ) {
     val app = LocalContext.current.tracker
     val version = prefVersion()
     val activity = remember(range) { ActivityFilters(app.prefs) }
     val flowFilters = remember(range) { FlowFilters(app.prefs) }
-    val list = key(range) { rememberLazyListState() }
+    val list = if (page == TODAY && overview != null) overview else key(range) { rememberLazyListState() }
     // Desktop and Combined selections belong only to the current live report.
     // A disconnect or a change of peer disposes their selection with its data.
     var detail by if (remote) {
@@ -238,6 +286,11 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
     }
     BackHandler(id != null) { detail = null }
     if (id != null) {
+        // AppDetail owns Back while visible, including in a live peer report.
+        if (page == APPS && showingDetail != null) DisposableEffect(showingDetail) {
+            showingDetail.value = true
+            onDispose { showingDetail.value = false }
+        }
         key(id, range) {
             val period = if (onTimeline && selectedDay != null) ReportRange(selectedDay.date, selectedDay.date) else range
             val source = remember(devices, period, report, history) {
@@ -283,7 +336,7 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
                 TODAY -> {
                     if (!denied || hasUsage) item {
                         key(range) { Overview(s, report, range, previous, priorNote, categories, remote, wide, inspect, go, plotHeight) }
-                    }
+                    } else item { ActivityEntry { go(APPS) } }
                     item { DashboardStats(s, report, range, categories, remote, wide, go) }
                 }
                 INSIGHTS -> if (!denied || hasUsage) item {

@@ -5,10 +5,13 @@ import android.annotation.SuppressLint
 import android.app.*
 import android.app.job.*
 import android.content.*
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.SystemClock
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -63,13 +66,14 @@ data class State(
     val updated: Long = 0,
     val problem: String? = null,
     val excluded: Set<String> = emptySet(),
-    val focusEnabled: Boolean = false
+    val focusEnabled: Boolean = false,
+    val observedLabels: Map<String, String> = emptyMap()
 ) {
     fun label(id: String) = when (id) {
         ARCHIVE -> "Archived apps"
         "#other" -> "System and unidentified"
         "#shared" -> "Shared app identities"
-        else -> labels[id] ?: id
+        else -> appName(id, labels[id]) ?: observedLabels[id] ?: fallbackName(id)
     }
     val current get() = days.lastOrNull { it.date == today } ?: Day(today)
 }
@@ -86,6 +90,9 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
     val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val state = MutableStateFlow(State())
+    internal val identities = MutableStateFlow(AppIdentities(this))
+    private var identityUpdate: Job? = null
+    private lateinit var identityConfig: Configuration
     // Only the visible remote report subscribes. Reuse the foreground refresh
     // cycle without persisting a timestamp or starting a second timer.
     private val refreshEvents = MutableSharedFlow<Boolean>(
@@ -103,16 +110,50 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        identityConfig = Configuration(resources.configuration)
+        ContextCompat.registerReceiver(this, object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_PACKAGE_REMOVED && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+                reloadIdentities()
+            }
+        }, IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
         startConnect(this)
         notifications.createNotificationChannels(listOf(
             NotificationChannel(ALERTS, "Daily limits", NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel(SESSIONS, "Focus sessions", NotificationManager.IMPORTANCE_DEFAULT)))
     }
 
-    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+    override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // The launcher bitmap uses the app's fonts, the current system palette and density.
-        if (state.value.ready) scope.launch { updateWidgets(this@Tracker, state.value) }
+        val relevant = ActivityInfo.CONFIG_LOCALE or ActivityInfo.CONFIG_DENSITY or ActivityInfo.CONFIG_UI_MODE
+        if (identityConfig.updateFrom(newConfig) and relevant != 0) reloadIdentities()
+        else if (state.value.ready) scope.launch { updateWidgets(this@Tracker, state.value) }
+    }
+
+    // Coalesce bursts of component changes. Refresh presentation only, without
+    // collecting usage or firing reminders in response to a package broadcast.
+    private fun reloadIdentities() {
+        identityUpdate?.cancel()
+        identityUpdate = scope.launch {
+            delay(300)
+            serial.withLock {
+                val current = state.value
+                val next = AppIdentities(this@Tracker)
+                val previous = identities.value
+                if (previous.loaded && current.labels == previous.installed) {
+                    val labels = next.installed
+                    state.value = current.copy(labels = labels, observedLabels = next.observed(current.days, labels))
+                }
+                identities.value = next
+                if (current.ready) updateWidgets(this@Tracker, state.value)
+            }
+        }
     }
 
     fun notificationsEnabled(): Boolean = notifications.areNotificationsEnabled() &&
@@ -217,6 +258,7 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
         }
         editor.commit()
         store.erase(System.currentTimeMillis(), reset)
+        identities.value.clearLookups()
         clearSnapshots()
     }
 
@@ -324,8 +366,9 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
     private fun publish(problem: String? = null) {
         val today = LocalDate.now()
         val labels = state.value.labels.ifEmpty { appLabels() }
+        val days = store.snapshot(today)
         val next = State(allowed = hasUsageAccess(), ready = true, today = today,
-            days = store.snapshot(today), labels = labels,
+            days = days, labels = labels, observedLabels = identities.value.observed(days, labels),
             limits = limits(), timer = timer(), retention = retention(),
             updated = prefs.getLong("updated",0), problem = problem,
             excluded = store.excluded(), focusEnabled = focusEnabled)

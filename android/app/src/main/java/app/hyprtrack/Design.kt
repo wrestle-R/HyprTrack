@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -24,7 +25,10 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.core.graphics.drawable.toBitmap
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -67,16 +71,49 @@ val base @Composable get() = MaterialTheme.colorScheme.background
 }
 
 @Composable fun Badge(id: String, name: String) {
-    val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(null,id) {
-        value = withContext(Dispatchers.IO) {
-            if (id.startsWith('#') || id.startsWith("desktop:")) null else runCatching {
-                context.packageManager.getApplicationIcon(id).toBitmap(96,96).asImageBitmap()
-            }.getOrNull()
+    val identities by LocalContext.current.tracker.identities.collectAsState()
+    // Reset immediately on a row rebind. A previous app's icon must never appear
+    // next to the new name while its own lookup is in flight.
+    key(id, identities) {
+        val bitmap by produceState<ImageBitmap?>(null) {
+            if (isPhonePackage(id)) value = withContext(Dispatchers.IO) {
+                identities.icon(id)?.asImageBitmap()
+            }
         }
+        val image = bitmap
+        if (image != null) Image(image, null, Modifier.size(40.dp))
+        else BadgeFallback(id, name, identities.isHome(id))
     }
-    Box(Modifier.size(40.dp).clip(CircleShape).background(tint), contentAlignment=Alignment.Center) {
-        bitmap?.let { Image(it,null,Modifier.fillMaxSize()) } ?: Title(name.take(1).uppercase(),18,accent)
+}
+
+@Composable private fun BadgeFallback(id: String, name: String, home: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val (background, foreground) = when (Math.floorMod(id.hashCode(), 3)) {
+        0 -> colors.primaryContainer to colors.onPrimaryContainer
+        1 -> colors.secondaryContainer to colors.onSecondaryContainer
+        else -> colors.tertiaryContainer to colors.onTertiaryContainer
+    }
+    Box(Modifier.size(40.dp).background(background, CircleShape).clearAndSetSemantics {},
+        contentAlignment = Alignment.Center) {
+        when (badgeKind(id, home)) {
+            BadgeKind.HOME -> Icon(Icons.Default.Home, null, tint = foreground)
+            BadgeKind.SYSTEM -> Icon(Icons.Default.Settings, null, tint = foreground)
+            BadgeKind.SHARED -> Icon(Icons.Default.Share, null, tint = foreground)
+            BadgeKind.ARCHIVE -> Canvas(Modifier.size(22.dp)) {
+                val u = size.width / 22
+                drawRoundRect(foreground, Offset(3*u, 6*u), Size(16*u, 13*u), CornerRadius(2*u), style = Stroke(2*u))
+                drawRoundRect(foreground, Offset(u, 2*u), Size(20*u, 5*u), CornerRadius(u))
+                drawLine(foreground, Offset(9*u, 11*u), Offset(13*u, 11*u), 2*u, StrokeCap.Round)
+            }
+            BadgeKind.DESKTOP -> Canvas(Modifier.size(22.dp)) {
+                val u = size.width / 22
+                drawRoundRect(foreground, Offset(u, 3*u), Size(20*u, 13*u), CornerRadius(2*u), style = Stroke(2*u))
+                drawLine(foreground, Offset(11*u, 16*u), Offset(11*u, 19*u), 2*u)
+                drawLine(foreground, Offset(6*u, 19*u), Offset(16*u, 19*u), 2*u, StrokeCap.Round)
+            }
+            BadgeKind.LETTERS -> Text(badgeLetters(id, name), color = foreground,
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
     }
 }
 
@@ -128,40 +165,67 @@ val base @Composable get() = MaterialTheme.colorScheme.background
     }
 }
 
-@Composable fun Glyph(name: String, color: Color) {
-    Canvas(Modifier.size(24.dp)) {
-        val u = size.width / 24f
-        fun line(x: Float,y: Float,xx: Float,yy: Float) =
-            drawLine(color, Offset(x*u,y*u),Offset(xx*u,yy*u),u*2,StrokeCap.Round)
-        when(name) {
-            TODAY -> {
-                line(5f,4f,5f,20f);line(19f,4f,19f,20f)
-                line(2f,12f,9f,12f);line(9f,12f,11f,7f);line(11f,7f,14f,17f)
-                line(14f,17f,16f,12f);line(16f,12f,22f,12f)
-            }
-            INSIGHTS -> {
-                line(4f,14f,4f,20f);line(9f,6f,9f,20f);line(14f,11f,14f,20f);line(19f,3f,19f,20f)
-            }
-            FLOW -> {
-                line(7f,4f,7f,20f);line(3f,16f,7f,20f);line(7f,20f,11f,16f)
-                line(17f,4f,17f,20f);line(13f,8f,17f,4f);line(17f,4f,21f,8f)
-            }
-            APPS -> {
-                for (x in listOf(3f, 13f)) for (y in listOf(3f, 13f)) {
-                    drawRoundRect(color, Offset(x*u, y*u), Size(7*u, 7*u),
-                        CornerRadius(1.7f*u), style=Stroke(1.8f*u))
+@Composable fun Glyph(name: String, color: Color, sizeDp: Int = 24) {
+    Canvas(Modifier.size(sizeDp.dp)) {
+        val stroke = Stroke(1.85f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        scale(size.width / 24f, pivot = Offset.Zero) {
+            fun line(x: Float, y: Float, endX: Float, endY: Float) =
+                drawLine(color, Offset(x, y), Offset(endX, endY), stroke.width, StrokeCap.Round)
+            fun outline(path: Path.() -> Unit) = drawPath(Path().apply(path), color, style = stroke)
+            when (name) {
+                TODAY -> {
+                    // The pulse crosses both stems of HyprTrack's H.
+                    line(5.5f, 3.5f, 5.5f, 20.5f)
+                    line(18.5f, 3.5f, 18.5f, 20.5f)
+                    outline {
+                        moveTo(2f, 12.5f)
+                        lineTo(9f, 12.5f)
+                        lineTo(11f, 7.5f)
+                        lineTo(14f, 17f)
+                        lineTo(16f, 12.5f)
+                        lineTo(22f, 12.5f)
+                    }
                 }
-            }
-            FOCUS -> {
-                drawCircle(color,u*8,Offset(u*12,u*13),style=Stroke(2*u))
-                line(10f,2f,14f,2f);line(12f,13f,15f,9f)
-            }
-            else -> {
-                for (i in 0..2) {
-                    val y = (5+i*7).toFloat()
-                    val x = if (i==1) 16f else 8f
-                    line(3f,y,x-3,y);line(x+3,y,21f,y)
-                    drawCircle(color,u*2.4f,Offset(x*u,y*u),style=Stroke(1.8f*u))
+                INSIGHTS -> {
+                    outline {
+                        moveTo(9f, 17f)
+                        cubicTo(9f, 14f, 5f, 13.5f, 5f, 9f)
+                        cubicTo(5f, 5.1f, 8.1f, 2f, 12f, 2f)
+                        cubicTo(15.9f, 2f, 19f, 5.1f, 19f, 9f)
+                        cubicTo(19f, 13.5f, 15f, 14f, 15f, 17f)
+                        close()
+                    }
+                    line(10f, 21f, 14f, 21f)
+                    line(12f, 17f, 12f, 12f)
+                    line(10f, 10f, 12f, 12f)
+                    line(14f, 10f, 12f, 12f)
+                }
+                FLOW -> {
+                    line(7f, 4f, 7f, 20f)
+                    line(3f, 16f, 7f, 20f)
+                    line(7f, 20f, 11f, 16f)
+                    line(17f, 4f, 17f, 20f)
+                    line(13f, 8f, 17f, 4f)
+                    line(17f, 4f, 21f, 8f)
+                }
+                APPS -> {
+                    for (x in listOf(3f, 14f)) for (y in listOf(3f, 14f)) {
+                        drawRoundRect(color, Offset(x, y), Size(7f, 7f), CornerRadius(1.7f), style = stroke)
+                    }
+                }
+                FOCUS -> {
+                    drawCircle(color, 8f, Offset(12f, 13f), style = stroke)
+                    line(10f, 2f, 14f, 2f)
+                    line(12f, 13f, 15f, 9f)
+                }
+                else -> {
+                    for (i in 0..2) {
+                        val y = 5f + i * 7f
+                        val x = if (i == 1) 16f else 8f
+                        line(3f, y, x - 2.5f, y)
+                        line(x + 2.5f, y, 21f, y)
+                        drawCircle(color, 2.5f, Offset(x, y), style = stroke)
+                    }
                 }
             }
         }

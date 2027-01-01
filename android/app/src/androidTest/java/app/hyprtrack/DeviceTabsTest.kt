@@ -85,6 +85,13 @@ class DeviceTabsTest {
                 }
             }
         }
+        ui.onNodeWithText("Enable local sharing and pair").assertExists()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.runOnIdle {
+            assertTrue(approved.isEmpty())
+            status = LinkState(mode = "direct")
+            offer = invite("Studio")
+        }
         ui.onNodeWithText("Choose Local network only", substring = true).assertExists()
         ui.onNodeWithText("Pair").assertDoesNotExist()
         ui.onNodeWithText("Got it").performClick()
@@ -231,6 +238,41 @@ class DeviceTabsTest {
         }
         ui.onAllNodes(hasClickAction()).assertCountEquals(0)
         ui.runOnIdle { assertEquals(listOf(0 to false, 0 to true), choices) }
+    }
+
+    @Test fun dashboardBarAndRailHaveFourLabeledTouchTargets() {
+        var rail by mutableStateOf(false)
+        var scale by mutableFloatStateOf(1f)
+        var selected by mutableStateOf(TODAY)
+        ui.setContent {
+            HyprTheme {
+                val density = Density(LocalDensity.current.density, scale)
+                CompositionLocalProvider(LocalDensity provides density) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        val frame = Modifier.width(280.dp).testTag("tabs")
+                        if (rail) Row(frame.fillMaxHeight()) { DashboardNavigation(true, selected) { selected = it } }
+                        else Column(frame) { DashboardNavigation(false, selected) { selected = it } }
+                    }
+                }
+            }
+        }
+        for (vertical in listOf(false, true)) for (size in listOf(1f, 2f)) {
+            ui.runOnIdle { rail = vertical; scale = size }
+            ui.onAllNodes(hasClickAction()).assertCountEquals(4)
+            ui.onNodeWithTag("tab-$APPS").assertDoesNotExist()
+            val labels = listOf("Today", "Insights", "Dataflow", "Settings")
+            val positions = labels.map { label ->
+                control(label).tap()
+                val bounds = control(label).assertIsSelected().getUnclippedBoundsInRoot()
+                ui.onAllNodes(isSelected()).assertCountEquals(1)
+                val layouts = mutableListOf<TextLayoutResult>()
+                ui.onNodeWithText(label, useUnmergedTree = true)
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                assertFalse("Truncated $label at scale $size", layouts.single().hasVisualOverflow)
+                if (vertical) bounds.top else bounds.left
+            }
+            assertTrue(positions.zipWithNext().all { (a, b) -> a < b })
+        }
     }
 
     @Test fun narrowActivityShowsEveryChoiceAtNormalAndDoubleTextSize() {

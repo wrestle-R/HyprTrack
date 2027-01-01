@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
@@ -51,13 +52,17 @@ private fun Context.granted(permission: String) = checkSelfPermission(permission
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun Capability(
-    label: String, status: String, detail: String, action: String, open: () -> Unit
+    icon: SettingsIcon, label: String, status: String, detail: String, action: String, open: () -> Unit
 ) {
-    FlowRow(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { heading() },
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Title(label, 19, modifier = Modifier.alignByBaseline())
-        Text(status, modifier = Modifier.alignByBaseline().semantics { liveRegion = LiveRegionMode.Polite },
-            style = MaterialTheme.typography.labelLarge, color = hint)
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { heading() },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(icon.vector, null, Modifier.size(22.dp), tint = hint)
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, Modifier.padding(end = 10.dp).alignByBaseline(),
+                style = MaterialTheme.typography.titleMedium, color = ink)
+            Text(status, modifier = Modifier.alignByBaseline().semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium, color = hint)
+        }
     }
     Gap(5)
     Note(detail)
@@ -68,7 +73,7 @@ private fun Context.granted(permission: String) = checkSelfPermission(permission
 @Composable internal fun UsagePermission(s: State, review: (() -> Unit)? = null) {
     val context = LocalContext.current
     val allowed = remember(resumeVersion(), s.allowed) { context.hasUsageAccess() }
-    Capability("Usage Access", if (allowed) "Allowed" else "Off", when {
+    Capability(SettingsIcon.Tracking, "Usage Access", if (allowed) "Allowed" else "Off", when {
         allowed -> "HyprTrack can read screen time, pickups and available Wi-Fi and mobile data totals."
         review != null -> "Turn on Usage Access in Permissions to record screen time, pickups and data usage."
         else -> "For screen time, pickups and data usage, select HyprTrack in Android settings and turn on Usage Access."
@@ -129,7 +134,7 @@ internal fun reminderAccess(
     if (showOnlyProblems) Gap(14)
     val canRequest = access == ReminderAccess.Off && !asked && Build.VERSION.SDK_INT >= 33 &&
         !context.granted(Manifest.permission.POST_NOTIFICATIONS)
-    Capability("Reminder notifications", access.status, access.detail, when {
+    Capability(SettingsIcon.Notifications, "Reminder notifications", access.status, access.detail, when {
         review != null -> "Review reminders"
         canRequest -> "Allow reminders"
         else -> "Notification settings"
@@ -171,7 +176,7 @@ internal fun reminderAccess(
         granted -> "Turn on Count notifications in App limits to start counting."
         else -> "To count alerts, allow access and turn on Count notifications in App limits."
     }
-    Capability("Notification counting", status,
+    Capability(SettingsIcon.Counts, "Notification counting", status,
         "Reminders work without counting. Android grants access to notification contents. $next",
         if (review == null) "Manage notification counting" else "Review notification counting") {
         if (review != null) review() else {
@@ -191,12 +196,12 @@ internal fun reminderAccess(
     val exempt = remember(version) {
         context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
     }
-    Capability("Background activity", if (restricted) "Restricted" else "Allowed",
+    Capability(SettingsIcon.Background, "Background activity", if (restricted) "Restricted" else "Allowed",
         "Android schedules report updates and reminders. Restrictions can delay both.", "App settings") {
         context.launchSafely(context.appDetails())
     }
     Gap(14)
-    Capability("Battery optimization", if (exempt) "Exempt" else "Optimized",
+    Capability(SettingsIcon.Battery, "Battery optimization", if (exempt) "Exempt" else "Optimized",
         if (exempt) "Android can still delay some background work."
         else "You can keep optimization on. Android may delay reminders while the phone is idle.",
         "Battery settings") {
@@ -227,12 +232,12 @@ internal fun reminderAccess(
     Gap(14)
     HorizontalDivider(color = divider)
     Gap(18)
-    Capability("Camera", camera,
+    Capability(SettingsIcon.Camera, "Camera", camera,
         "The scanner uses your camera to read a desktop pairing code.", "Manage camera access") {
         context.launchSafely(context.appDetails())
     }
     Gap(14)
-    Capability("Network access", if (network) "Allowed" else "Unavailable",
+    Capability(SettingsIcon.Connection, "Network access", if (network) "Allowed" else "Unavailable",
         "HyprTrack Connect uses the network to show reports from paired devices. Android manages network restrictions.",
         "Review network access") {
         context.launchSafely(context.appDetails())

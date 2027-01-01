@@ -353,7 +353,8 @@ class LiveReportTest {
             assertFalse(app.hasUsageAccess())
             assertEquals(stamp, app.state.value.updated)
             assertEquals(0, timelineReads.get())
-            ui.onNodeWithTag("tab-$APPS").performClick()
+            ui.onNodeWithText("All apps").performScrollTo().performClick()
+            ui.onNodeWithTag("tab-$TODAY").assertIsSelected()
             select("Timeline")
             ui.waitUntil(15000) { timelineReads.get() >= 2 }
             val list = ui.onNode(hasScrollToIndexAction() and
@@ -366,7 +367,8 @@ class LiveReportTest {
             select(sessionMarker)
             ui.waitUntil(15000) { shown("Total usage") }
             ui.onNodeWithContentDescription("Back to report").performClick()
-            ui.onNodeWithTag("tab-$TODAY").performClick()
+            ui.onNodeWithContentDescription("Back").performClick()
+            ui.onNode(hasText("Test laptop") and hasClickAction()).assertIsSelected()
             select("Combined")
             ui.waitUntil(15000) { shown("Combined screen time") }
             ui.onNodeWithText(duration(local.total + 3 * MINUTE)).assertExists()
@@ -395,7 +397,10 @@ class LiveReportTest {
             chart.assertIsSelected()
             ui.onNodeWithText(hourWindow(7)).assertExists()
 
-            ui.onNodeWithTag("tab-$APPS").performClick()
+            list.performScrollToNode(hasText("All apps"))
+            ui.onNodeWithText("All apps").performScrollTo().performClick()
+            combined.assertIsSelected()
+            ui.onNodeWithTag("tab-$TODAY").assertIsSelected()
             val search = ui.onNode(hasSetTextAction())
             search.performTextInput(marker)
             search.performImeAction()
