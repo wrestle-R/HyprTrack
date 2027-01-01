@@ -70,7 +70,8 @@ class WrappedPreviewTest {
 
     private fun ready(label: String) {
         ui.waitUntil(10_000) {
-            ui.onAllNodes(hasText("Save PNG") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            ui.onAllNodes(hasContentDescription(label, substring = true)).fetchSemanticsNodes().isNotEmpty() &&
+                ui.onAllNodes(hasText("Save PNG") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         ui.onNodeWithContentDescription(label, substring = true).assertExists()
         ui.onNodeWithText("Share").assertIsEnabled()
@@ -213,6 +214,9 @@ class WrappedPreviewTest {
         }
         fun pending(index: Int): Print {
             ui.waitUntil(10_000) { requests.size > index }
+            // The held renderer starts during composition. The preview and
+            // buttons live in a BoxWithConstraints measured on the next frame.
+            ui.mainClock.advanceTimeByFrame()
             disabled()
             ui.onNodeWithText("Preparing snapshot…").assertIsDisplayed()
             val size = print().fetchSemanticsNode().size

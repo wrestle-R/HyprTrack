@@ -442,24 +442,30 @@ private suspend fun exportPoster(context: Context, image: Bitmap, year: Int, sav
     val scope = key(story,style,request) { rememberCoroutineScope() }
     var busy by remember(scope) { mutableStateOf(false) }
     var expanded by remember(scope) { mutableStateOf(false) }
-    val result = key(scope) {
-        produceState<Result<Bitmap>?>(null) {
-            value = try { Result.success(render(ctx,story,style)) }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Result.failure(e) }
-        }.value
+    // Keep the result with its exact inputs. A producer restart alone can
+    // leave its old value visible until the replacement bitmap is ready.
+    val print = remember(story,style,request) { mutableStateOf<Result<Bitmap>?>(null) }
+    LaunchedEffect(print) {
+        val rendered = try { Result.success(render(ctx,story,style)) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Result.failure(e) }
+        ensureActive()
+        print.value = rendered
     }
+    val result = print.value
     val image = result?.getOrNull()
     val fg = Color(cream)
     val description = remember(story,hideApps) { story.describe(Chapter.POSTER,hideApps=hideApps) }
     fun change(update: PosterOptions.() -> PosterOptions) {
         if (busy || !scope.isActive) return
+        // Cancel a stale tap immediately, before the next composition.
+        print.value = null
         options.value = options.value.update()
         generation++
     }
     fun output(save: Boolean) {
         // A second tap can arrive before Compose has disabled the buttons.
-        if (image == null || busy || request != generation || !scope.isActive) return
+        if (image == null || print.value?.getOrNull() !== image || busy || request != generation || !scope.isActive) return
         busy = true
         scope.launch {
             try { export(ctx,image,story.year,save) }

@@ -77,18 +77,18 @@ run_test() {
 }
 run_test HistoryTest
 run_test LedgerV2Test
-run_test WrappedPosterTest
-run_test WrappedPreviewTest
+failed=0
+run_test WrappedPosterTest || failed=1
+run_test WrappedPreviewTest || failed=1
 mkdir -p evidence/story
 adb exec-out run-as app.hyprtrack tar -cf - files/story |
-    tar -xf - -C evidence/story --strip-components=2
-test "$(wc -l < evidence/story/calendar.csv)" -eq 25
+    tar -xf - -C evidence/story --strip-components=2 || failed=1
+test "$(wc -l < evidence/story/calendar.csv)" -eq 25 || failed=1
 for name in 365-landscape 365-portrait phone desktop-time combined hidden-landscape preparing retry; do
-    test -s "evidence/story/$name.png"
+    test -s "evidence/story/$name.png" || failed=1
 done
-run_test ConnectTest
-run_test DesktopTimelineTest
-failed=0
+run_test ConnectTest || failed=1
+run_test DesktopTimelineTest || failed=1
 run_test WidgetArtTest || failed=1
 run_test WidgetSpeechTest || failed=1
 run_test WidgetRenderTest || failed=1
