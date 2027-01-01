@@ -26,7 +26,7 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: android/app/libs/connect.aar
-          key: connect-v1-${{ hashFiles('android/connect/**/*.go','android/connect/**/*.mod','android/connect/**/*.sum','android/ci/native.sh') }}-${{ vars.HYPRTRACK_SIGNAL_URL }}
+          key: connect-v1-${{ hashFiles('android/connect/**/*.go','android/connect/**/*.mod','android/connect/**/*.sum','android/ci/native.sh','android/ci/native-notices.py') }}-${{ vars.HYPRTRACK_SIGNAL_URL }}
           fail-on-cache-miss: true
       - name: Assemble a disposable fixture package
         run: |

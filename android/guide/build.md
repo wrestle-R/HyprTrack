@@ -26,7 +26,9 @@ Use the [Android workflow](../../.github/workflows/android.yml) on your fork. It
 
 Set the public repository variable `HYPRTRACK_SIGNAL_URL` to your approved HTTPS Worker origin for Direct internet. Use the same value for both builds. Leave it empty for local connections and embedded Tailscale only. The native build and Gradle both read this variable. Keep provider credentials out of both clients. See [how the connection works](connect.md#away-from-home).
 
-The runner uses Java 17, the [pinned Go version](../connect/go.mod) and the checked-in Gradle wrapper. These are the build steps from `android/`, including the native build on a cache miss.
+The runner uses Java 17, Python 3, the [pinned Go version](../connect/go.mod) and the checked-in Gradle wrapper. The native build reads the linked modules for all three architectures and bundles their licenses in `assets/connect-LICENSE.txt`. The Android workflow checks that the same file reaches the optimized APK.
+
+Run these commands from `android/` to build both the native library and the app.
 
 ```sh
 sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'

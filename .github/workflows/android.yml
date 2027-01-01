@@ -7,6 +7,7 @@ on:
       - '!android/connect/**/*_test.go'
       - 'android/connect/**/go.*'
       - 'android/ci/native.sh'
+      - 'android/ci/native-notices.py'
       - 'android/gradle/**'
       - 'android/*.gradle.kts'
       - 'android/gradle.properties'
@@ -22,6 +23,7 @@ on:
       - '!android/connect/**/*_test.go'
       - 'android/connect/**/go.*'
       - 'android/ci/native.sh'
+      - 'android/ci/native-notices.py'
       - 'android/gradle/**'
       - 'android/*.gradle.kts'
       - 'android/gradle.properties'
@@ -58,7 +60,7 @@ jobs:
         id: bindings
         with:
           path: android/app/libs/connect.aar
-          key: connect-v1-${{ hashFiles('android/connect/**/*.go','android/connect/**/*.mod','android/connect/**/*.sum','android/ci/native.sh') }}-${{ vars.HYPRTRACK_SIGNAL_URL }}
+          key: connect-v1-${{ hashFiles('android/connect/**/*.go','android/connect/**/*.mod','android/connect/**/*.sum','android/ci/native.sh','android/ci/native-notices.py') }}-${{ vars.HYPRTRACK_SIGNAL_URL }}
       - uses: actions/setup-go@v6
         if: steps.bindings.outputs.cache-hit != 'true'
         with:
@@ -80,6 +82,11 @@ jobs:
           grep -q 'android.permission.INTERNET' manifest.txt
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
           for abi in arm64-v8a armeabi-v7a x86_64; do unzip -Z1 "$apk" | grep -Fx "lib/$abi/libgojni.so"; done
+          unzip -p app/libs/connect.aar assets/connect-LICENSE.txt > native-notices.txt
+          grep -q '^Go runtime go' native-notices.txt
+          grep -q '^tailscale.com v' native-notices.txt
+          grep -q '^github.com/pion/webrtc/' native-notices.txt
+          unzip -p "$apk" assets/connect-LICENSE.txt | cmp - native-notices.txt
           if grep -E 'ACCESSIBILITY_SERVICE|AccessibilityService|BIND_VPN_SERVICE|QUERY_ALL_PACKAGES' manifest.txt; then
             echo "Unexpected sensitive capability in release"; exit 1
           fi
