@@ -121,6 +121,14 @@ if [[ "$api" == 32 ]]; then
     grep -Fxq 'widget_provider_reset=2 hidden=1' evidence/widget-host.txt || failed=1
 fi
 run_test DeviceTabsTest || failed=1
+mkdir -p evidence/navigation
+adb exec-out run-as app.hyprtrack tar -cf - files/navigation |
+    tar -xf - -C evidence/navigation --strip-components=2 || failed=1
+for layout in bar rail; do
+    for size in 1x 2x; do
+        test -s "evidence/navigation/$layout-$size.png" || failed=1
+    done
+done
 run_test CombinedDataflowTest || failed=1
 run_test ReportInteractionTest || failed=1
 run_test SettingsUiTest || failed=1

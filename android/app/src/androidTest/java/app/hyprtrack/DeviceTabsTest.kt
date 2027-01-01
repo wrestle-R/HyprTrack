@@ -1,6 +1,7 @@
 package app.hyprtrack
 
 import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
 import android.os.Looper
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -18,6 +20,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import java.time.LocalDate
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -289,9 +292,30 @@ class DeviceTabsTest {
                 val layout = layouts.single()
                 assertFalse("Truncated $label at scale $size, rail=$vertical, box=${layout.size}, " +
                     "content=${layout.multiParagraph.width}×${layout.multiParagraph.height}", layout.hasVisualOverflow)
-                if (vertical) bounds.top else bounds.left
+                assertEquals("A word wrapped in $label at scale $size, rail=$vertical", 1, layout.lineCount)
+                bounds
             }
-            assertTrue(positions.zipWithNext().all { (a, b) -> a < b })
+            val (today, insights, dataflow, settings) = positions
+            when {
+                vertical -> assertTrue(positions.zipWithNext().all { (a, b) -> a.bottom <= b.top + .01.dp })
+                size == 1f -> assertTrue(positions.zipWithNext().all { (a, b) -> a.right <= b.left + .01.dp })
+                else -> {
+                    assertTrue(today.right <= insights.left + .01.dp && dataflow.right <= settings.left + .01.dp)
+                    assertTrue(today.bottom <= dataflow.top + .01.dp && insights.bottom <= settings.top + .01.dp)
+                    assertEquals(today.top, insights.top)
+                    assertEquals(dataflow.top, settings.top)
+                }
+            }
+            val layout = if (vertical) "rail" else "bar"
+            val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "navigation")
+            check(directory.isDirectory || directory.mkdirs())
+            val bitmap = ui.onNodeWithTag("tabs").captureCommittedImage().asAndroidBitmap()
+            try {
+                val file = File(directory, "$layout-${size.toInt()}x.png")
+                file.outputStream().buffered().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally {
+                bitmap.recycle()
+            }
         }
     }
 

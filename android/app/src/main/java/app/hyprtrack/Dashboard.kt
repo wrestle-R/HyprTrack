@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val tabs = listOf(TODAY, INSIGHTS, FLOW, MORE)
+private val tabPairs = tabs.chunked(2)
 private val reports = listOf(TODAY, INSIGHTS, FLOW, APPS)
 private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
 
@@ -201,33 +202,53 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
         VerticalDivider(color = divider)
     } else {
         HorizontalDivider(color = divider)
-        // Let the real font layout determine height. At fractional densities
-        // an intrinsic height can be one pixel short of the last baseline.
-        Row(Modifier.fillMaxWidth().selectableGroup()) {
-            for (tab in tabs) DashboardTab(tab, selected == tab, select, Modifier.weight(1f))
+        // The longest label takes just over 51 dp in Outfit at normal size.
+        // Keep the user's text size and move the icons beside their labels
+        // when four columns would split a word.
+        BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+            if (maxWidth < 55.dp * tabs.size * scale) {
+                Column {
+                    for (pair in tabPairs) Row(Modifier.fillMaxWidth()) {
+                        for (tab in pair) DashboardTab(tab, selected == tab, select, Modifier.weight(1f), beside = true)
+                    }
+                }
+            } else Row(Modifier.fillMaxWidth()) {
+                for (tab in tabs) DashboardTab(tab, selected == tab, select, Modifier.weight(1f))
+            }
         }
     }
 }
 
 @Composable private fun DashboardTab(
-    tab: String, active: Boolean, select: (String) -> Unit, modifier: Modifier, short: Boolean = false
+    tab: String, active: Boolean, select: (String) -> Unit, modifier: Modifier,
+    short: Boolean = false, beside: Boolean = false
 ) {
     val color = if (active) accent else hint
-    Column(modifier.testTag("tab-$tab").clip(RoundedCornerShape(16.dp))
+    val highlight = if (active) accent.copy(alpha = .14f) else Color.Transparent
+    val labelWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+    val target = modifier.testTag("tab-$tab").clip(RoundedCornerShape(16.dp))
         .selectable(active, role = Role.Tab) { select(tab) }
+    if (beside) {
+        Row(target.background(highlight).heightIn(min = 52.dp).padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Glyph(tab, color, 20)
+            Text(tab, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+                color = color, fontWeight = labelWeight, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        return
+    }
+    Column(target
         .heightIn(min = if (short) 56.dp else 72.dp)
         .padding(vertical = if (short) 2.dp else 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = if (short) Arrangement.Center else Arrangement.Top) {
-        Box(Modifier.size(54.dp, 32.dp)
-            .background(if (active) accent.copy(alpha = .14f) else Color.Transparent, CircleShape),
+        Box(Modifier.size(54.dp, 32.dp).background(highlight, CircleShape),
             contentAlignment = Alignment.Center) {
             Glyph(tab, color)
         }
         Gap(3)
-        Text(tab, style = MaterialTheme.typography.labelMedium, color = color,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(tab, Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelMedium, color = color,
+            fontWeight = labelWeight, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
