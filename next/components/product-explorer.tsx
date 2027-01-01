@@ -32,7 +32,7 @@ export function ProductExplorer() {
   },[]);
   return <div className="product-explorer">
     <div className="product-frame" id="product-panel" role="tabpanel" aria-labelledby={`product-tab-${index}`}>
-      <div className="product-chrome"><span><i /><i /><i /></span><span className="mono">HyprTrack Desktop / v{VERSION}</span></div>
+      <div className="product-chrome"><span><i /><i /><i /></span><span className="mono">HyprTrack Linux / v{VERSION}</span></div>
       {views.map((view, i) => <div key={view.title} hidden={index !== i}>
         {(["light", "dark"] as const).map(mode => <Image key={mode} src={mode === "light" ? view.lightImage : view.darkImage} alt={`HyprTrack ${mode} ${view.alt}`} sizes="(max-width: 900px) 95vw, 76vw" loading="eager" placeholder="blur" className={`product-image theme-preview-${mode}`} />)}
       </div>)}

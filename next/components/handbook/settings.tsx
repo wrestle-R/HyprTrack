@@ -9,7 +9,7 @@ export function Appearance() {
       <p>Adjust Text size and Sidebar width here too. Small windows show icons only.</p>
       <h3>Reduced motion in system settings</h3>
       <p>Turn on reduced motion in your system settings to skip the theme animation.</p>
-      <p>On Linux, Desktop 2.6.0 can freeze during a theme change if WebKitGTK has graphics acceleration turned off. If that happens, enable reduced motion and restart HyprTrack. If the app stays in your tray, choose <strong>Quit</strong> there first.</p>
+      <p>On Linux without graphics acceleration, HyprTrack uses a short fade. If switching themes froze the dashboard in 2.6.0, choose <strong>Quit</strong> from the tray, reopen HyprTrack and <Link href="/docs/updating">update to 2.6.1 or later</Link>.</p>
     </Section>
     <Section number="02" title="What counts as focused time" id="focus">
       <h3>Settings → Focus → Enable Focus</h3>

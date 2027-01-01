@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
-import { QuickStart } from "@/components/quick-start";
+import { PlatformRelease, QuickStart } from "@/components/quick-start";
 import { DayDial } from "@/components/day-dial";
 import { ProductExplorer } from "@/components/product-explorer";
-import { ANDROID_VERSION, VERSION } from "@/lib/site";
 
 export const metadata: Metadata = { alternates:{canonical:"/"} };
 
@@ -18,7 +17,7 @@ export default function Home() {
           <a className="text-link" href="/demo">Try the demo</a>
           <a className="text-link" href="#features">Features</a>
         </div>
-        <p className="hero-platform mono">Desktop v{VERSION} · Android v{ANDROID_VERSION} · Free</p>
+        <PlatformRelease />
       </div>
       <DayDial />
       <div className="principles"><div>Local by default.</div><div>One day, two screens.</div><div>Open source, always.</div></div>

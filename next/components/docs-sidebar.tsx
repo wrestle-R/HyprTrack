@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { ANDROID_VERSION, DOCS, VERSION } from "@/lib/site";
+import { DOCS, PLATFORM_VERSIONS } from "@/lib/site";
 
 const aliases: Partial<Record<typeof DOCS[number]["slug"],string>> = {
   collector: "autostart auto start auto-start",
@@ -26,7 +26,8 @@ export function DocsSidebar() {
   const filtered = DOCS.filter(doc =>
     `${doc.title} ${doc.description} ${aliases[doc.slug] ?? ""}`.toLowerCase().includes(search));
   const current = DOCS.find(doc => pathname === `/docs/${doc.slug}`);
-  const version = current?.slug === "android" ? ANDROID_VERSION : VERSION;
+  const slug = current?.slug;
+  const version = PLATFORM_VERSIONS[slug === "android" || slug === "mac" || slug === "windows" ? slug : "linux"];
 
   useEffect(() => {
     if (open || destination.current !== pathname) return;
@@ -62,6 +63,6 @@ export function DocsSidebar() {
       </nav>
       {!filtered.length && <p className="docs-no-results" role="status">No matching chapter. Try “collector” or “focus”.</p>}
     </div>
-    <Link href="/releases" className="mono docs-sidebar-version">Handbook for v{version}</Link>
+    <Link href="/releases" className="mono docs-sidebar-version">{slug === "connect" ? "All releases" : `Handbook for v${version}`}</Link>
   </div></aside>;
 }

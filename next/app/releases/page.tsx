@@ -46,11 +46,11 @@ export default function Releases() {
     </nav>
     <LatestRelease id={`v${VERSION}`} platform="Linux" version={VERSION} files={LINUX_FILES}
       requirements="x86_64 · AppImage, DEB or RPM">
-      <h3>Phone reports in Overview</h3>
+      <h3>Switch themes without freezing the dashboard</h3>
       <ul>
-        <li>Open Settings → Devices to <Link href="/docs/connect">pair your Android phone</Link>. The first click on Pair a phone turns on local Wi-Fi sharing and shows the QR code in HyprTrack.</li>
-        <li>Choose This desktop, your phone or Combined in Overview. Combined counts overlapping screen time once.</li>
-        <li>Dataflow can recover missing app names from running processes. When only the protocol is known, you’ll see TCP or UDP traffic.</li>
+        <li>If graphics acceleration is off, switching between light and dark now uses a short fade. With reduced motion on, the theme changes immediately.</li>
+        <li>Using the AppImage? Open Settings → Updates → Check for updates, then choose Install &amp; restart.</li>
+        <li>Open Settings → Devices → Pair a phone to <Link href="/docs/connect">connect Android</Link>. Existing pairings carry over.</li>
         <li><a href="/demo">Try the dashboard</a> with sample data. Pairing is available only in the installed app.</li>
       </ul>
       <p className="release-requirements">Installs the AppImage and starts recording now and at login. Requires glibc, GTK 3, WebKitGTK 4.1 and Python 3.10+. <Link href="/docs/start">Check your desktop setup</Link>.</p>
@@ -96,6 +96,12 @@ export default function Releases() {
     </LatestRelease>
     <section className="archive" id="archive" aria-labelledby="archive-title">
       <h2 id="archive-title">Previous versions</h2>
+      <Release version="v2.6.0" date="1 Jan 2027" title="Phone reports in Overview">
+        <ul>
+          <li>Added phone pairing in Settings → Devices. Choose This desktop, your phone or Combined in Overview. Combined counts overlapping screen time once.</li>
+          <li>Dataflow can recover missing app names from running processes. When only the protocol is known, you’ll see TCP or UDP traffic.</li>
+        </ul>
+      </Release>
       <Release version="v2.5.0" date="1 Jan 2027" title="Clearer charts and more room in small windows">
         <ul><li>Kept minute labels visible in Overview and Insights. Made the header smaller in narrow windows.</li><li>Made long names easier to read in Wrapped and highlighted the selected layout when saving a snapshot.</li></ul>
       </Release>
@@ -154,7 +160,7 @@ function Release({version,date,title,children}: {
     </summary>
     <div className="release-notes">
       {children}
-      {["v2.3.0", "v2.4.0", "v2.4.1", "v2.5.0"].includes(version) && <a className="text-link" href={`${REPO}/releases/tag/${version}`}>Release files</a>}
+      {["v2.3.0", "v2.4.0", "v2.4.1", "v2.5.0", "v2.6.0"].includes(version) && <a className="text-link" href={`${REPO}/releases/tag/${version}`}>Release files</a>}
     </div>
   </details>;
 }

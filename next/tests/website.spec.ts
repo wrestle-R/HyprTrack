@@ -266,6 +266,9 @@ test("releases show the command, requirements and individual Linux files", async
   await context.grantPermissions(["clipboard-read","clipboard-write"]);
   await page.goto("/releases");
   const latest = page.getByRole("article").first();
+  await expect(latest).toHaveAccessibleName("Linux v" + VERSION);
+  await expect(latest).toContainText("graphics acceleration");
+  await expect(latest).toContainText("Install & restart");
   await expect(latest.getByText(INSTALL, {exact:true})).toBeVisible();
   await expect(latest.getByText(/glibc/)).toBeVisible();
   await latest.getByRole("button", {name:/Copy/}).click();
@@ -309,7 +312,7 @@ test("the original landing layout leads with the day dial and explains platform 
   await expect(hero.getByRole("link",{name:"Features"})).toHaveAttribute("href","#features");
   await expect(hero.getByRole("slider")).toHaveAccessibleDescription("Illustrative data");
   await expect(page.getByRole("group",{name:"Choose your operating system"}).getByRole("button")).toHaveText(["Linux","macOS","Windows","Android"]);
-  await expect(page.locator(".product-chrome")).toContainText(`v${VERSION}`);
+  await expect(page.locator(".product-chrome")).toContainText(`Linux / v${VERSION}`);
 });
 
 test("previous release notes can be read and closed with the keyboard",async({page}) => {
@@ -321,7 +324,7 @@ test("previous release notes can be read and closed with the keyboard",async({pa
   await page.keyboard.press("Enter");
   const link = entry.getByRole("link",{name:"Release files"});
   await expect(link).toBeVisible();
-  await expect(link).toHaveAttribute("href",/releases\/tag\/v2\.5\.0$/);
+  await expect(link).toHaveAttribute("href",/releases\/tag\/v2\.6\.0$/);
   await page.keyboard.press("Space");
   await expect(link).toBeHidden();
 });
@@ -401,6 +404,8 @@ for (const [os, platform, ua, touches] of [
       });
     }, [platform, ua, touches] as const);
     await page.goto("/#download");
+    const versions = { Linux: VERSION, macOS: MAC_VERSION, Windows: WINDOWS_VERSION, Android: ANDROID_VERSION };
+    await expect(page.locator(".hero-platform")).toHaveText(os ? `${os} v${versions[os]} · Free` : "Free on desktop and Android");
     const panel = page.locator("#download");
     await expect(panel.locator(".code-block")).toHaveCount(os ? 1 : 0);
     if (os) await expect(panel.getByRole("button", {name:os, exact:true})).toHaveAttribute("aria-pressed", "true");
@@ -621,7 +626,18 @@ test("Android links reach matching signed release assets, setup and pairing", as
   await expect(android.getByLabel("APK SHA-256 code")).toHaveText(ANDROID_SHA256);
   await android.getByRole("link",{name:/pair your devices/i}).click();
   await expect(page).toHaveURL(/\/docs\/connect$/);
-  await expect(page.locator(".doc-facts span")).toHaveText(["Desktop v"+VERSION, "Android v"+ANDROID_VERSION]);
+  await expect(page.locator(".doc-facts span")).toHaveText(["Desktop v2.6.0+", "Android v"+ANDROID_VERSION]);
+});
+
+test("each handbook chapter points to its own platform version", async ({page}) => {
+  for (const [slug, version] of [["start", VERSION], ["mac", MAC_VERSION], ["windows", WINDOWS_VERSION], ["android", ANDROID_VERSION]]) {
+    await page.goto("/docs/" + slug);
+    await expect(page.locator(".docs-sidebar-version")).toHaveText("Handbook for v" + version);
+  }
+  await page.goto("/docs/connect");
+  await expect(page.locator(".docs-sidebar-version")).toHaveText("All releases");
+  await page.goto("/docs/appearance");
+  await expect(page.getByRole("link", {name:"update to 2.6.1 or later"})).toHaveAttribute("href","/docs/updating");
 });
 
 test("the whole checksum fits a phone and copies without spaces or newlines", async ({page, context}) => {

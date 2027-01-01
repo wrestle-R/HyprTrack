@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
-import { ANDROID_VERSION, INSTALL, MAC_INSTALL, WINDOWS_VERSION } from "@/lib/site";
+import { INSTALL, MAC_INSTALL, PLATFORM_VERSIONS } from "@/lib/site";
 import { CodeBlock } from "./code-block";
 
 const names = { linux: "Linux", mac: "macOS", windows: "Windows", android: "Android" };
@@ -24,6 +24,13 @@ function detect(): Platform | null {
 
 const subscribe = () => () => {};
 const server = () => null;
+
+export function PlatformRelease() {
+  const os = useSyncExternalStore(subscribe, detect, server);
+  return <p className="hero-platform mono">
+    {os ? `${names[os]} v${PLATFORM_VERSIONS[os]} · Free` : "Free on desktop and Android"}
+  </p>;
+}
 
 function InstallCopy({platform}: {platform: Platform | null}) {
   if (!platform) return <>
@@ -73,7 +80,7 @@ export function QuickStart() {
         {(android || windows) && <div className="code-block">
           <div className="code-header">
             <span className="mono">Quick start / {android ? "Android 10+" : "Windows x64"}</span>
-            <span className="mono">v{android ? ANDROID_VERSION : WINDOWS_VERSION}</span>
+            <span className="mono">v{PLATFORM_VERSIONS[platform]}</span>
           </div>
           <div className="install-file">{android
             ? <a className="text-link" href="/android">Download Android APK</a>

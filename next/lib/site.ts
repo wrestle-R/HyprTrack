@@ -1,7 +1,13 @@
-export const VERSION = "2.6.0";
+export const VERSION = "2.6.1";
 export const WINDOWS_VERSION = "2.6.0";
 export const MAC_VERSION = "2.6.0";
 export const ANDROID_VERSION = "1.3.0";
+export const PLATFORM_VERSIONS = {
+  linux: VERSION,
+  mac: MAC_VERSION,
+  windows: WINDOWS_VERSION,
+  android: ANDROID_VERSION,
+};
 export const REPO = "https://github.com/wrestle-R/HyprTrack";
 export const RELEASE = `${REPO}/releases/tag/v${VERSION}`;
 export const ANDROID_RELEASE = `${REPO}/releases/tag/android-v${ANDROID_VERSION}`;
