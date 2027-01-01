@@ -84,7 +84,7 @@ private val sections = linkedMapOf(
     prefVersion()
     var query by rememberSaveable { mutableStateOf("") }
     var exclusions by rememberSaveable { mutableStateOf(false) }
-    var trail by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var trail by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var returnTo by rememberSaveable { mutableStateOf<Section?>(null) }
     val pages = rememberSaveableStateHolder()
     val current = trail.lastOrNull()?.let { Section.valueOf(it) }
@@ -92,7 +92,7 @@ private val sections = linkedMapOf(
         focus.clearFocus()
         if (current != null) {
             pages.removeState(current.name)
-            trail = ArrayList(trail.dropLast(1))
+            trail = trail.dropLast(1)
         }
     }
     BackHandler(current != null || query.isNotEmpty()) {
@@ -106,7 +106,7 @@ private val sections = linkedMapOf(
                 go(if (section == Section.Connection) "Connection" else "Connect")
             }
             Section.Exclusions -> exclusions = true
-            else -> trail = ArrayList(trail + section.name)
+            else -> trail = trail + section.name
         }
     }
 

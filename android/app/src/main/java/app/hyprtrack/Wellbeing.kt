@@ -16,7 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -411,8 +411,10 @@ private fun Tracker.setTime(key: String, minutes: Int) {
     }
     val valid = minutes in 1..180
     val seconds = if (running) (left + 999) / 1000 else if (valid) (minutes ?: 0) * 60L else 0L
-    val scale = LocalDensity.current.fontScale
-    val short = LocalConfiguration.current.screenHeightDp < 720 * scale
+    val window = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val scale = density.fontScale
+    val short = window.height < with(density) { (720 * scale).dp.toPx() }
     val diameter = if (short) 136.dp else 196.dp
     val fraction = when {
         running -> (left.toFloat() / span.coerceAtLeast(1)).coerceIn(0f, 1f)
