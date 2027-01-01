@@ -13,12 +13,14 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.util.SizeF
+import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RemoteViews
@@ -171,7 +173,7 @@ class WidgetHostTest {
                 val image = findViewById<ImageView>(R.id.widget_face)
                 val bitmap = (image?.drawable as? BitmapDrawable)?.bitmap
                 if (image == null || bitmap == null) {
-                    val initial = findViewById<android.view.View>(R.id.widget_title) != null
+                    val initial = findViewById<View>(R.id.widget_title) != null
                     observed("initial=$initial face=${image != null} bitmap=false")
                     return@runOnUiThread null
                 }
@@ -225,7 +227,7 @@ class WidgetHostTest {
                     super.updateAppWidget(views)
                     // Observe each applied layout on the host thread. A refresh
                     // can restore one copy before the other receives its reset.
-                    val title = findViewById<android.view.View>(R.id.widget_title) ?: return
+                    val title = findViewById<View>(R.id.widget_title) ?: return
                     val marker = title.contentDescription?.toString() ?: return
                     if (marker in listOf("reset-0", "reset-1", "reset-2") && findViewById<ImageView>(R.id.widget_face) == null) {
                         resets[appWidgetId] = marker
@@ -267,8 +269,22 @@ class WidgetHostTest {
                             panel
                         }
                         try {
+                            // A system window can take input focus without hiding
+                            // either placement. Check what a launcher can display.
+                            val rect = Rect()
+                            fun visible(copy: AppWidgetHostView) =
+                                copy.isAttachedToWindow && copy.isShown && copy.isLaidOut &&
+                                    copy.getLocalVisibleRect(rect) && !rect.isEmpty
+                            var previousHost = ""
                             ui.waitUntil(10_000) {
-                                ui.runOnUiThread { first.isShown && second.isShown && container.hasWindowFocus() }
+                                ui.runOnUiThread {
+                                    val window = container.windowVisibility == View.VISIBLE
+                                    val both = visible(first) && visible(second)
+                                    val readiness = "window=$window both=$both focus=${container.hasWindowFocus()}"
+                                    if (readiness != previousHost) Log.i("HTWidgetHost", readiness)
+                                    previousHost = readiness
+                                    window && both
+                                }
                             }
                             exerciseCopies(first, second)
                         } finally {
