@@ -412,7 +412,7 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
 
     #[test]
     fn manual_feed_compares_the_installed_version_to_the_current_os_release() {
@@ -521,6 +521,45 @@ mod tests {
         assert!(delivered);
     }
 
+    // A nonblocking listener bounds accept(), but its accepted sockets can
+    // inherit that mode on macOS. Wait for the complete, bounded HTTP header
+    // before choosing the fixture, even if the request spans multiple reads.
+    fn read_update_path(mut stream: &TcpStream) -> String {
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut request = [0; 4096];
+        let mut used = 0;
+        while !request[..used].windows(4).any(|w| w == b"\r\n\r\n") {
+            assert!(used < request.len(), "Oversized updater test request");
+            let n = stream.read(&mut request[used..]).unwrap();
+            assert_ne!(n, 0, "Incomplete updater test request");
+            used += n;
+        }
+        let request = std::str::from_utf8(&request[..used]).unwrap();
+        let mut line = request.split_ascii_whitespace();
+        assert_eq!(line.next(), Some("GET"));
+        line.next().unwrap().to_owned()
+    }
+
+    #[test]
+    fn updater_fixture_handles_a_fragmented_request_on_a_nonblocking_socket() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+        client.write_all(b"GET /late").unwrap();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            client
+                .write_all(b"st.json HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+        });
+        assert_eq!(read_update_path(&server), "/latest.json");
+        sender.join().unwrap();
+    }
+
     fn verify_download(tamper: bool) {
         let root = tempfile::tempdir().unwrap();
         let target = root.path().join("installed.AppImage");
@@ -551,21 +590,14 @@ mod tests {
                         Err(error) => panic!("Local updater test transport failed: {error}"),
                     }
                 };
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                let mut request = [0; 4096];
-                let count = stream.read(&mut request).unwrap();
-                let body =
-                    if String::from_utf8_lossy(&request[..count]).contains("GET /latest.json") {
-                        manifest.as_bytes().to_vec()
-                    } else if tamper {
-                        b"damaged download".to_vec()
-                    } else {
-                        include_bytes!("../tests/fixtures/update.bin").to_vec()
-                    };
+                let body: &[u8] = match read_update_path(&stream).as_str() {
+                    "/latest.json" => manifest.as_bytes(),
+                    "/update.AppImage" if tamper => b"damaged download",
+                    "/update.AppImage" => include_bytes!("../tests/fixtures/update.bin"),
+                    path => panic!("Unexpected updater test path: {path}"),
+                };
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n", body.len()).unwrap();
-                stream.write_all(&body).unwrap();
+                stream.write_all(body).unwrap();
             }
         });
         let mut context = tauri::test::mock_context(tauri::test::noop_assets());
