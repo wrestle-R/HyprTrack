@@ -99,6 +99,20 @@ internal fun reminderAccess(
     else -> ReminderAccess.On
 }
 
+@Composable internal fun reminderStatus(result: Int = 0): ReminderAccess {
+    val context = LocalContext.current
+    val app = context.tracker
+    prefVersion()
+    val focus = app.prefs.getBoolean("focusEnabled", false)
+    return remember(resumeVersion(), result, focus) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        fun muted(id: String) = manager.getNotificationChannel(id)?.importance == NotificationManager.IMPORTANCE_NONE
+        val restricted = Build.VERSION.SDK_INT >= 33 && context.packageManager.isPermissionRevokedByPolicy(
+            Manifest.permission.POST_NOTIFICATIONS, context.packageName)
+        reminderAccess(app.notificationsEnabled(), restricted, muted("limits"), focus, focus && muted("sessions"))
+    }
+}
+
 @Composable internal fun NotificationPermission(
     showOnlyProblems: Boolean = false, review: (() -> Unit)? = null
 ) {
@@ -110,15 +124,7 @@ internal fun reminderAccess(
         result++
         app.refreshWellbeing()
     }
-    prefVersion()
-    val focus = app.prefs.getBoolean("focusEnabled", false)
-    val access = remember(resumeVersion(), result, focus) {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        fun muted(id: String) = manager.getNotificationChannel(id)?.importance == NotificationManager.IMPORTANCE_NONE
-        val restricted = Build.VERSION.SDK_INT >= 33 && context.packageManager.isPermissionRevokedByPolicy(
-            Manifest.permission.POST_NOTIFICATIONS, context.packageName)
-        reminderAccess(app.notificationsEnabled(), restricted, muted("limits"), focus, focus && muted("sessions"))
-    }
+    val access = reminderStatus(result)
     if (showOnlyProblems && access == ReminderAccess.On) return
     if (showOnlyProblems) Gap(14)
     val canRequest = access == ReminderAccess.Off && !asked && Build.VERSION.SDK_INT >= 33 &&
@@ -133,6 +139,12 @@ internal fun reminderAccess(
             Build.VERSION.SDK_INT >= 33 && canRequest -> {
                 asked = true
                 permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            access == ReminderAccess.LimitsMuted || access == ReminderAccess.FocusMuted -> {
+                val channel = if (access == ReminderAccess.LimitsMuted) "limits" else "sessions"
+                context.launchSafely(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, channel), context.notificationSettings())
             }
             else -> context.launchSafely(context.notificationSettings(), context.appDetails())
         }

@@ -88,7 +88,9 @@ class SettingsUiTest {
         state.setContent { Compact(1.3f) { SettingsPage(State()) {} } }
         for (filter in listOf("", "support")) {
             if (filter.isNotEmpty()) {
-                ui.onNode(hasSetTextAction()).performScrollTo().performTextInput(filter).performImeAction()
+                val search = ui.onNode(hasSetTextAction())
+                search.performScrollTo().performTextInput(filter)
+                search.performImeAction()
             }
             for (label in listOf("About and updates", "Troubleshooting")) {
                 val row = visible(ui.onNodeWithText(label))
@@ -176,9 +178,10 @@ class SettingsUiTest {
         try {
             Ledger(context, name).use { ledger ->
                 ledger.replace(Day(today, mapOf("notes" to 2 * MINUTE)), null)
-                assertThrows(IllegalArgumentException::class.java) {
+                val failure = runCatching {
                     ledger.importHistory(malformed.byteInputStream(), Retention.ALL, today)
-                }
+                }.exceptionOrNull()
+                assertTrue(failure is IllegalArgumentException)
                 assertEquals(listOf(today), ledger.days(yesterday, today).map { it.date })
                 assertEquals(1, ledger.importHistory(archive.byteInputStream(), Retention.ALL, today))
                 assertEquals(0, ledger.importHistory(archive.byteInputStream(), Retention.ALL, today))

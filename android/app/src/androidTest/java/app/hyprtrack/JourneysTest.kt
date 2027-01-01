@@ -733,7 +733,9 @@ class JourneysTest {
             capture("13-connected-devices")
             backFromConnect()
             captureSection("Appearance", "AMOLED", "14-appearance")
-            captureSection("Widgets", "Widgets", "14b-widgets")
+            withWidgetTestState(kotlinx.coroutines.flow.MutableStateFlow(app.state.value)) {
+                captureSection("Widgets", "Widgets", "14b-widgets")
+            }
             captureSection("Storage and retention", "History database", "15-retention")
             captureSection("Privacy", "Your records", "15b-privacy")
             captureSection("Data export and import", "Import missing days", "15c-export-import")

@@ -67,14 +67,15 @@ internal fun Context.openWidgetEditor(kind: WidgetKind, id: Int = INVALID_APPWID
     val version = prefVersion()
     val settings = remember(state, version, config) { app.widgetSettings() }
     val resume = resumeVersion()
-    val reading = remember(state, settings, kind, placement, resume) {
-        val source = if (placement == INVALID_APPWIDGET_ID) state else app.widgetSnapshot(kind, state)
-        readWidget(kind, source, settings, app.widgetHidden(placement))
+    val reading = remember(state, settings, kind, placement, resume, look, width, height) {
+        readWidget(kind, app.widgetSnapshot(kind, state), settings, app.widgetHidden(placement))
     }
     val icons by produceState<Map<String, Bitmap>>(emptyMap(),reading.apps) {
         value = withContext(Dispatchers.IO) { app.widgetIcons(reading) }
     }
-    val art = remember(settings, look, reading, icons, config) { WidgetArt(context, reading, look, settings, icons) }
+    val art = remember(settings, look, reading, icons, config) {
+        WidgetArt(context, reading, look, settings, icons, allowStart = false)
+    }
     Canvas(modifier.semantics { contentDescription = reading.description }) {
         drawIntoCanvas {
             val canvas = it.nativeCanvas

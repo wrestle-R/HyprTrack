@@ -90,7 +90,10 @@ import java.util.Locale
                 Gap(8)
                 Note(if (goal) "Get a reminder when you reach the time you want to spend in this app."
                     else "Get a reminder to take a break. The app stays available.")
-                if (!app.notificationsEnabled()) Note("Notifications are off. You can still track progress in App limits.", color = accent)
+                val reminders = reminderStatus()
+                if (reminders != ReminderAccess.On && reminders != ReminderAccess.FocusMuted) {
+                    Note("Reminders are off. You can still track progress in App limits.", color = accent)
+                }
                 if (if (goal) savedGoal > 0 else id in s.limits) {
                     TextButton(onClick = { save(0) }) { Text("Remove $type") }
                 }
@@ -406,13 +409,18 @@ private fun Tracker.setTime(key: String, minutes: Int) {
             }
         }
     }
-    val seconds = if (running) (left + 999) / 1000 else (minutes ?: 0).coerceIn(0, 180) * 60L
+    val valid = minutes in 1..180
+    val seconds = if (running) (left + 999) / 1000 else if (valid) (minutes ?: 0) * 60L else 0L
     val scale = LocalDensity.current.fontScale
     val short = LocalConfiguration.current.screenHeightDp < 720 * scale
     val diameter = if (short) 136.dp else 196.dp
-    val fraction = if (!running) 1f else (left.toFloat() / span.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val fraction = when {
+        running -> (left.toFloat() / span.coerceAtLeast(1)).coerceIn(0f, 1f)
+        valid -> 1f
+        else -> 0f
+    }
     BoxWithConstraints(Modifier.fillMaxWidth().clearAndSetSemantics {
-        contentDescription = focusTimeDescription(seconds, running)
+        contentDescription = if (!running && !valid) "Choose 1 to 180 minutes" else focusTimeDescription(seconds, running)
     }, contentAlignment = Alignment.Center) {
         val ring = scale <= 1.3f && maxWidth >= diameter
         if (ring) {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -141,8 +142,39 @@ class ReportInteractionTest {
         ui.onNodeWithText("24 B", substring = true).assertExists()
         ui.onNodeWithContentDescription("Transfer history")
             .performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
-        ui.onNodeWithText("4 B", substring = true).assertExists()
+        ui.onNodeWithText(" · 4 B", substring = true).assertExists()
         ui.onNodeWithText(range.label).assertExists()
+    }
+
+    @Test fun serviceSearchAndUploadSortUseSeparateAppCounters() {
+        val prefs = ui.activity.getSharedPreferences("report-sort-fixture", Context.MODE_PRIVATE)
+        val filters = FlowFilters(prefs).apply { order = "Total" }
+        val day = Day(today, traffic = mapOf(id to Transfer(800, 10), "camera" to Transfer(10, 390)), networks = 1)
+        val state = State(today = today, days = listOf(day), labels = mapOf(id to "Reader", "camera" to "Camera"))
+        ui.setContent { HyprTheme {
+            LazyColumn(Modifier.fillMaxSize().safeDrawingPadding()) {
+                dataflow(state, Report(state.days), ReportRange(today, today), null, filters, true, false) {}
+            }
+        } }
+        val list = ui.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("Sort · Total"))
+        tap("Sort · Total")
+        tap("Uploaded")
+        list.performScrollToNode(hasText("Camera"))
+        list.performScrollToNode(hasText("Reader"))
+        val camera = ui.onNodeWithText("Camera").assertTextContains("400 B")
+        val reader = ui.onNodeWithText("Reader").assertTextContains("810 B")
+        assertTrue(camera.getUnclippedBoundsInRoot().top < reader.getUnclippedBoundsInRoot().top)
+        list.performScrollToNode(hasSetTextAction())
+        val search = ui.onNode(hasSetTextAction())
+        search.performScrollTo().performTextReplacement("book")
+        search.performImeAction()
+        ui.onNodeWithText("No matching transfers.").assertExists()
+        search.performTextReplacement("reader")
+        search.performImeAction()
+        reader.assertExists()
+        camera.assertDoesNotExist()
+        ui.onNodeWithText("Sort · Uploaded").assertExists()
     }
 
     @Test fun installedWithoutAReadingHasNoMeterAndOnlyAppsOffersTopApps() {
@@ -169,6 +201,31 @@ class ReportInteractionTest {
         tap("Filters (1)")
         tap("Reset")
         ui.onNodeWithText("Reader").assertExists()
+    }
+
+    @Test fun timelineDistinguishesDayRemovalFromOneSessionBeforeConfirming() {
+        val start = today.start(ZoneOffset.UTC) + 9 * 60 * MINUTE
+        val day = Day(today, zoneId = "UTC").withSessions(listOf(AppSession(id, start, start + 10 * MINUTE)))
+        val state = State(today = today, ready = true, allowed = true, labels = mapOf(id to "Reader"))
+        ui.setContent {
+            HyprTheme {
+                val selection = remember { mutableStateOf<String?>(null) }
+                ReportBody(APPS, state, listOf(day), ReportRange(today, today), false, false, false, selection) {}
+            }
+        }
+        tap("Timeline")
+        val list = ui.onNode(hasScrollToIndexAction())
+        val dayButton = hasContentDescription("Delete all history for $today on this phone")
+        list.performScrollToNode(dayButton)
+        ui.onNode(dayButton).performScrollTo().performClick()
+        ui.onNodeWithText("Remove all history for $today", substring = true).assertExists()
+        tap("Cancel")
+        val sessionButton = hasContentDescription("Delete Reader session at", substring = true)
+        list.performScrollToNode(sessionButton)
+        ui.onNode(sessionButton).performScrollTo().performClick()
+        ui.onNodeWithText("Data transfers are unchanged.", substring = true).assertExists()
+        Espresso.pressBack()
+        ui.onNode(sessionButton).assertExists()
     }
 
     @Test fun exclusionPickerRequiresConfirmationAndBackAndCancelLeaveTheAppTracked() {

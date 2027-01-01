@@ -397,7 +397,8 @@ class LiveReportTest {
 
             ui.onNodeWithTag("tab-$APPS").performClick()
             val search = ui.onNode(hasSetTextAction())
-            search.performTextInput(marker).performImeAction()
+            search.performTextInput(marker)
+            search.performImeAction()
             val desktopRow = hasText(newLabel) and hasText("Desktop ·", substring = true) and hasClickAction()
             list.performScrollToNode(desktopRow)
             ui.onNode(desktopRow).performScrollTo().performClick()

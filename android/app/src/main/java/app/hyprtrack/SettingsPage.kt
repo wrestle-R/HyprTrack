@@ -300,8 +300,8 @@ private val sections = linkedMapOf(
         links.forEachIndexed { index, label ->
             TextButton(onClick = {
                 scope.launch {
-                    focus[index].requestFocus()
                     anchors[index].bringIntoView(Rect(0f, 0f, 1f, scroll.viewportSize.toFloat()))
+                    focus[index].requestFocus()
                 }
             }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 6.dp)) {
                 Text(label)

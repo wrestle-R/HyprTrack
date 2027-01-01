@@ -68,6 +68,8 @@ class WidgetHostTest {
     private val readings = MutableStateFlow(sample(17))
     private val providerChanges = mutableSetOf<Int>() // Accessed on the host's main thread.
     private val resets = mutableMapOf<Int, String>()
+    private var redactedCopy: Int? = null
+    private var exposedDuringReset = false
 
     @Before fun disposableOnly() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposable") == "true")
@@ -430,6 +432,10 @@ class WidgetHostTest {
             ): AppWidgetHostView = object : AppWidgetHostView(context) {
                 override fun updateAppWidget(views: RemoteViews?) {
                     super.updateAppWidget(views)
+                    if (appWidgetId == redactedCopy) {
+                        val face = findViewById<ImageView>(R.id.widget_face)
+                        if (face != null && face.contentDescription?.toString() != "HyprTrack") exposedDuringReset = true
+                    }
                     // Observe each applied layout on the host thread. A refresh
                     // can restore one copy before the other receives its reset.
                     val title = findViewById<View>(R.id.widget_title) ?: return
@@ -453,6 +459,10 @@ class WidgetHostTest {
             if (allowed) usageAccess(false)
             runBlocking { app.refresh() }
             assertFalse(app.state.value.allowed)
+            // An OS revocation can precede the next import. Check the live gate
+            // before installing the separate, synthetic widget flow below.
+            val stale = app.widgetSnapshot(kind, sample(17))
+            assertTrue("Allow Usage Access" in readWidget(kind, stale, app.widgetSettings()).description)
             assertNull(app.getSystemService(android.app.job.JobScheduler::class.java).getPendingJob(104))
             withWidgetTestState(readings) {
                 host.withCopy { first ->
@@ -584,6 +594,7 @@ class WidgetHostTest {
         assertFalse(tall.sameAs(hidden))
         // Android can clear the views while the usage, appearance and lock state
         // are all unchanged. The locked copy must stay redacted on every API.
+        ui.runOnUiThread { redactedCopy = one }
         reset(3)
         assertTrue(hidden.sameAs(first.face(120, 240, light, null)))
         assertTrue(simple.sameAs(second.face(272, 120, dark, 17)))
@@ -613,6 +624,10 @@ class WidgetHostTest {
             assertTrue(hidden.sameAs(first.face(120, 240, light, null)))
             assertTrue(updated.sameAs(second.face(272, 120, dark, 23)))
             Log.i("HTMetrics", "widget_provider_reset=2 hidden=1")
+        }
+        ui.runOnUiThread {
+            redactedCopy = null
+            assertFalse("A locked copy received a private reading", exposedDuringReset)
         }
         resize(240)
         val restored = first.face(120, 240, light, 23)

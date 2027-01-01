@@ -519,7 +519,7 @@ private fun Long.pickerDate() = Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC
                 if (first) change(value, end?.takeIf { it >= value })
                 else change(start?.takeIf { it <= value } ?: value, value)
             }, date.year, date.monthValue - 1, date.dayOfMonth)
-            dialog.datePicker.minDate = LocalDate.of(1970, 1, 1).start(zone)
+            dialog.datePicker.minDate = (if (!first && start != null) start else LocalDate.of(1970, 1, 1)).start(zone)
             dialog.datePicker.maxDate = today.start(zone)
             dialog.setOnDismissListener { editing = null }
             dialog.show()

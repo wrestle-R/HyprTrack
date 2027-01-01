@@ -74,6 +74,9 @@ class WidgetArtTest {
         assertEquals("32 unlocks", pickups.detail)
         assertEquals(6L, pickups.bins[18])
         assertNull(pickups.bins[22])
+        val legacy = state.copy(days = listOf(day.copy(coverageThrough = null)))
+        assertNull(readWidget(Pickups, legacy, settings).bins[22])
+        assertNull(readWidget(Screen, legacy, settings).bins[23])
         assertTrue(pickups.description.contains("6 pickups"))
 
         val goal = readWidget(Goal, state, settings)
@@ -352,7 +355,7 @@ class WidgetArtTest {
     @Test fun rankingsReserveTheLongestVisibleDurationAndSpeakFullNames() {
         val names = (1..6).associate { "id$it" to "Similar name $it and a very long title" }
         val times = names.keys.zip(listOf(665, 665, 380, 56, 23, 1)).associate { it.first to it.second * MINUTE }
-        val input = state.copy(labels = names, days = listOf(day.copy(apps = times)))
+        val input = state.copy(labels = names, days = listOf(day.copy(apps = times.toList().reversed().toMap())))
         val reading = readWidget(Apps, input, settings)
         assertEquals(names.values.toList(), reading.apps.map { it.label })
         names.values.forEach { assertTrue(it in reading.description) }
@@ -475,9 +478,9 @@ class WidgetArtTest {
             val id = kind.name.lowercase()
             val reading = readWidget(kind, state, settings)
             assertFalse("$id has no sample", reading.notice)
-            WidgetArt(app, reading, dark, settings).bitmap(kind.columns * 84f - 16f, 152f, 3f)
+            WidgetArt(app, reading, dark, settings, allowStart = false).bitmap(kind.columns * 84f - 16f, 152f, 3f)
                 .useFrame { it.save("picker-$id") }
-            WidgetArt(app, reading, light, settings).bitmap(kind.columns * 84f - 16f, 152f, 3f)
+            WidgetArt(app, reading, light, settings, allowStart = false).bitmap(kind.columns * 84f - 16f, 152f, 3f)
                 .useFrame { it.save("picker-$id-day") }
             sheet("$id-light", reading, light)
             sheet("$id-dark", reading, dark)

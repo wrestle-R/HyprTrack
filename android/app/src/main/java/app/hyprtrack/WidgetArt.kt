@@ -49,11 +49,11 @@ internal class WidgetArt(
     // The launcher wallpaper is unknown. Check the least favorable backdrop for this theme.
     private val worstPaper = ColorUtils.compositeColors(background,
         if (ColorUtils.calculateLuminance(ink) < ColorUtils.calculateLuminance(paper)) Color.BLACK else Color.WHITE)
-    private fun readable(color: Int, minimum: Double = 4.5): Int {
-        if (ColorUtils.calculateContrast(color, worstPaper) >= minimum) return color
+    private fun readable(color: Int, minimum: Double = 4.5, surface: Int = worstPaper): Int {
+        if (ColorUtils.calculateContrast(color, surface) >= minimum) return color
         for (i in 1..10) {
             val mixed = ColorUtils.blendARGB(color, ink, i * .1f)
-            if (ColorUtils.calculateContrast(mixed, worstPaper) >= minimum) return mixed
+            if (ColorUtils.calculateContrast(mixed, surface) >= minimum) return mixed
         }
         return ink
     }
@@ -273,18 +273,18 @@ internal class WidgetArt(
         val width = a.width()
         val height = a.height()
         if (kind == WidgetKind.Apps) {
-            val rows = data.apps.take((height / 76f).toInt().coerceIn(1,4))
+            val rows = data.apps.take((height / (64f + noteSize * 1.5f)).toInt().coerceIn(1,4))
             val row = min(94f, height / rows.size)
             val first = a.centerY() - row * rows.size / 2f
             rows.forEachIndexed { i, item ->
                 val y = first + (i + .5f)*row
                 badge(item, cx, y-19f, min(30f,width*.62f), i)
-                center(item.label, cx, y+6f, width, min(12f,noteSize), muted, bold)
-                center(item.time, cx, y+23f, width, min(17f*scale,width*.4f))
+                text(item.label, cx, y + 7f, width, noteSize, muted, bold, Paint.Align.CENTER, shrink = false)
+                center(item.time, cx, y + 28f, width, min(21f, min(17f * scale, width * .4f)))
             }
             return
         }
-        val foot = if (data.bins.isNotEmpty()) min(93f,height*.32f) else
+        val foot = if (data.bins.isNotEmpty()) min(114f,height*.36f) else
             if (kind == WidgetKind.Network && data.footer.isNotEmpty()) 68f else 42f
         val main = min(127f, height-foot)
         val top = a.centerY() - (main+foot)/2
@@ -299,7 +299,10 @@ internal class WidgetArt(
         }
         val y = top + main
         if (data.bins.isNotEmpty()) {
-            chart(RectF(a.left,y+4f,a.right,y+foot-4f))
+            val unlocks = kind == WidgetKind.Pickups && data.detail != "Today" && foot >= 72f
+            if (unlocks) text(data.detail, cx, y + noteSize / 2, width, noteSize,
+                muted, bold, Paint.Align.CENTER, keep = true)
+            chart(RectF(a.left, y + if (unlocks) noteSize + 8f else 4f, a.right, y + foot - 4f))
         } else {
             val rows = listOf(data.detail,data.footer).filter { it.isNotBlank() }.take(if (foot > 48f) 2 else 1)
             rows.forEachIndexed { i, row ->
@@ -354,14 +357,16 @@ internal class WidgetArt(
             val size = min(44f * scale, max(14f, (h - labelSize - 7f) * .78f))
             header(left,a.centerY() - size*.55f, showTime = false)
             text(data.value,left.left,a.centerY()+labelSize*.70f,left.width(),size,ink,display)
-            val last = data.footer.takeIf { it.isNotBlank() && it != second }
+            val last = data.footer.takeIf { it.isNotBlank() && it != second && !(kind == WidgetKind.Network && data.stale) }
             val dy = if (last != null) min(h*.20f,noteSize*.83f) else 0f
             text(second,a.right,a.centerY()-dy,a.right-split,noteSize,muted,bold,Paint.Align.RIGHT,keep=true)
             if (last != null) text(last,a.right,a.centerY()+dy,a.right-split,noteSize,muted,body,Paint.Align.RIGHT,keep=true)
             return
         }
         val extra = second.isNotBlank() && h >= labelSize + noteSize + 43f
-        val footer = extra && data.footer.isNotEmpty() && data.footer != second && h >= labelSize + noteSize * 2 + 80
+        val reserve = if (kind == WidgetKind.Network) 52f else 80f
+        val footer = extra && data.footer.isNotEmpty() && data.footer != second &&
+            !(kind == WidgetKind.Network && data.stale) && h >= labelSize + noteSize * 2 + reserve
         val label = if (data.title.isBlank()) 0f else labelSize + 8f
         val space = h - label - (if (extra) noteSize + 7f else 0f) - (if (footer) noteSize + 4f else 0f)
         val size = min((if (data.notice) 27f else 52f) * scale, max(15f, space * .83f))
@@ -581,10 +586,11 @@ internal class WidgetArt(
         val color = if (index % 2 == 0) accent else teal
         val radius = size / 2
         if (icon == null) {
-            fill(ColorUtils.blendARGB(paper, color, .14f))
+            val background = ColorUtils.blendARGB(paper, color, .14f)
+            fill(background)
             drawCircle(x,y,radius,paint)
             val initial = app.label.take(Character.charCount(app.label.codePointAt(0))).uppercase()
-            center(initial,x,y,size*.84f,size*.57f,color)
+            center(initial,x,y,size*.84f,size*.57f,readable(color, surface = background))
         } else {
             withSave {
                 clipPath(Path().apply { addCircle(x,y,radius,Path.Direction.CW) })
@@ -671,21 +677,7 @@ internal class WidgetArt(
                 center(data.value,labelArea.centerX(),y,labelArea.width(), min(36f*scale, labelArea.width()*.48f))
                 text(data.detail,a.centerX(),y+offset,a.width(),noteSize,muted,bold,Paint.Align.CENTER,keep=true)
             } else if (!look.plain && a.height() >= 106f && labelArea.width() >= 100f) {
-                val dial = min(labelArea.height() * .5f - noteSize * 1.4f, labelArea.width() * .44f)
-                val cx = labelArea.centerX()
-                repeat(60) { i ->
-                    val angle = i * PI / 30.0
-                    val outer = dial
-                    val inner = dial - (if (i % 5 == 0) dial*.15f else dial*.072f)
-                    val dx = sin(angle).toFloat()
-                    val dy = -cos(angle).toFloat()
-                    stroke(if (i < (data.startMinutes ?: 0)) accent else track,
-                        cx+dx*outer,y+dy*outer,cx+dx*inner,y+dy*inner, if (i%5==0) 2.1f else 1.25f)
-                }
-                center("Focus",cx,y - dial*.29f,dial*1.24f,min(noteSize,dial*.28f),muted,bold)
-                center(data.value,cx,y+dial*.145f,dial*1.35f,dial*.54f)
-                text(data.detail, cx, y + dial + noteSize * .8f, labelArea.width(), noteSize, muted, bold,
-                    Paint.Align.CENTER, keep = true)
+                focusDial(labelArea)
             } else if (labelArea.width() > 188f && a.height() < 82f) {
                 val split = labelArea.left + labelArea.width() * .46f
                 focusTime(RectF(labelArea.left, a.top, split - 6f, a.bottom))
@@ -705,7 +697,28 @@ internal class WidgetArt(
             hand(end.hour * 5f + end.minute/12f,.47f,ink)
             hand(end.minute.toFloat(),.74f,accent)
             focusTime(RectF(a.left,a.top,x-r-12f,a.bottom))
+        } else if (!look.plain && data.startMinutes != null && a.height() >= 106f && a.width() >= 100f) {
+            focusDial(a)
         } else focusTime(a)
+    }
+
+    private fun Canvas.focusDial(a: RectF) {
+        val dial = min(a.height() * .5f - noteSize * 1.4f, a.width() * .44f)
+        val cx = a.centerX()
+        val cy = a.centerY()
+        repeat(60) { i ->
+            val angle = i * PI / 30.0
+            val inner = dial - (if (i % 5 == 0) dial * .15f else dial * .072f)
+            val dx = sin(angle).toFloat()
+            val dy = -cos(angle).toFloat()
+            stroke(if (i < (data.startMinutes ?: 0)) accent else track,
+                cx + dx * dial, cy + dy * dial, cx + dx * inner, cy + dy * inner,
+                if (i % 5 == 0) 2.1f else 1.25f)
+        }
+        center("Focus", cx, cy - dial * .29f, dial * 1.24f, min(noteSize, dial * .28f), muted, bold)
+        center(data.value, cx, cy + dial * .145f, dial * 1.35f, dial * .54f)
+        text(data.detail, cx, cy + dial + noteSize * .8f, a.width(), noteSize, muted, bold,
+            Paint.Align.CENTER, keep = true)
     }
 
     private fun Canvas.focusTime(a: RectF) {
