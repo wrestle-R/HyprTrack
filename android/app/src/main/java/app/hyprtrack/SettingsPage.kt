@@ -33,6 +33,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -92,7 +93,6 @@ private val sections = linkedMapOf(
         if (current != null) {
             pages.removeState(current.name)
             trail = ArrayList(trail.dropLast(1))
-            if (trail.isEmpty()) returnTo = current
         }
     }
     BackHandler(current != null || query.isNotEmpty()) {
@@ -100,9 +100,9 @@ private val sections = linkedMapOf(
     }
     val open: (Section) -> Unit = { section ->
         focus.clearFocus()
+        if (current == null) returnTo = section
         when (section) {
             Section.Devices, Section.Connection -> {
-                if (current == null) returnTo = section
                 go(if (section == Section.Connection) "Connection" else "Connect")
             }
             Section.Exclusions -> exclusions = true
@@ -123,7 +123,7 @@ private val sections = linkedMapOf(
                     if (current == null) {
                         s.problem?.let { Note(it, color = MaterialTheme.colorScheme.error); Gap(14) }
                         SettingsSearch("Search settings", query) { query = it }
-                        SettingsIndex(s, query.trim(), open, returnTo) { returnTo = null }
+                        SettingsIndex(s, query.trim(), open, if (exclusions) null else returnTo) { returnTo = null }
                         val showWrapped = wrappedAvailable(s, app.prefs.getBoolean("wrappedPreview", false))
                         if (showWrapped && (query.isBlank() || "HyprTrack Wrapped year review".contains(query.trim(), true))) {
                             Gap(18)
@@ -175,13 +175,9 @@ private val sections = linkedMapOf(
             }
         }
     }
-    if (exclusions) ExclusionPicker(s) {
-        exclusions = false
-        if (current == null) returnTo = Section.Exclusions
-    }
+    if (exclusions) ExclusionPicker(s) { exclusions = false }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable private fun SettingsIndex(
     s: State, query: String, open: (Section) -> Unit, returnTo: Section?, restored: () -> Unit
 ) {
@@ -230,20 +226,27 @@ private val sections = linkedMapOf(
             }
             key(item) {
                 var focused by remember { mutableStateOf(false) }
-                // Keep the requester on the actual clickable row after the
-                // navigation event has been consumed. Its parent isn't a focus target.
+                // A clickable uses system focusability, which depends on input
+                // mode. Give the row one focus stop even after a touch Back.
                 val requester = remember { FocusRequester() }
-                val anchor = remember { BringIntoViewRequester() }
-                SettingAction(item.label, summary, modifier = Modifier.bringIntoViewRequester(anchor)
+                val activate = { open(item) }
+                SettingAction(item.label, summary, modifier = Modifier
                     .focusRequester(requester).onFocusChanged { focused = it.isFocused }
-                    .focusProperties { canFocus = true }
-                    .border(2.dp, if (focused) accent else Color.Transparent, RoundedCornerShape(8.dp))
-                ) { open(item) }
-                if (item == target) LaunchedEffect(returnTo) {
-                    // Apply the saved scroll position before revealing a row
-                    // that might have changed size after a theme or text change.
+                    .onKeyEvent { event ->
+                        when (event.key) {
+                            Key.Enter, Key.NumPadEnter, Key.DirectionCenter, Key.Spacebar -> {
+                                if (event.type == KeyEventType.KeyUp) activate()
+                                true
+                            }
+                            else -> false
+                        }
+                    }.focusable().focusProperties { canFocus = false }
+                    .border(2.dp, if (focused) accent else Color.Transparent, RoundedCornerShape(8.dp)),
+                    action = activate)
+                if (item == target) LaunchedEffect(requester) {
+                    // Focusable brings itself into view after the saved scroll
+                    // position is applied. A second scroll can cancel the focus request.
                     withFrameNanos { }
-                    anchor.bringIntoView()
                     requester.requestFocus()
                     restored()
                 }

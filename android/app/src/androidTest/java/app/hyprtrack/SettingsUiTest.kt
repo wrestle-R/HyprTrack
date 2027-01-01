@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -87,6 +88,7 @@ class SettingsUiTest {
         ui.runOnIdle { assertEquals(3, finished) }
     }
 
+    @OptIn(ExperimentalTestApi::class)
     @Test fun returningFromSupportRestoresQueryScrollAndKeyboardFocus() {
         val state = StateRestorationTester(ui)
         state.setContent {
@@ -131,6 +133,9 @@ class SettingsUiTest {
                 val returned = source.assertIsFocused()
                 assertEquals(y, returned.fetchSemanticsNode().positionInRoot.y, 2f)
                 if (filter.isNotEmpty()) ui.onNode(hasSetTextAction()).assertTextContains(filter)
+                returned.performKeyInput { pressKey(Key.Enter) }
+                ui.onNodeWithContentDescription("Back to settings").assertIsDisplayed().performClick()
+                ui.onNodeWithText(label).assertIsDisplayed().assertIsFocused()
             }
         }
     }
