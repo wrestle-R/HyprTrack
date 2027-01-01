@@ -57,13 +57,22 @@ with contextlib.closing(display.Display()) as session:
         window.set_input_focus(X.RevertToParent, X.CurrentTime)
         session.sync()
         if db.is_file():
-            with contextlib.closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=1)) as con:
-                if con.execute("SELECT 1 FROM sqlite_master WHERE name='activity_samples'").fetchone() and con.execute(
-                    "SELECT 1 FROM activity_samples WHERE app_class=? AND window_full=? LIMIT 1",
-                    (marker, marker),
-                ).fetchone():
-                    print(f"Recorded {marker} in the installed database")
-                    break
+            # The recorder may still hold the schema lock on first launch.
+            # Stay inside this poll's deadline and surface other SQL errors.
+            try:
+                with contextlib.closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as con:
+                    if con.execute("SELECT 1 FROM sqlite_master WHERE name='activity_samples'").fetchone() and con.execute(
+                        "SELECT 1 FROM activity_samples WHERE app_class=? AND window_full=? LIMIT 1",
+                        (marker, marker),
+                    ).fetchone():
+                        print(f"Recorded {marker} in the installed database")
+                        break
+            except sqlite3.OperationalError as error:
+                # The Ubuntu 22.04 runner uses Python 3.10 without sqlite_errorcode.
+                if str(error).partition(":")[0] not in (
+                    "database is locked", "database table is locked", "database schema is locked"
+                ):
+                    raise
         time.sleep(0.2)
     else:
         raise SystemExit(f"No activity from {marker} within 20 seconds")
