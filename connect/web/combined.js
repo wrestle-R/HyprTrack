@@ -1,4 +1,4 @@
-import {el, bytes, duration} from './report.js'
+import {el, bytes, duration, histogram, time} from './report.js'
 import {today} from './data.js'
 
 const devices = ['Phone', 'Desktop']
@@ -6,7 +6,6 @@ const parts = ['Phone only', 'Both', 'Desktop only']
 const colors = ['mobile', 'shared', 'local']
 const split = p => [p.phone - p.shared, p.shared, p.desktop - p.shared]
 const sum = (rows, key) => rows.reduce((n, row) => n + row[key], 0)
-const time = ms => ms == null ? 'Unavailable' : duration(ms)
 
 function svg(tag, attrs) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag)
@@ -48,7 +47,7 @@ function overview(sources, comparison, reason) {
   const totals = el('div', '', 'overview-totals')
   const metric = (label, value) => {
     const node = el('div', '', 'metric')
-    node.append(el('span', label), el('strong', time(value)))
+    node.append(el('span', label), el('strong', value == null ? 'Unavailable' : time(value)))
     totals.append(node)
     return node
   }
@@ -62,8 +61,9 @@ function overview(sources, comparison, reason) {
     const item = metric(devices[i] + ' total', value)
     if (total) {
       const alone = el('small')
-      const exclusive = duration(value - total.shared).replace(' h', 'h').replace(' min', 'm')
-      alone.append(marked(exclusive + ' only', colors[i * 2]))
+      const exclusive = el('span', time(value - total.shared))
+      exclusive.append(' only')
+      alone.append(marked(exclusive, colors[i * 2]))
       item.append(alone)
     }
     if (recorded.length && recorded.length !== source.days.length) {
@@ -97,7 +97,6 @@ const clock = new Intl.DateTimeFormat('en-GB', clockOptions)
 const withOffset = new Intl.DateTimeFormat('en-GB', {...clockOptions, timeZoneName: 'shortOffset'})
 const wallClock = new Intl.DateTimeFormat('en-GB', {...clockOptions, timeZone: 'UTC'})
 const date = new Intl.DateTimeFormat('en-GB', {weekday: 'short', month: 'short', day: 'numeric'})
-const weekday = new Intl.DateTimeFormat('en-GB', {weekday: 'short'})
 
 function activity({points, hourly}, selection) {
   const section = el('div', '', 'activity')
@@ -106,15 +105,8 @@ function activity({points, hourly}, selection) {
   const legend = el('div', '', 'legend')
   parts.forEach((part, i) => legend.append(marked(part, colors[i])))
   heading.append(el('h3', hourly ? 'Activity by hour' : 'Activity by day'), legend)
-  const plot = el('div', '', 'histogram')
   const readout = el('div', '', 'comparison')
-  const bars = el('div', '', 'buckets')
-  bars.setAttribute('role', 'group')
-  bars.setAttribute('aria-label', hourly ? 'Select an hour' : 'Select a day')
-  const peak = Math.max(...points.map(p => p.either))
-  const unit = hourly ? 3600000 : 7200000
-  const scale = Math.max(1, Math.ceil(peak / unit)) * unit
-  const labels = points.map(p => {
+  function label(p) {
     if (!hourly) return date.format(p.start)
     const offset = new Date(p.start).getTimezoneOffset()
     // Show the exclusive end in the bucket's own offset. A jump at the
@@ -123,62 +115,22 @@ function activity({points, hourly}, selection) {
       return withOffset.format(p.start) + ' to ' + wallClock.format(p.end - offset * 60000)
     }
     return clock.format(p.start) + ' to ' + clock.format(p.end)
-  })
-  const initial = points.findIndex(p => String(p.start) === selection)
-  let selected
-  function select(index) {
-    const bar = bars.children[index]
-    if (selected === bar || bar.disabled) return
-    if (selected) {
-      selected.setAttribute('aria-pressed', 'false')
-      selected.tabIndex = -1
-    }
-    selected = bar
-    selected.setAttribute('aria-pressed', 'true')
-    selected.tabIndex = 0
-    // Always label the selected bar, leaving space around the new tick.
-    const week = points.length === 7
-    Array.from(bars.children).forEach((item, i) => {
-      const regular = week || i % (hourly ? 4 : 5) === 0
-      item.lastChild.hidden = i !== index && (!regular || (!week && Math.abs(i - index) < 2))
-    })
-    const p = points[index]
-    readout.replaceChildren(el('h3', labels[index]), el('strong', duration(p.either), 'selected-time'))
+  }
+  const now = Date.now()
+  const buckets = points.map(p => ({
+    ...p, value: p.either, hour: new Date(p.start).getHours(), label: label(p), future: p.start > now,
+    description: duration(p.either, true) + ' total, ' + split(p).map((v, j) => parts[j] + ' ' + duration(v, true)).join(', ')
+  }))
+  function inspect(p) {
+    readout.replaceChildren(el('h3', p.label), el('strong', time(p.either), 'selected-time'))
     for (const [i, value] of split(p).entries()) {
       const row = el('div', '', 'row')
-      row.append(marked(parts[i], colors[i]), el('strong', duration(value)))
+      row.append(marked(parts[i], colors[i]), el('strong', time(value)))
       readout.append(row)
     }
   }
-  points.forEach((p, i) => {
-    const button = el('button', '', 'bucket')
-    button.disabled = p.start > Date.now()
-    button.dataset.start = p.start
-    button.tabIndex = -1
-    button.setAttribute('aria-pressed', 'false')
-    button.setAttribute('aria-label', labels[i] + (button.disabled ? ', later' :
-      ', ' + duration(p.either) + ' total, ' + split(p).map((v, j) => parts[j] + ' ' + duration(v)).join(', ')))
-    button.append(stack(p, scale))
-    const tick = hourly ? clock.format(p.start).slice(0, 2) :
-      points.length === 7 ? weekday.format(p.start) : String(new Date(p.start).getDate())
-    button.append(el('span', tick, 'tick'))
-    button.onpointerenter = event => { if (event.pointerType === 'mouse') select(i) }
-    button.onclick = button.onfocus = () => select(i)
-    button.onkeydown = event => {
-      const step = {ArrowLeft: -1, ArrowRight: 1}[event.key]
-      if (step) {
-        event.preventDefault()
-        bars.children[i + step]?.focus()
-      }
-    }
-    bars.append(button)
-  })
-  const axis = el('div', '', 'scale')
-  for (const ms of [scale, scale / 2, 0]) axis.append(el('span', hourly ? ms / 60000 + 'm' : ms / 3600000 + 'h'))
-  plot.append(axis, bars)
-  chart.append(heading, plot)
+  chart.append(heading, histogram(buckets, hourly, selection, stack, inspect))
   section.append(chart, readout)
-  select(initial < 0 ? points.findIndex(p => p.either === peak) : initial)
   return section
 }
 
@@ -205,7 +157,7 @@ function leaders(sources) {
   more.ontoggle = () => { summary.textContent = more.open ? 'Fewer apps' : 'More apps' }
   entries.sort((a, b) => b.ms - a.ms).forEach(({name, i, ms}, rank) => {
     const row = el('div', '', 'app-row')
-    row.append(el('bdi', name), marked(devices[i], colors[i * 2]), el('strong', duration(ms)))
+    row.append(el('bdi', name), marked(devices[i], colors[i * 2]), el('strong', time(ms)))
     const list = rank < 5 ? block : more
     list.append(row)
   })
@@ -226,11 +178,17 @@ function network(sources) {
   if (days.length) total.append(el('span', partial ? 'Partial coverage' : 'Across both devices'))
   block.append(total)
   const table = el('table')
-  const header = table.insertRow()
-  for (const label of ['Device', 'Received', 'Sent']) header.append(el('th', label))
+  const header = table.createTHead().insertRow()
+  for (const label of ['Device', 'Received', 'Sent']) {
+    const cell = el('th', label)
+    cell.scope = 'col'
+    header.append(cell)
+  }
+  const body = table.createTBody()
   for (const [i, rows] of recorded.entries()) {
-    const row = table.insertRow()
+    const row = body.insertRow()
     const name = el('th')
+    name.scope = 'row'
     name.append(marked(devices[i], colors[i * 2]))
     if (count > 1) name.append(el('small', rows.length + ' of ' + count + ' days'))
     row.append(name)
@@ -239,7 +197,12 @@ function network(sources) {
       missing.colSpan = 2
       missing.textContent = 'Unavailable'
     } else {
-      for (const key of ['rx', 'tx']) row.insertCell().textContent = bytes(sum(rows, key))
+      for (const key of ['rx', 'tx']) {
+        const cell = row.insertCell()
+        const label = el('span', key === 'rx' ? 'Received' : 'Sent')
+        label.setAttribute('aria-hidden', 'true')
+        cell.append(label, bytes(sum(rows, key)))
+      }
     }
   }
   block.append(table)

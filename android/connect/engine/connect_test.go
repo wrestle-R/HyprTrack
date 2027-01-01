@@ -206,6 +206,31 @@ func TestMutualPairingLiveQueriesAndRestart(t *testing.T) {
 	}
 }
 
+func TestCancelPairDropsCodeAndPendingApprovalWithoutIssuingAnother(t *testing.T) {
+	d := localNode(t, &testHost{}, true)
+	p := localNode(t, &testHost{}, false)
+	cancel := command{Op: "cancelPair"}
+	denied(t, p, cancel)
+	qr := inviteQR(t, d)
+	ok(t, d, cancel)
+	ok(t, d, cancel)
+	denied(t, p, command{Op: "pair", QR: qr})
+
+	qr = inviteQR(t, d)
+	done := async(p, command{Op: "pair", QR: qr})
+	await(t, func() bool { return len(state(t, d).Pending) == 1 })
+	ok(t, d, cancel)
+	if !hasError(get(t, done)) {
+		t.Fatal("pairing succeeded after cancellation")
+	}
+	denied(t, d, command{Op: "accept", ID: p.id})
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.invite != nil || d.pending != nil || len(d.state.Peers) != 0 {
+		t.Fatal("cancel left a live invitation or changed paired devices")
+	}
+}
+
 func TestInvitationEnforcesPinNonceExpiryAndApproval(t *testing.T) {
 	h := &testHost{}
 	d, p := localNode(t, h, true), localNode(t, &testHost{}, false)
