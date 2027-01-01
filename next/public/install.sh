@@ -240,8 +240,8 @@ main() {
   esac
   local bin="$HOME/.local/bin" auto=false replace=false
   local target="$bin/hyprtrack-desktop.AppImage" recorder="$bin/hyprtrack/collector/hyprtrack-monitor.py"
-  local url='https://github.com/wrestle-R/HyprTrack/releases/download/v2.4.1/HyprTrack.Desktop_2.4.1_amd64.AppImage'
-  local digest='eb6663d0412834560927c8dc01ff7cc0b1e1d60b0be545d3492879c15fa33f2d'
+  local url='https://github.com/wrestle-R/HyprTrack/releases/download/v2.5.0/HyprTrack.Desktop_2.5.0_amd64.AppImage'
+  local digest='c2d355b677cc4b4ba87bb2dde15d6051fb0b4efaed58dca7c715b65a4f4bb525'
   python3 -c 'import sys,sqlite3; sys.exit(sys.version_info < (3,10))' || die "Install Python 3.10+ with SQLite."
   local option
   for option in "$@"; do
@@ -262,7 +262,7 @@ main() {
   local reused=true
   if [[ ! -e $target || $(sha256sum <"$target") != "$digest  -" ]]; then
     if [[ -e $target && $replace != true ]]; then
-      die "A different AppImage is installed. Quit it and pass --replace to replace it with v2.4.1."
+      die "A different AppImage is installed. Quit it and pass --replace to replace it with v2.5.0."
     fi
     tmp=$(mktemp -d "$bin/.hyprtrack.XXXXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
@@ -273,7 +273,7 @@ main() {
     reused=false
   fi
   chmod u+x "$target"
-  printf 'Verified HyprTrack v2.4.1 at %s\n' "$target"
+  printf 'Verified HyprTrack v2.5.0 at %s\n' "$target"
   # Close the install lock in both children and never feed a shell pipe to them.
   local state="${XDG_STATE_HOME:-$HOME/.local/state}/hyprtrack"
   mkdir -p "$state"

@@ -243,6 +243,7 @@
   .code-header button { display: flex; flex-shrink: 0; min-height: 32px; align-items: center; gap: 6px; padding: 5px; background: transparent; border: none; color: var(--subtle); font-size: 11px; white-space: nowrap; }
   .code-header button:hover { color: var(--accent); }
   .code-block pre { padding: 25px 22px 30px; margin: 0; overflow-x: auto; font: 11px/2.2 ui-monospace, SFMono-Regular, Consolas, monospace; scrollbar-width: thin; scrollbar-color: var(--subtle) var(--surface); }
+  .code-block .checksum { display: block; white-space: normal; word-break: break-all; text-wrap: balance; }
   .install-terminal p a { text-decoration: underline; text-underline-offset: .2em; }
   .site-footer { display: grid; grid-template-columns: 1fr 1fr auto auto; align-items: center; gap: 40px; border-top: 1px solid var(--rule); padding-block: 36px 42px; }
   .site-footer .brand { font-size: 23px; gap: 8px; }
