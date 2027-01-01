@@ -1,12 +1,12 @@
-export const VERSION = "2.4.1";
-export const WINDOWS_VERSION = "2.4.1";
-export const MAC_VERSION = "2.4.1";
+export const VERSION = "2.5.0";
+export const WINDOWS_VERSION = "2.5.0";
+export const MAC_VERSION = "2.5.0";
 export const ANDROID_VERSION = "1.2.0";
 export const CONNECT_VERSION = "2.5.0";
 export const REPO = "https://github.com/wrestle-R/HyprTrack";
 export const RELEASE = `${REPO}/releases/tag/v${VERSION}`;
 export const ANDROID_RELEASE = `${REPO}/releases/tag/android-v${ANDROID_VERSION}`;
-export const ANDROID_SHA256 = "";
+export const ANDROID_SHA256 = "836a995f39a732e087c75f848a4f829a8d4edc7fd6407dc182f4cb375f370d02";
 export const ANDROID_FILES = [
   { label: "Android APK", path: "/android", file: `HyprTrack-${ANDROID_VERSION}.apk` },
   { label: "APK checksum", path: "/androidsum", file: `HyprTrack-${ANDROID_VERSION}.apk.sha256` },
@@ -39,7 +39,7 @@ export const INSTALL = `curl -fsSL ${SITE_URL}/install.sh | bash -s -- --autosta
 export const MAC_INSTALL = `curl -fsSL ${SITE_URL}/install.sh | HYPRTRACK_ALLOW_UNSIGNED_MAC=1 bash -s -- --autostart`;
 
 // Pin the verified setup digest here when updating the Windows download.
-export const WINDOWS_SHA256 = "76718d583f0d10d2cd19b4b5202f00418334cd1c09670b66db0c1d48d562c4ba";
+export const WINDOWS_SHA256 = "665456839f2b7922386cad0f5ffc6479ae62d5ba0e4538659a46f987baaa827e";
 export const WINDOWS_INSTALL = `& {
   $ErrorActionPreference = 'Stop'
   $setup = Join-Path $env:TEMP ([guid]::NewGuid().ToString() + '.exe')

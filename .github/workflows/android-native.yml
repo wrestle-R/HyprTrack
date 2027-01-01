@@ -1,7 +1,7 @@
 name: Android Connect
 on:
   push:
-    paths: ['android/connect/**', 'android/signaling/**', 'android/ci/native.sh', '.github/workflows/android-native.yml']
+    paths: ['android/connect/**', 'android/signaling/**', 'android/ci/native.sh', 'android/ci/native-notices.py', '.github/workflows/android-native.yml']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/cache/save@v4
         with:
           path: android/app/libs/connect.aar
-          key: connect-v1-${{ hashFiles('android/connect/**/*.go','android/connect/**/*.mod','android/connect/**/*.sum','android/ci/native.sh') }}-${{ vars.HYPRTRACK_SIGNAL_URL }}
+          key: connect-v1-${{ hashFiles('android/connect/**/*.go','android/connect/**/*.mod','android/connect/**/*.sum','android/ci/native.sh','android/ci/native-notices.py') }}-${{ vars.HYPRTRACK_SIGNAL_URL }}
       - run: |
           cd connect
           go test -race ./...

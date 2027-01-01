@@ -4,7 +4,7 @@ I built [HyprTrack](../README.md) because I wanted to know where my time went on
 
 [Download the Android APK](https://gethyprtrack.vercel.app/android) · [SHA-256 checksum](https://gethyprtrack.vercel.app/androidsum) · [Setup guide](https://gethyprtrack.vercel.app/docs/android)
 
-<img src="guide/dashboard.png" width="286" alt="An earlier Android build showing 3 hours and 14 minutes of sample activity on Today">
+<img src="guide/dashboard.png" width="286" alt="Today shows 3 hours and 14 minutes of sample screen time, an hourly chart and the apps used most.">
 
 ## Track this phone
 

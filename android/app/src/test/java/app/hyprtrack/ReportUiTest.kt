@@ -8,6 +8,32 @@ import org.junit.Test
 class ReportUiTest {
     private val today = LocalDate.of(2024, 3, 1)
 
+    @Test fun timelineCountsEachMinuteOnceWithoutCollapsingAppSessions() {
+        val day = Day(today, zoneId = "UTC")
+        val at = today.start(ZoneId.of("UTC")) + 9 * 60 * MINUTE
+        val phone = day.withSessions(listOf(AppSession("notes", at + 5 * MINUTE, at + 42 * MINUTE)))
+        val desktop = day.withSessions(listOf(AppSession("desktop:studio", at + 11 * MINUTE, at + 60 * MINUTE)))
+        val expected = Overlap(37 * MINUTE, 49 * MINUTE, 31 * MINUTE, 55 * MINUTE)
+        val detail = TimelineDetail(desktop)
+        val view = detail.withPhone(phone, expected)
+        assertEquals(55 * MINUTE, requireNotNull(view.chartDay).hours[9])
+        val merged = requireNotNull(view.day)
+        assertEquals(2, merged.sessions!!.size)
+        assertEquals(37 * MINUTE, merged.apps["notes"])
+        assertEquals(49 * MINUTE, merged.apps["desktop:studio"])
+        assertEquals(desktop, view.desktop)
+
+        // A summary, a clock mismatch or activity that changed during pagination
+        // cannot be used to infer how many minutes were shared.
+        assertNull(detail.withPhone(phone, null).chartDay)
+        assertNull(detail.withPhone(phone, expected.copy(simultaneous = null)).chartDay)
+        assertNull(detail.withPhone(phone, expected.copy(desktop = 48 * MINUTE)).chartDay)
+        val archived = TimelineDetail(desktop.copy(sessions = null, detailed = false)).withPhone(phone, null)
+        assertEquals(phone, archived.chartDay)
+        assertEquals("Only phone sessions are available.", archived.note)
+        assertEquals(desktop, detail.withPhone(null, null).chartDay)
+    }
+
     @Test fun pairedInsightsUseTheVerifiedTimelineAndSuppressUncertainClaims() {
         val todayRange = ReportRange(today, today)
         val quiet = Overlap(0L, 0L, 0L, 0L)

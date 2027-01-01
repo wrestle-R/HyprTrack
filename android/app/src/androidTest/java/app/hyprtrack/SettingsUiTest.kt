@@ -3,12 +3,17 @@ package app.hyprtrack
 import android.content.pm.ApplicationInfo
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -83,9 +88,17 @@ class SettingsUiTest {
         ui.runOnIdle { assertEquals(3, finished) }
     }
 
+    @OptIn(ExperimentalTestApi::class)
     @Test fun returningFromSupportRestoresQueryScrollAndKeyboardFocus() {
         val state = StateRestorationTester(ui)
-        state.setContent { Compact(1.3f) { SettingsPage(State()) {} } }
+        state.setContent {
+            Compact(1.3f) {
+                Column(Modifier.fillMaxSize().testTag("settings-host").background(Color.Magenta)) {
+                    Spacer(Modifier.fillMaxWidth().height(40.dp).testTag("reserved-header"))
+                    SettingsPage(State()) {}
+                }
+            }
+        }
         for (filter in listOf("", "support")) {
             if (filter.isNotEmpty()) {
                 val search = ui.onNode(hasSetTextAction())
@@ -106,9 +119,23 @@ class SettingsUiTest {
                     ui.onNodeWithText("Connection diagnostics").assertIsDisplayed()
                     ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 }
-                val returned = ui.onNodeWithText(label).assertIsDisplayed().assertIsFocused()
+                // Focus is restored after the index has measured its saved scroll offset.
+                val source = ui.onNodeWithText(label)
+                source.assertIsDisplayed()
+                val header = ui.onNodeWithTag("reserved-header").fetchSemanticsNode().size
+                val image = ui.onNodeWithTag("settings-host").captureCommittedImage().toPixelMap()
+                for (py in 1 until header.height - 1 step 2) {
+                    for (px in 1 until header.width - 1 step 2) {
+                        if (image[px, py] != Color.Magenta) fail("Settings drew above the list at $px, $py after $label")
+                    }
+                }
+                ui.mainClock.advanceTimeByFrame()
+                val returned = source.assertIsFocused()
                 assertEquals(y, returned.fetchSemanticsNode().positionInRoot.y, 2f)
                 if (filter.isNotEmpty()) ui.onNode(hasSetTextAction()).assertTextContains(filter)
+                returned.performKeyInput { pressKey(Key.Enter) }
+                ui.onNodeWithContentDescription("Back to settings").assertIsDisplayed().performClick()
+                ui.onNodeWithText(label).assertIsDisplayed().assertIsFocused()
             }
         }
     }

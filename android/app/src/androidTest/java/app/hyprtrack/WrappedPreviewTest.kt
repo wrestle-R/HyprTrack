@@ -58,7 +58,7 @@ class WrappedPreviewTest {
     // The host only draws synthetic reports. Never capture the system bars,
     // a live peer, or a real share chooser.
     private fun capture(name: String) {
-        val bitmap = ui.onNodeWithTag("story-screen").captureToImage().asAndroidBitmap()
+        val bitmap = ui.onNodeWithTag("story-screen").captureCommittedImage().asAndroidBitmap()
         try {
             val folder = File(app.filesDir, "story")
             check(folder.isDirectory || folder.mkdirs())
@@ -109,7 +109,7 @@ class WrappedPreviewTest {
         fun preview() = ui.onNodeWithContentDescription("Preview snapshot").performClick()
         fun absent(name: String) = ui.onNodeWithContentDescription(name, substring = true).assertDoesNotExist()
         fun tabLuminance(name: String): Float {
-            val bitmap = ui.onNodeWithText(name).captureToImage().asAndroidBitmap()
+            val bitmap = ui.onNodeWithText(name).captureCommittedImage().asAndroidBitmap()
             try {
                 // A median avoids the rounded ends and any two-line text.
                 return (1..9).map { x ->
@@ -214,9 +214,11 @@ class WrappedPreviewTest {
         }
         fun pending(index: Int): Print {
             ui.waitUntil(10_000) { requests.size > index }
-            // The held renderer starts during composition. The preview and
-            // buttons live in a BoxWithConstraints measured on the next frame.
-            ui.mainClock.advanceTimeByFrame()
+            // The renderer starts before BoxWithConstraints measures its
+            // children. Check the held print once the layout is on screen.
+            ui.waitForIdle()
+            assertEquals("Unexpected render sequence: ${requests.map { it.options }}", index + 1, requests.size)
+            assertEquals(options.value, requests[index].options)
             disabled()
             ui.onNodeWithText("Preparing snapshot…").assertIsDisplayed()
             val size = print().fetchSemanticsNode().size
@@ -239,7 +241,7 @@ class WrappedPreviewTest {
         try {
             ui.onNodeWithText("Snapshot").performClick()
             ui.mainClock.advanceTimeBy(48)
-            val frame = ui.onNodeWithTag("story-screen").captureToImage().asAndroidBitmap()
+            val frame = ui.onNodeWithTag("story-screen").captureCommittedImage().asAndroidBitmap()
             try { assertEquals(Chapter.POSTER.paper, frame.getPixel(2, frame.height / 2)) }
             finally { frame.recycle() }
         } finally { ui.mainClock.autoAdvance = true }
@@ -258,9 +260,11 @@ class WrappedPreviewTest {
         val oldSave = action("Save PNG")
         val oldShare = action("Share")
         ui.runOnIdle { hide(); oldSave(); oldShare() }
+        assertTrue(options.value.hideApps)
+        assertTrue("A stale action exported an unredacted print", outputs.isEmpty())
         val hidden = pending(1)
         assertTrue(hidden.options.hideApps)
-        val cleared = print().captureToImage().asAndroidBitmap()
+        val cleared = print().captureCommittedImage().asAndroidBitmap()
         try {
             assertEquals("The previous print is still visible", plum,
                 cleared.getPixel(cleared.width / 8, cleared.height / 8))
@@ -274,7 +278,13 @@ class WrappedPreviewTest {
         light.finish(Color.YELLOW)
         disabled()
         assertTrue(outputs.isEmpty())
-        wide.result.completeExceptionally(IllegalStateException("Synthetic failure"))
+        assertTrue(wide.result.completeExceptionally(IllegalStateException("Synthetic failure")))
+        // This rule uses StandardTestDispatcher. Let the suspended renderer
+        // finish and the replacement action reach the measured layout.
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithText("Preparing snapshot…").fetchSemanticsNodes().isEmpty()
+        }
+        ui.onNodeWithText("Preview unavailable").assertIsDisplayed()
         ui.onNodeWithText("Retry preview").assertIsDisplayed()
         disabled()
         capture("retry")
@@ -282,18 +292,20 @@ class WrappedPreviewTest {
         val retry = pending(4)
         val current = retry.finish(Color.GREEN)
         ready("Busiest day,")
-        val bitmap = print().captureToImage().asAndroidBitmap()
+        val bitmap = print().captureCommittedImage().asAndroidBitmap()
         try { assertEquals(Color.GREEN, bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)) }
         finally { bitmap.recycle() }
 
         val saveNow = action("Save PNG")
         val shareNow = action("Share")
         ui.runOnIdle { saveNow(); saveNow(); shareNow() }
+        ui.waitUntil(10_000) { outputs.isNotEmpty() }
         ui.onNodeWithText("Share").assertIsNotEnabled()
         assertEquals(listOf(true to current), outputs.toList())
         save.complete(Unit)
         ready("Busiest day,")
         ui.onNodeWithText("Share").performClick()
+        ui.waitUntil(10_000) { outputs.size >= 2 }
         ui.onNodeWithText("Save PNG").assertIsNotEnabled()
         assertEquals(listOf(true to current, false to current), outputs.toList())
         // Refresh a report in place, while its outgoing share is still suspended.

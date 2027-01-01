@@ -42,7 +42,7 @@ jobs:
         id: bindings
         with:
           path: android/app/libs/connect.aar
-          key: connect-v1-${{ hashFiles('android/connect/**/*.go','android/connect/**/*.mod','android/connect/**/*.sum','android/ci/native.sh') }}-${{ vars.HYPRTRACK_SIGNAL_URL }}
+          key: connect-v1-${{ hashFiles('android/connect/**/*.go','android/connect/**/*.mod','android/connect/**/*.sum','android/ci/native.sh','android/ci/native-notices.py') }}-${{ vars.HYPRTRACK_SIGNAL_URL }}
       - name: Prepare isolated test builds
         working-directory: android
         env:

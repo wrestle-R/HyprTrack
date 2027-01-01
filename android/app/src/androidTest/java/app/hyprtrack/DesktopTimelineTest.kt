@@ -35,6 +35,9 @@ class DesktopTimelineTest {
         assertEquals(listOf("desktop:editor","editor","desktop:editor"), mix.sessions!!.map { it.id })
         assertEquals(2, mix.apps.size)
         assertNull(mergeDesktopDay(desktop, local, false).sessions)
+        val chart = detail.withPhone(local, Overlap(12 * MINUTE, 45 * MINUTE, 10 * MINUTE, 47 * MINUTE))
+        assertEquals(47 * MINUTE, requireNotNull(chart.chartDay).hours[1])
+        assertEquals(3, chart.day!!.sessions!!.size)
     }
 
     @Test fun sameAppNameAndIdOnTwoDevicesKeepTheirOwnUsageAndTransfers() {

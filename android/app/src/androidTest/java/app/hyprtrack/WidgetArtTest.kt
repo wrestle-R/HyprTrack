@@ -478,6 +478,10 @@ class WidgetArtTest {
             val id = kind.name.lowercase()
             val reading = readWidget(kind, state, settings)
             assertFalse("$id has no sample", reading.notice)
+            if (kind == Week) {
+                val names = runs(reading, kind.columns * 84 - 16, 152).map { it.text }
+                assertTrue("Weekday labels should fit together in the picker: $names", names.containsAll(reading.labels))
+            }
             WidgetArt(app, reading, dark, settings, allowStart = false).bitmap(kind.columns * 84f - 16f, 152f, 3f)
                 .useFrame { it.save("picker-$id") }
             WidgetArt(app, reading, light, settings, allowStart = false).bitmap(kind.columns * 84f - 16f, 152f, 3f)

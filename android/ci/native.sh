@@ -11,4 +11,5 @@ if [[ -n "${HYPRTRACK_SIGNAL_URL:-}" ]]; then
 fi
 mkdir -p ../app/libs
 gomobile bind -target=android/amd64,android/arm64,android/arm -androidapi 29 -tags="$tags" -ldflags="$ldflags" -o ../app/libs/connect.aar ./mobile
-unzip -l ../app/libs/connect.aar |grep -E 'libgojni.so|classes.jar'
+python3 ../ci/native-notices.py ../app/libs/connect.aar
+unzip -l ../app/libs/connect.aar | grep -E 'libgojni.so|classes.jar|connect-LICENSE.txt'

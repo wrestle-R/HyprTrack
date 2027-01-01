@@ -41,7 +41,7 @@ firewall -I
 # just the name of its last step in the app's private directory.
 if ! timeout -k 10 210 adb shell am instrument -w -e disposable true -e class app.hyprtrack.MeshProbe \
     app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tr -d '\r' | grep -Ex 'OK \(1 test\)'; then
-    adb exec-out run-as app.hyprtrack cat files/meshprobe | grep -Ex 'stage=(start|desktop|phone|invite|pair|traffic|restore|revoke)' || true
+    adb exec-out run-as app.hyprtrack cat files/meshprobe | grep -Ex 'stage=(start|desktop|phone|invite|pair|traffic|restore-[0-2]-(close|storage|open|identity|online|reauth|nodes|forward|reverse)|revoke)' || true
     exit 1
 fi
 adb exec-out run-as app.hyprtrack cat files/meshprobe | grep -Ex \

@@ -212,16 +212,25 @@ class WidgetHostTest {
             app.prefs.edit().putInt("goalMinutes", minutes).apply()
             updateWidgets(app, readings.value)
         }
-        fun AppWidgetHostView.goalFace(percent: String, look: WidgetLook): Bitmap {
+        fun AppWidgetHostView.goalFace(expected: String, look: WidgetLook): Bitmap {
             var frame: Bitmap? = null
+            val start = android.os.SystemClock.elapsedRealtime()
+            var previous = ""
             ui.waitUntil(15_000) {
                 frame = ui.runOnUiThread {
                     val view = findViewById<ImageView>(R.id.widget_face)
                     val bitmap = (view?.drawable as? BitmapDrawable)?.bitmap ?: return@runOnUiThread null
                     val paper = bitmap.getPixel(bitmap.width / 2, 2)
                     val text = view?.contentDescription.toString()
-                    bitmap.takeIf { "$percent used" in text && Color.alpha(paper) == 255 * look.opacity / 100 &&
-                        (if (look == light) Color.red(paper) > 220 else Color.red(paper) < 30) }
+                    val matches = expected in text
+                    val styled = Color.alpha(paper) == 255 * look.opacity / 100 &&
+                        (if (look == light) Color.red(paper) > 220 else Color.red(paper) < 30)
+                    val status = "id=$appWidgetId goal=$matches styled=$styled"
+                    if (previous != status) {
+                        previous = status
+                        Log.i("HTWidgetHost", "$status wait_ms=${android.os.SystemClock.elapsedRealtime() - start}")
+                    }
+                    bitmap.takeIf { matches && styled }
                 }
                 frame != null
             }
@@ -239,11 +248,18 @@ class WidgetHostTest {
                                 app.saveWidgetLook(WidgetKind.Goal, second.appWidgetId, dark)
                             }
                             setGoal(34)
-                            val before = first.goalFace("50%", light)
-                            val other = second.goalFace("50%", dark)
+                            val before = first.goalFace("50% used", light)
+                            val other = second.goalFace("50% used", dark)
                             setGoal(17)
-                            assertFalse(before.sameAs(first.goalFace("100%", light)))
-                            assertFalse(other.sameAs(second.goalFace("100%", dark)))
+                            assertFalse(before.sameAs(first.goalFace("100% used", light)))
+                            assertFalse(other.sameAs(second.goalFace("100% used", dark)))
+                            setGoal(0)
+                            first.goalFace("Choose a daily target", light)
+                            second.goalFace("Choose a daily target", dark)
+                            setGoal(17)
+                            setGoal(68)
+                            first.goalFace("25% used", light)
+                            second.goalFace("25% used", dark)
                             runBlocking {
                                 assertEquals(light, app.widgetLook(first.appWidgetId))
                                 assertEquals(dark, app.widgetLook(second.appWidgetId))
@@ -257,6 +273,22 @@ class WidgetHostTest {
             else app.prefs.edit().putInt("goalMinutes", old).apply()
             updateWidgets(app, app.state.value)
         }
+    }
+
+    // Android 12L can clear both views on a package change and deliver
+    // APPWIDGET_UPDATE more than 15s later. Only wait for the host to replace
+    // its empty initial layout here. The rendering and tap deadlines still
+    // apply, and the test must not manufacture a refresh to make it pass.
+    private fun AppWidgetHostView.awaitPlacement() {
+        val start = android.os.SystemClock.elapsedRealtime()
+        ui.waitUntil(45_000) {
+            ui.runOnUiThread {
+                findViewById<View>(R.id.widget_face) != null ||
+                    findViewById<View>(R.id.widget_title) == null
+            }
+        }
+        val elapsed = android.os.SystemClock.elapsedRealtime() - start
+        Log.i("HTWidgetHost", "Placement id=$appWidgetId wait_ms=$elapsed")
     }
 
     @Test fun focusBodyOpensFocusAndTwoQuickTapsStartOneSession() {
@@ -276,6 +308,7 @@ class WidgetHostTest {
                 withPanel(host, copy) {
                     fun play() = copy.findViewById<View>(R.id.widget_play)
                     fun face() = copy.findViewById<ImageView>(R.id.widget_face)
+                    copy.awaitPlacement()
                     ui.waitUntil(15_000) {
                         ui.runOnUiThread { play()?.isShown == true && face()?.isShown == true }
                     }
@@ -531,6 +564,7 @@ class WidgetHostTest {
         }
         val wide = first.face(272, 120, light, 17)
         configure(two, save = true)
+        if (ui.runOnUiThread { one in providerChanges }) first.awaitPlacement()
         assertTrue(wide.sameAs(first.face(272, 120, light, 17)))
         val simple = second.face(272, 120, dark, 17)
         assertFalse(wide.sameAs(simple))
@@ -621,6 +655,8 @@ class WidgetHostTest {
                 app.packageManager.setComponentEnabledSetting(provider, setting, PackageManager.DONT_KILL_APP)
             }
             ui.waitUntil(15_000) { ui.runOnUiThread { one in providerChanges && two in providerChanges } }
+            first.awaitPlacement()
+            second.awaitPlacement()
             assertTrue(hidden.sameAs(first.face(120, 240, light, null)))
             assertTrue(updated.sameAs(second.face(272, 120, dark, 23)))
             Log.i("HTMetrics", "widget_provider_reset=2 hidden=1")

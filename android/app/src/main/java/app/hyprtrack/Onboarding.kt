@@ -40,90 +40,95 @@ import androidx.compose.ui.unit.dp
         val viewport = maxHeight
         val stacked = maxWidth - pad * 2 < 230.dp * LocalDensity.current.fontScale
         steps.SaveableStateProvider(step) {
-            // One scroll range, including Back and both pairing actions. On a tall screen
-            // the extra space centers the instructions and places the actions at the foot.
-            Layout(modifier = Modifier.widthIn(max = 568.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                .heightIn(min = viewport).padding(horizontal = pad, vertical = 10.dp), content = {
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (step > 0) IconButton(onClick = { step-- }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous step")
-                    } else Mark(36)
-                    if (stacked) {
-                        Column(Modifier.weight(1f)) {
-                            Title("HyprTrack", 21)
-                            Note("Step ${step + 1} of 4")
+            // Save the offset per step, but never reuse the previous step's
+            // scrolling layer. Its pixels can survive a semantics-only change.
+            val scroll = rememberScrollState()
+            key(step) {
+                // One scroll range, including Back and both pairing actions. On a tall screen
+                // the extra space centers the instructions and places the actions at the foot.
+                Layout(modifier = Modifier.widthIn(max = 568.dp).fillMaxWidth().verticalScroll(scroll)
+                    .heightIn(min = viewport).padding(horizontal = pad, vertical = 10.dp), content = {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (step > 0) IconButton(onClick = { step-- }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous step")
+                        } else Mark(36)
+                        if (stacked) {
+                            Column(Modifier.weight(1f)) {
+                                Title("HyprTrack", 21)
+                                Note("Step ${step + 1} of 4")
+                            }
+                        } else {
+                            Title("HyprTrack", 23, modifier = Modifier.weight(1f))
+                            Note("${step + 1} / 4", Modifier.clearAndSetSemantics { contentDescription = "Step ${step + 1} of 4" })
                         }
-                    } else {
-                        Title("HyprTrack", 23, modifier = Modifier.weight(1f))
-                        Note("${step + 1} / 4", Modifier.clearAndSetSemantics { contentDescription = "Step ${step + 1} of 4" })
                     }
-                }
-                Box { if (step == 0) WelcomeArt() }
-                Column(Modifier.fillMaxWidth()) {
-                    when (step) {
-                        0 -> Welcome()
-                        1 -> {
-                            SetupTitle("Choose what to allow")
-                            Gap(8)
-                            Text("Both permissions are optional. You can change them later in Settings.", color = hint)
-                            Gap(20)
-                            UsagePermission(s)
-                            Gap(16)
-                            HorizontalDivider(color = divider)
-                            Gap(16)
-                            NotificationPermission()
-                            Gap(12)
-                            Note("Android schedules updates in the background. You can keep battery optimization on.")
-                        }
-                        2 -> PairingIntro()
-                        else -> SetupPreferences(s)
-                    }
-                }
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val action = Modifier.fillMaxWidth().heightIn(min = 54.dp)
-                    Button(onClick = {
+                    Box { if (step == 0) WelcomeArt() }
+                    Column(Modifier.fillMaxWidth()) {
                         when (step) {
-                            2 -> {
-                                // Preserve the preferences step while Connect handles camera access.
-                                step = 3
-                                go("Scan")
+                            0 -> Welcome()
+                            1 -> {
+                                SetupTitle("Choose what to allow")
+                                Gap(8)
+                                Text("Both permissions are optional. You can change them later in Settings.", color = hint)
+                                Gap(20)
+                                UsagePermission(s)
+                                Gap(16)
+                                HorizontalDivider(color = divider)
+                                Gap(16)
+                                NotificationPermission()
+                                Gap(12)
+                                Note("Android schedules updates in the background. You can keep battery optimization on.")
                             }
-                            3 -> {
-                                for (page in 0..3) steps.removeState(page)
-                                step = 0
-                                finish()
-                            }
-                            else -> step++
+                            2 -> PairingIntro()
+                            else -> SetupPreferences(s)
                         }
-                    }, modifier = action, shape = RoundedCornerShape(16.dp)) {
-                        Text(when (step) {
-                            0 -> "Get started"
-                            1 -> "Continue"
-                            2 -> "Scan desktop QR code"
-                            else -> "Finish setup"
-                        })
                     }
-                    if (step == 2) OutlinedButton(onClick = { step++ }, modifier = action,
-                        shape = RoundedCornerShape(16.dp)) { Text("Skip for now") }
-                }
-            }) { parts, constraints ->
-                val natural = constraints.copy(minHeight = 0)
-                val header = parts[0].measure(natural)
-                val body = parts[2].measure(natural)
-                val actions = parts[3].measure(natural)
-                val gap = 18.dp.roundToPx()
-                val artGap = if (step == 0) 12.dp.roundToPx() else 0
-                val fixed = header.height + body.height + actions.height + 2 * gap + artGap
-                val artHeight = (constraints.minHeight - fixed).coerceIn(44.dp.roundToPx(), 108.dp.roundToPx())
-                val art = parts[1].measure(natural.copy(maxHeight = artHeight))
-                val height = maxOf(constraints.minHeight, fixed + art.height)
-                val y = header.height + gap + (height - fixed - art.height) / 2
-                layout(constraints.maxWidth, height) {
-                    header.placeRelative(0, 0)
-                    art.placeRelative(0, y)
-                    body.placeRelative(0, y + art.height + artGap)
-                    actions.placeRelative(0, height - actions.height)
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val action = Modifier.fillMaxWidth().heightIn(min = 54.dp)
+                        Button(onClick = {
+                            when (step) {
+                                2 -> {
+                                    // Preserve the preferences step while Connect handles camera access.
+                                    step = 3
+                                    go("Scan")
+                                }
+                                3 -> {
+                                    for (page in 0..3) steps.removeState(page)
+                                    step = 0
+                                    finish()
+                                }
+                                else -> step++
+                            }
+                        }, modifier = action, shape = RoundedCornerShape(16.dp)) {
+                            Text(when (step) {
+                                0 -> "Get started"
+                                1 -> "Continue"
+                                2 -> "Scan desktop QR code"
+                                else -> "Finish setup"
+                            })
+                        }
+                        if (step == 2) OutlinedButton(onClick = { step++ }, modifier = action,
+                            shape = RoundedCornerShape(16.dp)) { Text("Skip for now") }
+                    }
+                }) { parts, constraints ->
+                    val natural = constraints.copy(minHeight = 0)
+                    val header = parts[0].measure(natural)
+                    val body = parts[2].measure(natural)
+                    val actions = parts[3].measure(natural)
+                    val gap = 18.dp.roundToPx()
+                    val artGap = if (step == 0) 12.dp.roundToPx() else 0
+                    val fixed = header.height + body.height + actions.height + 2 * gap + artGap
+                    val artHeight = (constraints.minHeight - fixed).coerceIn(44.dp.roundToPx(), 108.dp.roundToPx())
+                    val art = parts[1].measure(natural.copy(maxHeight = artHeight))
+                    val height = maxOf(constraints.minHeight, fixed + art.height)
+                    val y = header.height + gap + (height - fixed - art.height) / 2
+                    layout(constraints.maxWidth, height) {
+                        header.placeRelative(0, 0)
+                        art.placeRelative(0, y)
+                        body.placeRelative(0, y + art.height + artGap)
+                        actions.placeRelative(0, height - actions.height)
+                    }
                 }
             }
         }

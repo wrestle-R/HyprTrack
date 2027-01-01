@@ -51,12 +51,14 @@ internal data class WidgetSettings(
     val now: Long, val fontScale: Float
 )
 
+internal val Tracker.widgetGoal get() = prefs.getInt("goalMinutes", 0) * MINUTE
+
 internal fun Tracker.widgetSettings(): WidgetSettings {
     val now = System.currentTimeMillis()
     val timerLeft = timer()?.let { remaining(it) } ?: 0L
     val breakLeft = breakRemaining()
     return WidgetSettings(
-        themeKey(), prefs.getInt("goalMinutes", 0) * MINUTE,
+        themeKey(), widgetGoal,
         prefs.getInt("focusMinutes", 25).coerceIn(1, 180),
         if (timerLeft > 0) now + timerLeft else 0L,
         if (breakLeft > 0) now + breakLeft else 0L,

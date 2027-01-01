@@ -110,30 +110,47 @@ class MeshProbe {
             val used = Process.getElapsedCpuTime() - cpu
             val pss = Debug.getPss()
 
-            stage("restore")
-            phone.close()
-            // A remote close notification can lag until the next heartbeat.
-            check(phone.status().has("error"))
-            val saved = handset.read()
-            check(saved.isNotEmpty() && laptop.exists() && !dir.resolve(alias).readBytes().contentEquals(saved))
-            check("mesh-sample-" !in saved.decodeToString() && "mesh-sample-" !in laptop.read().decodeToString())
-            val reopen = SystemClock.elapsedRealtime()
-            phone = openPhone(PairStorage(dir, alias))
-            check(phone.status().getString("id") == client)
-            awaitState {
-                check(phone.status().getString("authURL").isEmpty())
-                phone.online(server) && desktop.online(client)
+            // Reopen immediately. Waiting for the old peer's disconnect
+            // here would hide races between the old connection and its replacement.
+            var resumed = 0L
+            repeat(3) { cycle ->
+                fun mark(step: String) = stage("restore-$cycle-$step")
+                mark("close")
+                phone.close()
+                check(phone.status().has("error"))
+                mark("storage")
+                val saved = handset.read()
+                check(saved.isNotEmpty() && laptop.exists() && !dir.resolve(alias).readBytes().contentEquals(saved))
+                check("mesh-sample-" !in saved.decodeToString() && "mesh-sample-" !in laptop.read().decodeToString())
+
+                mark("open")
+                val reopen = SystemClock.elapsedRealtime()
+                phone = openPhone(PairStorage(dir, alias))
+                mark("identity")
+                val status = phone.status()
+                check(status.getString("id") == client && status.getString("mode") == "tailscale")
+                mark("online")
+                awaitState {
+                    if (phone.status().getString("authURL").isNotEmpty()) {
+                        mark("reauth")
+                        error("Restoring a paired device requested another login")
+                    }
+                    phone.online(server) && desktop.online(client)
+                }
+                if (cycle == 0) resumed = SystemClock.elapsedRealtime() - reopen
+                mark("nodes")
+                check(probe.nodes() == 2L)
+                mark("forward")
+                sample(phone, server, "desktop", 42 + 2 * cycle)
+                mark("reverse")
+                sample(desktop, client, "phone", 43 + 2 * cycle)
             }
-            val resumed = SystemClock.elapsedRealtime() - reopen
-            check(probe.nodes() == 2L)
-            sample(phone, server, "desktop", 42)
-            sample(desktop, client, "phone", 43)
 
             stage("revoke")
             check(!desktop.send(operation("revoke", client)).has("error"))
             awaitState { !phone.online(server) }
             check(desktop.status().getJSONArray("devices").length() == 0)
-            check(phone.query(server, 44).has("error") && desktop.query(client, 45).has("error"))
+            check(phone.query(server, 48).has("error") && desktop.query(client, 49).has("error"))
             result.writeText("setup_ms=$setup resume_ms=$resumed n_per_direction=21 " +
                 "phone_median_us=${forward[10]} phone_p95_us=${forward[19]} " +
                 "desktop_median_us=${reverse[10]} desktop_p95_us=${reverse[19]} " +

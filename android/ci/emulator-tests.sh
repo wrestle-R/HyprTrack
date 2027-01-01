@@ -42,6 +42,13 @@ test_diagnostics() {
     local target="$1"
     timeout -k 2 10 adb logcat -b crash -b main -d -s AndroidRuntime:E libc:F DEBUG:F HTJourney:I HTWidgetHost:I \
         AppWidgetHostView:W GlanceAppWidget:W | tail -180 > "evidence/$target-error.log" || true
+    if [[ "$target" == WidgetHostTest ]]; then
+        # Glance can log a stack per removed placement. Capture the affected
+        # host's state separately so those stacks cannot hide the first fault.
+        timeout -k 2 10 adb logcat -b main -d -s HTWidgetHost:I GlanceAppWidget:W |
+            grep -E 'HTWidgetHost|No app widget info for|Launcher update interrupted' |
+            tail -160 >evidence/widget-host-state.log || true
+    fi
     # Keep exception types, process events and OS exit reasons only. A crash
     # before JUnit starts can leave the instrumentation output empty.
     {
@@ -58,11 +65,14 @@ test_diagnostics() {
 }
 
 run_test() {
-    local target="$1"
+    local target="$1" limit=180
+    # This suite binds five placements across three providers and opens
+    # the real editor three times. Each UI expectation has its own deadline.
+    if [[ "$target" == WidgetHostTest ]]; then limit=300; fi
     echo "Running $target"
     # am instrument can exit 0 when the test process dies. Preserve crash
     # diagnostics before another test clears them or the runner exits.
-    if ! timeout -k 10 180 adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" \
+    if ! timeout -k 10 "$limit" adb shell am instrument -w -e disposable true -e class "app.hyprtrack.$target" \
         app.hyprtrack.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "evidence/$target.log" ||
         ! grep -Eq '^OK \([1-9][0-9]* tests?\)$' "evidence/$target.log"; then
         test_diagnostics "$target"
@@ -127,7 +137,23 @@ for name in firstVisitAndFocus importedReportAndLimits settingsAndRetention samp
 done
 mkdir -p evidence/screens
 adb exec-out run-as app.hyprtrack tar -cf - files/evidence | tar -xf - -C evidence/screens --strip-components=2 || failed=1
-test -s evidence/screens/06-today.png || failed=1
+# The accessibility tree can advance while the scroll layer still displays
+# the previous page. Reject missing pages and pixel-identical screenshots.
+for page in 01-welcome 02-permissions 03-skip-pairing 04-setup-options 05-tracking-off \
+    06-today 07-week 08-insights 09-dataflow 10-activity 10b-timeline 11-app-details \
+    12-settings 13-connected-devices 14-appearance 14b-widgets 15-retention 15b-privacy \
+    15c-export-import 16-wellbeing 17-app-limits 18-focus 19-wrapped 20-wrapped-time \
+    21-wrapped-summary 22-wrapped-landscape; do
+    if [[ ! -s evidence/screens/$page.png ]]; then
+        echo "Missing screenshot for $page" >&2
+        failed=1
+    fi
+done
+sha256sum evidence/screens/*.png | awk '
+    seen[$1] { print "Identical screenshots:", seen[$1], $2; problem=1 }
+    { seen[$1]=$2 }
+    END { exit problem }
+' || failed=1
 run_test LiveReportTest || failed=1
 run_test 'JourneysTest#recoverFromBatterySaverAndDoze'
 run_test "JourneysTest#measureRefreshesAndPrepareReboot"
@@ -165,12 +191,19 @@ done
 timeout -k 3 20 adb shell cmd appops get app.hyprtrack GET_USAGE_STATS | tee evidence/after-boot.txt
 grep -i 'allow' evidence/after-boot.txt
 # sys.boot_completed reports the OS startup, not delivery to each app.
-# Wait for both system registrations before anything opens HyprTrack.
-for i in {1..60}; do
+# On API 29 two 60s SystemUI broadcast timeouts can precede our receiver.
+# Allow delivery before checking both registrations. Never open the app,
+# grant permissions or send another broadcast to help it pass.
+delivery_start=$SECONDS
+while :; do
     timeout -k 3 20 adb shell dumpsys alarm | grep -F 'app.hyprtrack' >evidence/reboot-alarms.txt || true
     timeout -k 3 20 adb shell dumpsys jobscheduler app.hyprtrack >evidence/reboot-jobs.txt
     if grep -Fq 'app.hyprtrack.COMPLETE' evidence/reboot-alarms.txt && grep -q 'app.hyprtrack/.RefreshJob' evidence/reboot-jobs.txt; then
-        echo "Found restored alarm and job on observation $i"
+        echo "Found restored alarm and job after $((SECONDS - delivery_start)) seconds"
+        break
+    fi
+    if (( SECONDS - delivery_start >= 240 )); then
+        echo "Alarm or job still missing four minutes after OS startup" >&2
         break
     fi
     sleep 2

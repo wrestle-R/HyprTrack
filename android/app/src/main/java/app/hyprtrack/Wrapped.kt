@@ -411,6 +411,12 @@ internal data class PosterOptions(
 // only live requests, without running several bitmap allocations in parallel.
 private val posterDispatcher = Dispatchers.Default.limitedParallelism(1)
 
+private sealed interface PosterPrint {
+    data object Preparing : PosterPrint
+    data object Failed : PosterPrint
+    class Ready(val bitmap: Bitmap) : PosterPrint
+}
+
 private suspend fun renderPoster(context: Context, story: YearStory, options: PosterOptions) =
     withContext(posterDispatcher) {
         StoryArt(context).poster(story,options.light,options.landscape,options.hideApps)
@@ -432,40 +438,53 @@ private suspend fun exportPoster(context: Context, image: Bitmap, year: Int, sav
     render: suspend (Context, YearStory, PosterOptions) -> Bitmap,
     export: suspend (Context, Bitmap, Int, Boolean) -> Unit
 ) {
-    val ctx = LocalContext.current
-    val style = options.value
-    val (light,landscape,hideApps) = style
     var generation by remember { mutableIntStateOf(0) }
-    val request = generation
-    // Key the entire lifetime of a print, including dialogs and output jobs.
-    // A new request starts empty even when an old renderer returns late.
-    val scope = key(story,style,request) { rememberCoroutineScope() }
-    var busy by remember(scope) { mutableStateOf(false) }
-    var expanded by remember(scope) { mutableStateOf(false) }
-    // Keep the result with its exact inputs. A producer restart alone can
-    // leave its old value visible until the replacement bitmap is ready.
-    val print = remember(story,style,request) { mutableStateOf<Result<Bitmap>?>(null) }
-    LaunchedEffect(print) {
-        val rendered = try { Result.success(render(ctx,story,style)) }
+    val style = options.value
+    val scroll = rememberScrollState()
+    // The renderer, any pending export, its bitmap and its buttons must all
+    // leave the composition together. Keep only the scroll position across edits.
+    key(story, style, generation) {
+        PosterRequest(story, style, scroll, back, replay, render, export) { update ->
+            if (update != null) options.value = options.value.update()
+            generation++
+        }
+    }
+}
+
+@Composable private fun ColumnScope.PosterRequest(
+    story: YearStory, style: PosterOptions, scroll: ScrollState,
+    back: () -> Unit, replay: () -> Unit,
+    render: suspend (Context, YearStory, PosterOptions) -> Bitmap,
+    export: suspend (Context, Bitmap, Int, Boolean) -> Unit,
+    replace: ((PosterOptions.() -> PosterOptions)?) -> Unit
+) {
+    val ctx = LocalContext.current
+    val (light,landscape,hideApps) = style
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
+    val print = remember { mutableStateOf<PosterPrint>(PosterPrint.Preparing) }
+    LaunchedEffect(Unit) {
+        val rendered = try { PosterPrint.Ready(render(ctx,story,style)) }
         catch (e: CancellationException) { throw e }
-        catch (e: Exception) { Result.failure(e) }
+        catch (_: Exception) { PosterPrint.Failed }
         ensureActive()
         print.value = rendered
     }
     val result = print.value
-    val image = result?.getOrNull()
+    val image = (result as? PosterPrint.Ready)?.bitmap
+    val failed = result === PosterPrint.Failed
     val fg = Color(cream)
     val description = remember(story,hideApps) { story.describe(Chapter.POSTER,hideApps=hideApps) }
     fun change(update: PosterOptions.() -> PosterOptions) {
         if (busy || !scope.isActive) return
         // Cancel a stale tap immediately, before the next composition.
-        print.value = null
-        options.value = options.value.update()
-        generation++
+        print.value = PosterPrint.Preparing
+        replace(update)
     }
     fun output(save: Boolean) {
         // A second tap can arrive before Compose has disabled the buttons.
-        if (image == null || print.value?.getOrNull() !== image || busy || request != generation || !scope.isActive) return
+        if (image == null || print.value !== result || busy || !scope.isActive) return
         busy = true
         scope.launch {
             try { export(ctx,image,story.year,save) }
@@ -487,9 +506,8 @@ private suspend fun exportPoster(context: Context, image: Bitmap, year: Int, sav
     val preview: @Composable (Modifier) -> Unit = { modifier ->
         val printColor = Color(if (light) cream else plum)
         val ink = Color(if (light) plum else cream)
-        val failed = result?.isFailure == true
         val enlarge = if (image == null) Modifier else Modifier.clickable(onClickLabel="Enlarge snapshot") {
-            if (request == generation) expanded = true
+            if (print.value === result && scope.isActive) expanded = true
         }
         Column(modifier.padding(horizontal=10.dp,vertical=4.dp).then(enlarge),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
@@ -498,7 +516,12 @@ private suspend fun exportPoster(context: Context, image: Bitmap, year: Int, sav
                 if (image != null) Image(image.asImageBitmap(),description,Modifier.fillMaxSize())
                 else {
                     Box(Modifier.fillMaxSize().border(1.dp,ink.copy(alpha=.36f)),contentAlignment=Alignment.Center) {
-                        if (failed) TextButton(onClick={ generation++ }) { Text("Retry preview",color=ink) }
+                        if (failed) TextButton(onClick={
+                            if (print.value === PosterPrint.Failed && scope.isActive) {
+                                print.value = PosterPrint.Preparing
+                                replace(null)
+                            }
+                        }) { Text("Retry preview",color=ink) }
                         else {
                             // Static, non-personal artwork also works with motion disabled.
                             val art = remember(ctx) { StoryArt(ctx) }
@@ -561,11 +584,11 @@ private suspend fun exportPoster(context: Context, image: Bitmap, year: Int, sav
             Row(Modifier.fillMaxSize(),verticalAlignment=Alignment.CenterVertically) {
                 preview(Modifier.weight(1f).fillMaxHeight())
                 Column(Modifier.width(actionWidth)
-                    .verticalScroll(rememberScrollState())) { actions() }
+                    .verticalScroll(scroll)) { actions() }
             }
         } else {
             val previewHeight=(maxHeight-152.dp).coerceAtLeast(136.dp)
-            Column(Modifier.widthIn(max=550.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            Column(Modifier.widthIn(max=550.dp).fillMaxWidth().verticalScroll(scroll)) {
                 preview(Modifier.fillMaxWidth().height(previewHeight))
                 actions()
             }

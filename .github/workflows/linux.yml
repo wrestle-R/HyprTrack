@@ -23,7 +23,11 @@ jobs:
           - image: archlinux:base
             install: pacman -Syu --noconfirm python
           - image: opensuse/tumbleweed
-            install: zypper --non-interactive install --no-recommends python3 python3-base
+            # Python comes from OSS alone. Keep package signature checks on
+            # and avoid unrelated codec and update feeds in the base image.
+            install: |
+              sed -i "s|http://download.opensuse.org/|https://mirrorcache.opensuse.org/|g" /etc/zypp/repos.d/repo-oss.repo
+              zypper --non-interactive install --repo repo-oss --no-recommends python3 python3-base
           - image: alpine:latest
             install: apk add --no-cache python3 bash
     steps:

@@ -32,6 +32,7 @@ import androidx.glance.state.PreferencesGlanceStateDefinition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -85,11 +86,25 @@ abstract class HomeWidget : GlanceAppWidgetReceiver() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         if (BuildConfig.DEBUG) android.util.Log.i("HTWidgetHost", "Update count=" + appWidgetIds.size)
         super.onUpdate(context, appWidgetManager, appWidgetIds)
-        val app = context.tracker
-        // Cold starts need Glance's worker to load the phone history. With a
-        // live reading Android may have discarded a placement while Glance
-        // still considers its unchanged composition current. Fulfil that
-        // explicit launcher request independently of the running session.
+        // A launcher can discard its view while Glance still considers the
+        // running composition current. Send a fresh copy even if nothing changed.
+        WidgetPublisher(kind).send(context.tracker, appWidgetManager, appWidgetIds)
+    }
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        context.tracker.reschedule()
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        context.tracker.reschedule()
+    }
+}
+
+private class WidgetPublisher(private val kind: WidgetKind) {
+    fun send(app: Tracker, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        // A cold start still needs Glance's worker to load the phone history.
         if (!app.widgetState.value.ready) return
         app.scope.launch {
             val glance = GlanceAppWidgetManager(app)
@@ -121,28 +136,22 @@ abstract class HomeWidget : GlanceAppWidgetReceiver() {
         val allowed = app.widgetSnapshot(kind, original).allowed
         val look = app.widgetLook(id)
         val sizes = glance.getAppWidgetSizes(placement)
-        val views = glanceAppWidget.compose(app, placement, options)
+        val goal = app.widgetGoal
+        val views = UsageWidget(kind).compose(app, placement, options)
         // An old render must never overwrite an edit, a new
         // reading or a switch to a lock screen host.
         if (WidgetKind.find(app, id) != kind || app.widgetLook(id) != look ||
             glance.getAppWidgetSizes(placement) != sizes) return
         val host = AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY
         if (manager.getAppWidgetOptions(id).getInt(host) != options.getInt(host) ||
+            (kind.displaysGoal && app.widgetGoal != goal) ||
             app.widgetState.value !== original || app.widgetSnapshot(kind, original).allowed != allowed) return
         manager.updateAppWidget(id, views)
         if (BuildConfig.DEBUG) android.util.Log.i("HTWidgetHost", "Published id=$id")
     }
-
-    override fun onEnabled(context: Context) {
-        super.onEnabled(context)
-        context.tracker.reschedule()
-    }
-
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        context.tracker.reschedule()
-    }
 }
+
+private val WidgetKind.displaysGoal get() = this == WidgetKind.Screen || this == WidgetKind.Goal
 
 class TodayWidget : HomeWidget()
 class GoalWidget : HomeWidget()
@@ -188,9 +197,15 @@ fun updateWidgets(context: Context, snapshot: State) {
     val installed = WidgetKind.entries.associateWith { manager.getAppWidgetIds(it.component(app)) }
         .filterValues { it.isNotEmpty() }
     if (installed.isEmpty()) return
-    widgetChanges.value = app.widgetSettings()
+    val settings = app.widgetSettings()
+    val previous = widgetChanges.getAndUpdate { settings }
+    val goalChanged = (previous?.goal ?: 0L) != settings.goal
     val glance = GlanceAppWidgetManager(app)
     for ((kind, ids) in installed) {
+        // A goal can change between binding two copies and Glance starting
+        // its workers. Refresh both dials with their own saved appearance now.
+        // Routine imports and unrelated widgets stay on the normal path.
+        if (goalChanged && kind.displaysGoal) WidgetPublisher(kind).send(app, manager, ids)
         app.scope.launch {
             for (id in ids) {
                 try {

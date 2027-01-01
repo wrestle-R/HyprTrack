@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { ANDROID_SHA256, ANDROID_VERSION, CONNECT_FILES, CONNECT_VERSION, INSTALL, MAC_INSTALL, WINDOWS_INSTALL } from "../lib/site";
+import { ANDROID_SHA256, ANDROID_VERSION, CONNECT_FILES, CONNECT_VERSION, INSTALL, MAC_INSTALL, MAC_VERSION, WINDOWS_INSTALL, WINDOWS_SHA256 } from "../lib/site";
 
 const chapters = ["start","collector","appearance","mappings","shortcuts","updating","privacy","performance","mac","windows","android","connect","troubleshooting"];
 
@@ -255,9 +255,9 @@ test("releases show the command, requirements and individual Linux files", async
   await latest.getByRole("button", {name:/Copy/}).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(INSTALL);
   for (const [label, path, file] of [
-    ["AppImage", "/appimage", "HyprTrack.Desktop_2.4.1_amd64.AppImage"],
-    ["DEB", "/deb", "HyprTrack.Desktop_2.4.1_amd64.deb"],
-    ["RPM", "/rpm", "HyprTrack.Desktop-2.4.1-1.x86_64.rpm"],
+    ["AppImage", "/appimage", "HyprTrack.Desktop_2.5.0_amd64.AppImage"],
+    ["DEB", "/deb", "HyprTrack.Desktop_2.5.0_amd64.deb"],
+    ["RPM", "/rpm", "HyprTrack.Desktop-2.5.0-1.x86_64.rpm"],
     ["Checksums", "/checksums", "SHA256SUMS"],
   ]) {
     const link = latest.getByRole("link", {name:label, exact:true});
@@ -265,11 +265,11 @@ test("releases show the command, requirements and individual Linux files", async
     await expect(link).toHaveAttribute("href",path);
     const response = await request.get(path, {maxRedirects:0});
     expect(response.status()).toBe(307);
-    expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/v2.4.1/" + file);
+    expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/v2.5.0/" + file);
   }
   for (const [name, target] of [
     ["Install with curl", "/#download"],
-    ["Release files", "https://github.com/wrestle-R/HyprTrack/releases/tag/v2.4.1"],
+    ["Release files", "https://github.com/wrestle-R/HyprTrack/releases/tag/v2.5.0"],
     ["Update safely", "/docs/updating"],
   ]) {
     const link = latest.getByRole("link",{name,exact:true});
@@ -293,7 +293,7 @@ test("the original landing layout leads with the day dial and explains platform 
   await expect(hero.getByRole("link",{name:"Features"})).toHaveAttribute("href","#features");
   await expect(hero.getByRole("slider")).toHaveAccessibleDescription("Illustrative data");
   await expect(page.getByRole("group",{name:"Choose your operating system"}).getByRole("button")).toHaveText(["Linux","macOS","Windows","Android"]);
-  await expect(page.locator(".product-chrome")).toContainText("v2.4.1");
+  await expect(page.locator(".product-chrome")).toContainText("v2.5.0");
 });
 
 test("previous release notes can be read and closed with the keyboard",async({page}) => {
@@ -305,7 +305,7 @@ test("previous release notes can be read and closed with the keyboard",async({pa
   await page.keyboard.press("Enter");
   const link = entry.getByRole("link",{name:"Release files"});
   await expect(link).toBeVisible();
-  await expect(link).toHaveAttribute("href",/releases\/tag\/v2\.4\.0$/);
+  await expect(link).toHaveAttribute("href",/releases\/tag\/v2\.4\.1$/);
   await page.keyboard.press("Space");
   await expect(link).toBeHidden();
 });
@@ -316,20 +316,23 @@ test("Mac commands carry explicit consent and link to the matching release asset
   for (const path of ["/", "/releases", "/docs/mac"]) {
     await page.goto(path);
     if (path === "/") await page.getByRole("button",{name:"macOS",exact:true}).click();
-    await expect(page.getByText(MAC_INSTALL, {exact:true})).toBeVisible();
-    await expect(page.getByText(/Apple Developer ID/)).toBeVisible();
-    await page.getByRole("button", {name:"Copy Mac / Apple Silicon or Intel commands"}).click();
+    const mac = path === "/releases"
+      ? page.getByRole("article", { name: "macOS v" + MAC_VERSION, exact: true })
+      : page;
+    await expect(mac.getByText(MAC_INSTALL, {exact:true})).toBeVisible();
+    await expect(mac.getByText(/Apple Developer ID/)).toBeVisible();
+    await mac.getByRole("button", {name:"Copy Mac / Apple Silicon or Intel commands"}).click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(MAC_INSTALL);
     if (path === "/") continue;
     for (const [label, href, file] of [
-      ["Apple Silicon", "/mac", "HyprTrack.Desktop_2.4.1_aarch64.dmg"],
-      ["Intel", "/intel", "HyprTrack.Desktop_2.4.1_x64.dmg"],
+      ["Apple Silicon", "/mac", "HyprTrack.Desktop_2.5.0_aarch64.dmg"],
+      ["Intel", "/intel", "HyprTrack.Desktop_2.5.0_x64.dmg"],
       ["Mac checksums", "/macsums", "SHA256SUMS"],
     ]) {
-      await expect(page.getByRole("link", {name:label, exact:true})).toHaveAttribute("href",href);
+      await expect(mac.getByRole("link", {name:label, exact:true})).toHaveAttribute("href",href);
       const response = await request.get(href, {maxRedirects:0});
       expect(response.status()).toBe(307);
-      expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.4.1/" + file);
+      expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.5.0/" + file);
     }
   }
   await expect(page.locator("#login")).toContainText("After a restart");
@@ -348,10 +351,10 @@ test("Windows setup is linked from the homepage, release and guide", async ({ pa
       await expect(page.getByRole("link", {name:"Windows checksums"})).toHaveAttribute("href","/windowsums");
     }
   }
-  for (const [path, file] of [["/windows", "HyprTrack.Desktop_2.4.1_x64_setup.exe"], ["/windowsums", "SHA256SUMS"]]) {
+  for (const [path, file] of [["/windows", "HyprTrack.Desktop_2.5.0_x64_setup.exe"], ["/windowsums", "SHA256SUMS"]]) {
     const response = await request.get(path, { maxRedirects: 0 });
     expect(response.status()).toBe(307);
-    expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/windows-v2.4.1/" + file);
+    expect(response.headers().location).toBe("https://github.com/wrestle-R/HyprTrack/releases/download/windows-v2.5.0/" + file);
   }
   await expect(page.locator("#login")).toContainText("Recording is off on a fresh install");
   await expect(page.locator("#update")).toContainText("%LOCALAPPDATA%");
@@ -599,13 +602,32 @@ test("Android links reach matching signed release assets, setup and pairing", as
     expect(response.status()).toBe(307);
     expect(response.headers().location).toBe(`https://github.com/wrestle-R/HyprTrack/releases/download/android-v${ANDROID_VERSION}/HyprTrack-${ANDROID_VERSION}.${suffix}`);
   }
-  if (ANDROID_SHA256) {
-    await expect(android.getByLabel("APK SHA-256 code")).toHaveText(/^[a-f0-9]{64}$/);
-    await expect(android.getByLabel("APK SHA-256 code")).toHaveText(ANDROID_SHA256);
-  } else await expect(android.locator("pre")).toHaveCount(0);
+  expect(ANDROID_SHA256).toMatch(/^[a-f0-9]{64}$/);
+  await expect(android.getByLabel("APK SHA-256 code")).toHaveText(ANDROID_SHA256);
   await android.getByRole("link",{name:/pair your devices/i}).click();
   await expect(page).toHaveURL(/\/docs\/connect$/);
   await expect(page.locator(".doc-facts")).toContainText("Connect v");
+});
+
+test("the whole checksum fits a phone and copies without spaces or newlines", async ({page, context}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  for (const [path, label, expected] of [
+    ["/releases#android", "APK SHA-256", ANDROID_SHA256],
+    ["/docs/windows", "Installer SHA-256", WINDOWS_SHA256],
+  ]) {
+    await page.goto(path);
+    await page.evaluate(() => document.fonts.ready);
+    const digest = page.getByLabel(label + " code");
+    await expect(digest).toHaveText(expected);
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({width, height:844});
+      await expect(digest).toBeVisible();
+      expect(await digest.evaluate(el => el.scrollWidth <= el.clientWidth), label + " at " + width).toBe(true);
+    }
+    await page.setViewportSize({width:320, height:700});
+    await page.getByRole("button", { name: "Copy " + label, exact: true }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
+  }
 });
 
 test("Connect keeps signed app downloads separate from its four companion packages", async ({page, request}) => {
@@ -620,6 +642,17 @@ test("Connect keeps signed app downloads separate from its four companion packag
   }
   await expect(page.locator("#method")).toContainText(/Off[\s\S]*Local network only[\s\S]*Embedded Tailscale[\s\S]*Direct internet/);
   await expect(page.locator("#pair")).toContainText("Scan desktop QR code");
+  await page.goto("/releases");
+  const companion = page.getByRole("article", { name: "Connect v" + CONNECT_VERSION });
+  await expect(companion).toContainText("Optional desktop companion");
+  await expect(companion.getByText(/Mac builds have no Apple Developer ID or notarization/)).toBeVisible();
+  await expect(companion).toContainText("awake and locked");
+  for (const item of CONNECT_FILES) {
+    await expect(companion.getByRole("link", { name: item.label, exact: true })).toHaveAttribute("href", item.path);
+  }
+  await expect(companion.getByRole("link", { name: "Set up Connect" })).toHaveAttribute("href", "/docs/connect");
+  await expect(companion.getByRole("link", { name: "Connect release files" })).toHaveAttribute("href",
+    `https://github.com/wrestle-R/HyprTrack/releases/tag/connect-v${CONNECT_VERSION}`);
 });
 
 test("platform jumps reach version headings and the long archive row keeps focus",async({page}) => {
@@ -628,7 +661,7 @@ test("platform jumps reach version headings and the long archive row keeps focus
     await page.setViewportSize({width,height:900});
     await page.goto("/releases");
     const jumps = page.getByRole("navigation",{name:"Jump to platform"});
-    for (const platform of ["Linux","macOS","Windows","Android"]) {
+    for (const platform of ["Linux","macOS","Windows","Android","Connect"]) {
       await jumps.getByRole("link",{name:platform}).press("Enter");
       const article = page.getByRole("article",{name:new RegExp("^"+platform+" v")});
       await expect(article.getByRole("heading",{level:2})).toBeInViewport({ratio:1});

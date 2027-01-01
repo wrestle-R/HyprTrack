@@ -26,7 +26,7 @@ echo "HyprTrack collector script is available at $dir/hyprtrack-monitor.py." >&2
 """
 CURL = """#!/usr/bin/env bash
 set -eu
-[[ "$*" = *"/releases/download/v2.4.1/HyprTrack.Desktop_2.4.1_amd64.AppImage"* ]]
+[[ "$*" = *"/releases/download/v2.5.0/HyprTrack.Desktop_2.5.0_amd64.AppImage"* ]]
 echo hit >> "$HOME/downloads"
 cp "$HOME/fixture" "${!#}"
 """
@@ -44,7 +44,7 @@ class Install(unittest.TestCase):
         (self.root/'curl').chmod(0o755)
         (self.root/'fixture').write_bytes(APP)
         self.script = SOURCE.read_text().replace(
-            "eb6663d0412834560927c8dc01ff7cc0b1e1d60b0be545d3492879c15fa33f2d",
+            "c2d355b677cc4b4ba87bb2dde15d6051fb0b4efaed58dca7c715b65a4f4bb525",
             hashlib.sha256(APP).hexdigest())
 
     def install(self, *options, ok=True):
@@ -202,14 +202,14 @@ esac''',
         sentinel.write_text("original")
         for cpu, arch in [("arm64", "aarch64"), ("x86_64", "x64")]:
             self.mac(cpu=cpu)
-            name = f"HyprTrack.Desktop_2.4.1_{arch}.dmg"
+            name = f"HyprTrack.Desktop_2.5.0_{arch}.dmg"
             entry = f"{hashlib.sha256(APP).hexdigest()}  {name}\n"
-            for manifest in ("", entry + entry, entry.replace("2.4.1", "2.4.0"), f"{'0'*64}  {name}\n"):
+            for manifest in ("", entry + entry, entry.replace("2.5.0", "2.4.1"), f"{'0'*64}  {name}\n"):
                 with self.subTest(cpu=cpu, manifest=manifest):
                     (self.root/"sums").write_text(manifest)
                     self.assertIn("Checksum failed", self.install("--replace", ok=False))
                     downloads = (self.root/"downloads").read_text().splitlines()
-                    url = "https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.4.1/"
+                    url = "https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.5.0/"
                     self.assertIn(url + "SHA256SUMS", downloads[-2])
                     self.assertIn(url + name, downloads[-1])
                     self.assertEqual(sentinel.read_text(), "original")

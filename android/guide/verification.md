@@ -8,7 +8,7 @@ The same packages run on Android 10, 13, 16 and 17. To cover the intervening ver
 
 The packages artifact contains the debug build, its instrumentation package and an **unsigned** optimized APK in `release/`. A separate copy in `ci-only/` uses the disposable runner’s debug certificate to test upgrades. Only sign the original unsigned APK for distribution. The debug and test packages share the release application ID but use a different certificate. Install updates with the same signing key to keep local history.
 
-The emulator suite changes permissions, seeds and clears test history, writes and checks temporary PNGs, starts a timer and reboots the virtual device. Use only on a fresh disposable runner. The runner requests one restart and waits up to four minutes for Android to finish a new boot. It records both boot counts in `boot-count.txt`. Before reopening HyprTrack it verifies Usage Access, the completion alarm and the persisted background job. Android can deliver the boot broadcast after the system reports that startup finished.
+The emulator suite changes permissions, seeds and clears test history, writes and checks temporary PNGs, starts a timer and reboots the virtual device. Use only on a fresh disposable runner. The runner requests one restart and waits up to four minutes for Android to finish a new boot. It records both boot counts in `boot-count.txt`. It allows up to four more minutes for Android to deliver the boot broadcast. Before reopening HyprTrack it verifies Usage Access, the completion alarm and the persisted background job. Android can deliver the boot broadcast after the system reports that startup finished.
 
 After the reboot test, the runner installs the optimized test copy over the debug app without clearing storage. A separate [framework-only driver](../ci/upgrade/) can run without any of the debug app’s Kotlin or AndroidX test classes. It checks that the dashboard appears, the settings and history file survive, Usage Access and the scheduled job remain in place and the Wrapped file provider and native Connect library load. This exercises the shrinker and packaging. The separate signed upgrade on Android 15 checks the distribution certificate.
 
@@ -21,6 +21,87 @@ The optimized upgrade test records 15 seconds with Today visible and 15 seconds 
 A forced refresh imports Android’s activity events and requests the available network counters. Six consecutive forced refreshes are a stress test. They include the debug app, Compose work and the test runner in one process. A normal background job runs much less often. Memory below uses proportional set size (PSS), which assigns each process a proportional share of shared pages. Database sizes exclude temporary journal files and the operating system’s activity logs.
 
 The signed build measurements use process CPU ticks from the Android emulator and PSS from Android’s memory report. The launcher sample measures a quiet interval between jobs. It cannot estimate energy use over a day. A physical phone with a SIM and normal charging, sleep and manufacturer power settings is needed to measure real battery impact or to compare traffic with carrier totals.
+
+## Android 1.2.0
+
+[The build](https://github.com/wrestle-R/HyprTrack/actions/runs/53108549892) and [five additional Android versions](https://github.com/wrestle-R/HyprTrack/actions/runs/53109243794) used the same APKs from [`84a2d6323`](https://github.com/wrestle-R/HyprTrack/commit/84a2d63232cc3b5c34f34f176c0c3b30fdc76eab). All 74 JVM tests passed. Each of nine emulators passed 96 instrumentation tests. These cover Android 10 through 17, including 12L, phone and tablet layouts, reboot, migration and an upgrade to the optimized build. The runners use generated history and a disposable signing key.
+
+Android lint reported zero errors and 91 warnings per build. Of those, 42 suggest Kotlin extensions and 22 concern attributes that older Android versions ignore. Others cover dependency versions, targeting API 36, preference writes and Compose parameter order. The tracker writes its timer and retention preferences on an I/O dispatcher.
+
+### The APK you install
+
+The signed APK upgraded 1.1.0 in place on an Android 15 x86-64 emulator. Its SHA-256 matched the installed file. Both versions use the same signing certificate. Setup was still on the welcome screen. These samples measure the app process at rest before onboarding and after returning to the launcher.
+
+| View | Elapsed | CPU time | One core | Starting PSS | Ending PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Welcome visible | 65.11 s | 0.24 s | 0.37% | 31.9 MiB | 45.4 MiB |
+| Launcher visible | 65.13 s | 0.15 s | 0.23% | 38.0 MiB | 38.1 MiB |
+
+CPU is the app’s share of one core. PSS counts its share of memory, including shared pages. These short samples exclude the launcher, the Android system and the computer running the emulator. They do not measure a day of background jobs or battery drain. Physical battery life, manufacturer restrictions, SIM accounting, camera autofocus, hinge positions and Wi-Fi to cellular handoffs still need hardware tests.
+
+### With tracking enabled
+
+On each emulator the optimized test build displayed Today with generated history and Usage Access. The runner sampled the app process for 15 seconds with Today open and for 15 seconds after closing the activity. The test driver runs in the same process.
+
+| Android | App area (dp) | Today CPU | Today PSS | Closed CPU | Closed PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10 | 274 × 415 dp | 18 ms | 42.8 MiB | 0 ms | 42.8 MiB |
+| 11 | 411 × 842 dp | 10 ms | 32.6 MiB | 1 ms | 32.6 MiB |
+| 12 | 411 × 842 dp | 13 ms | 40.1 MiB | 0 ms | 40.4 MiB |
+| 12L | 600 × 876 dp | 1 ms | 43.3 MiB | 23 ms | 49.7 MiB |
+| 13 | 960 × 516 dp | 11 ms | 65.8 MiB | 1 ms | 29.5 MiB |
+| 14 | 411 × 842 dp | 9 ms | 64.7 MiB | 18 ms | 32.6 MiB |
+| 15 | 411 × 914 dp | 36 ms | 33.8 MiB | 6 ms | 28.2 MiB |
+| 16 | 411 × 914 dp | 9 ms | 99.4 MiB | 1 ms | 28.4 MiB |
+| 17 | 701 × 841 dp | 7 ms | 111.2 MiB | 1 ms | 31.6 MiB |
+
+### Two copies of the same widget
+
+The [Android 14 launcher test](https://github.com/wrestle-R/HyprTrack/actions/runs/53109406449) checked two copies of Goal with different appearances. It changed the target, removed it, then made two more changes in quick succession. It ran three times on a clean setup and three times after the other widget tests.
+
+All 48 checks matched the requested reading, theme and opacity. The median wait after each check began was 49 ms. The longest was 242 ms. The test checks the copies one after the other, so the second can already be ready. These times cover what the test host observed. They exclude the time a real launcher takes to draw a frame.
+
+### Pairing and combined time
+
+The [paired dashboard test](https://github.com/wrestle-R/HyprTrack/actions/runs/53108565643) used 208 minutes on the phone and 23 minutes on Linux, with 18 minutes on both. It verified a combined total of 213 minutes. It also checked skipping pairing, cancelling a request, pairing later from Settings, protected screen capture, the 32-day report and removal of the open remote detail after disconnect. It decoded a real invitation image at the scanner boundary. No personal activity or camera was involved.
+
+| Android to Linux | Setup | Day median | Day p95 | First combined | Unchanged |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Local network](https://github.com/wrestle-R/HyprTrack/actions/runs/53108568921) | 0.81 s | 1.58 ms | 2.07 ms | 17.31 ms | 5.94 ms |
+| [TURN](https://github.com/wrestle-R/HyprTrack/actions/runs/53108583361) | 11.89 s | 6.94 ms | 13.26 ms | 27.86 ms | 32.95 ms |
+| [Peer WebRTC](https://github.com/wrestle-R/HyprTrack/actions/runs/53108572326) | 4.92 s | 3.13 ms | 4.91 ms | 29.75 ms | 10.71 ms |
+| [WebSocket](https://github.com/wrestle-R/HyprTrack/actions/runs/53108576029) | 17.18 s | 12.73 ms | 28.90 ms | 34.39 ms | 25.85 ms |
+
+Each run measured setup separately, then took 21 readings of a 321-byte daily reply. The two combined columns each show a single request. Combined used 532 bytes of JSON initially and 88 bytes when unchanged. Those sizes exclude transport overhead. Local traffic stayed on the runner. The other tests required their named routes, so these timings describe the lab network.
+
+[Embedded Tailscale](https://github.com/wrestle-R/HyprTrack/actions/runs/53108579586) ran two nodes in one emulator, with a private test authority and off-device traffic blocked. It restored the same identity three times and checked requests in both directions after each restart. The first reconnect took 144 ms. With 21 small messages each way, phone requests took 1.57 ms at the median and 3.01 ms at p95. This tests the embedded implementation. It does not measure a personal tailnet or browser sign-in.
+
+### Slow connections and reconnects
+
+The [Linux test](../ci/probe/network.sh) ran two embedded nodes in a private network with no internet route. It added the listed delay in each direction and timed 21 small requests per run.
+
+| Simulated link | Median | p95 |
+| --- | ---: | ---: |
+| No added delay | 0.35 ms | 0.70 ms |
+| 35 ms · 2 Mbit/s | 73.38 ms | 73.58 ms |
+| 90 ms · 512 kbit/s | 191.36 ms | 191.88 ms |
+| 35 ms · 2 Mbit/s · 2% loss | 73.51 ms | 73.81 ms |
+
+In all four runs the restarted phone node rejoined with the original identity and read a fresh report. The test revoked its access and verified the next request failed. The sample report marker was absent from both saved settings files. These checks use a local test authority and generated histories.
+
+### Larger desktop histories
+
+The [scale tests](../../connect/reports/benchmark.md) measured Linux queries before network transfer, with two Go workers. Each database held generated usage and network history. The smallest covered 11 days, so its 30-day query has less data to read. A one-day JSON reply stayed at 1,167 bytes.
+
+| Database target | Day median | Day p95 | 30-day median | 30-day p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 10 MiB | 10.79 ms | 11.16 ms | 90.03 ms | 93.33 ms |
+| 100 MiB | 10.54 ms | 11.09 ms | 253.61 ms | 260.63 ms |
+| 500 MiB | 11.69 ms | 12.72 ms | 257.72 ms | 279.63 ms |
+| 1 GiB | 11.57 ms | 12.78 ms | 264.12 ms | 279.27 ms |
+| 5 GiB | 11.21 ms | 11.76 ms | 272.63 ms | 285.32 ms |
+
+Each row uses 21 requests after the first read. One full year of Wrapped summaries took 1,402 ms with Keep everything and 199 ms after Smart storage compacted the same history. The computer prepared 12 pages in each test.
 
 ## Android 1.1.0 test builds
 

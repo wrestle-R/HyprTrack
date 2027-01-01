@@ -243,7 +243,7 @@ class CombinedDashboardTest {
         for (night in listOf(false, true)) {
             ui.runOnIdle { dark = night }
             ui.waitForIdle()
-            val bitmap = ui.onNodeWithTag("report-screen").captureToImage().asAndroidBitmap()
+            val bitmap = ui.onNodeWithTag("report-screen").captureCommittedImage().asAndroidBitmap()
             try {
                 val background = bitmap.getPixel(bitmap.width / 2, 2)
                 assertEquals("Unexpected report background for $name", night, Color.luminance(background) < .5f)

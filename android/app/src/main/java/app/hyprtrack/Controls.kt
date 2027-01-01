@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,24 +55,34 @@ fun Context.askUsage() {
 
 // Keep the app, scope and actions in one scrollable dialog even with a long
 // package name in landscape. Neither dismiss nor Back runs the action.
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable internal fun HistoryConfirmation(
     title: String, message: String, label: String, close: () -> Unit, action: () -> Unit
 ) {
+    HistoryDialog(close) { ConfirmationBody(title, message, label, close, action) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun HistoryDialog(close: () -> Unit, content: @Composable () -> Unit) {
     Dialog(onDismissRequest = close) {
-        Surface(shape = AlertDialogDefaults.shape, color = AlertDialogDefaults.containerColor) {
-            Column(Modifier.widthIn(max = 512.dp).verticalScroll(rememberScrollState()).padding(24.dp)) {
-                Title(title, 22, modifier = Modifier.semantics { heading() })
-                Gap()
-                Text(message, color = ink)
-                Gap(16)
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    TextButton(onClick = close) { Text("Cancel") }
-                    Button(onClick = { close(); action() }, colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError
-                    )) { Text(label) }
-                }
-            }
+        Surface(Modifier.widthIn(max = 512.dp), shape = AlertDialogDefaults.shape,
+            color = AlertDialogDefaults.containerColor, content = content)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun ConfirmationBody(
+    title: String, message: String, label: String, close: () -> Unit, action: () -> Unit
+) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
+        Title(title, 22, modifier = Modifier.semantics { heading() })
+        Gap()
+        Text(message, color = ink)
+        Gap(16)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            TextButton(onClick = close) { Text("Cancel") }
+            Button(onClick = { close(); action() }, colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError
+            )) { Text(label) }
         }
     }
 }
@@ -82,8 +93,12 @@ fun Context.askUsage() {
 }
 
 @Composable internal fun ConfirmExclusion(name: String, id: String, close: () -> Unit, action: () -> Unit) {
+    HistoryDialog(close) { ExclusionWarning(name, id, close, action) }
+}
+
+@Composable private fun ExclusionWarning(name: String, id: String, close: () -> Unit, action: () -> Unit) {
     val identity = if (name == id) name else "$name ($id)"
-    HistoryConfirmation("Exclude $name?",
+    ConfirmationBody("Exclude $name?",
         "This permanently deletes saved activity and data usage for all dates, plus the daily limit, goal and notification count for " +
             "$identity on this phone. Exported copies are unchanged.\n\n" +
             "Tracking stops. If you include the app again, screen time resumes immediately and data usage resumes the next day.",
@@ -99,9 +114,9 @@ fun Context.askUsage() {
 }
 
 @Composable internal fun SettingAction(
-    label: String, detail: String, destructive: Boolean = false, action: () -> Unit
+    label: String, detail: String, destructive: Boolean = false, modifier: Modifier = Modifier, action: () -> Unit
 ) {
-    Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = action)
+    Column(modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = action)
         .padding(vertical = 12.dp), verticalArrangement = Arrangement.Center) {
         Text(label, color = if (destructive) MaterialTheme.colorScheme.error else ink,
             style = MaterialTheme.typography.titleMedium)
@@ -198,9 +213,17 @@ fun Context.askUsage() {
         val term = search.trim()
         ids.filter { it.contains(term, true) || s.label(it).contains(term, true) }
     }
-    AlertDialog(onDismissRequest = close,
-        text = {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 450.dp)) {
+    // Swap the content inside one window. A second modal can take focus
+    // from the picker as Android dispatches Back. Keep its search and offset.
+    val list = rememberLazyListState()
+    val dismiss = { if (pending != null) pending = null else close() }
+    HistoryDialog(dismiss) {
+        val target = pending
+        if (target != null) {
+            ExclusionWarning(s.label(target), target, dismiss) { change(target, true) }
+        } else Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 450.dp),
+                state = list, contentPadding = PaddingValues(vertical = 12.dp)) {
                 item {
                     Title("Application exclusions", 22, modifier = Modifier.semantics { heading() })
                     Gap(8)
@@ -227,8 +250,7 @@ fun Context.askUsage() {
                     }
                 }
             }
-        }, confirmButton = { TextButton(onClick = close) { Text("Done") } })
-    pending?.let { id ->
-        ConfirmExclusion(s.label(id), id, { pending = null }) { change(id, true) }
+            TextButton(onClick = close, modifier = Modifier.align(Alignment.End)) { Text("Done") }
+        }
     }
 }

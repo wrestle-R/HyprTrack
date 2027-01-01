@@ -19,6 +19,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
+import androidx.test.espresso.action.ViewActions
+import androidx.test.espresso.matcher.RootMatchers
+import androidx.test.espresso.matcher.ViewMatchers
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -42,6 +45,15 @@ class ReportInteractionTest {
 
     private fun tap(label: String) {
         ui.onNode(hasText(label) and hasClickAction()).performScrollTo().assertIsDisplayed().performClick()
+    }
+
+    private fun backFromDialog() {
+        // The activity behind a newly opened dialog can still be Espresso's
+        // default root. Wait for the dialog itself to take window focus.
+        ui.onAllNodes(isDialog()).assertCountEquals(1)
+        Espresso.onView(ViewMatchers.isRoot())
+            .inRoot(RootMatchers.isDialog())
+            .perform(ViewActions.pressBack())
     }
 
     @Composable private fun Fixture(content: @Composable ColumnScope.() -> Unit) {
@@ -196,10 +208,11 @@ class ReportInteractionTest {
         tap("Filters")
         tap("All types")
         tap("Productive")
-        tap("Done")
+        // AlertDialog actions sit outside the scrolling filter content.
+        ui.onNodeWithText("Done").assertIsDisplayed().performTouchInput { click() }
         ui.onNodeWithText("No apps match your search and filters.").assertExists()
         tap("Filters (1)")
-        tap("Reset")
+        ui.onNodeWithText("Reset").assertIsDisplayed().performTouchInput { click() }
         ui.onNodeWithText("Reader").assertExists()
     }
 
@@ -224,17 +237,24 @@ class ReportInteractionTest {
         list.performScrollToNode(sessionButton)
         ui.onNode(sessionButton).performScrollTo().performClick()
         ui.onNodeWithText("Data transfers are unchanged.", substring = true).assertExists()
-        Espresso.pressBack()
+        backFromDialog()
+        ui.onNode(isDialog()).assertDoesNotExist()
         ui.onNode(sessionButton).assertExists()
     }
 
     @Test fun exclusionPickerRequiresConfirmationAndBackAndCancelLeaveTheAppTracked() {
-        val s = State(today = today, labels = mapOf(id to "Reader"))
+        val s = State(today = today, labels = mapOf(id to "Reader", "another" to "Browser"))
         val changes = mutableListOf<Pair<String, Boolean>>()
         ui.setContent { HyprTheme { ExclusionList(s, {}) { key, excluded -> changes += key to excluded } } }
+        ui.onNode(hasSetTextAction()).performTextInput("Read")
+        ui.onNode(hasSetTextAction()).performImeAction()
         fun open() {
+            ui.onNode(hasSetTextAction()).assertTextContains("Read")
+            ui.onNodeWithText("Browser").assertDoesNotExist()
             ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Reader"))
             ui.onNodeWithText("Reader").performScrollTo().performClick()
+            ui.onAllNodes(isDialog()).assertCountEquals(1)
+            ui.onNode(hasSetTextAction()).assertDoesNotExist()
             ui.onNodeWithText("Exclude Reader?").assertExists()
             ui.onNodeWithText("$id) on this phone", substring = true).assertExists()
             ui.onNodeWithText("daily limit, goal and notification count", substring = true).assertExists()
@@ -243,7 +263,7 @@ class ReportInteractionTest {
         open()
         tap("Cancel")
         open()
-        Espresso.pressBack()
+        backFromDialog()
         ui.onNodeWithText("Exclude Reader?").assertDoesNotExist()
         open()
         tap("Delete and exclude")
@@ -280,7 +300,9 @@ class ReportInteractionTest {
                 assertEquals(listOf(true, false), ledger.days(yesterday, today).map { id in it.apps })
                 ui.runOnIdle { dates = listOf(yesterday) }
                 tap("Delete app history for $yesterday…")
-                Espresso.pressBack()
+                ui.onNodeWithText("on this phone for $yesterday only", substring = true).assertExists()
+                backFromDialog()
+                ui.onNode(isDialog()).assertDoesNotExist()
                 assertEquals(listOf(today), removals)
                 tap("Exclude and delete local history…")
                 assertFalse(exclude)

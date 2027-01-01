@@ -422,6 +422,12 @@ internal class WidgetArt(
         val peak = series.peakIndex()
         val top = peak?.let { series[it] } ?: 1L
         val step = a.width() / series.size
+        // Fit the whole week as one axis. Mixing "M", "Tue" and "W"
+        // makes the chart look uneven at common four-column widths.
+        val weekdayWidth = step - 2f
+        val longest = if (week && showLabels) data.labels.maxOf { measure(it, label, bold) } else 0f
+        val weekdaySize = if (longest > weekdayWidth) label * weekdayWidth / longest * .97f else label
+        val initials = weekdaySize < min(9f, label)
         val bw = min(36f, step * if (week) .7f else .67f)
         val marker = min(3.25f, step * .36f)
         val markPeak = peak != null && bottom - a.top >= 14 && marker >= 1f
@@ -461,8 +467,9 @@ internal class WidgetArt(
             if (today) stroke(ink, x - bw * .35f, bottom + 3f, x + bw * .35f, bottom + 3f, 2f)
             if (showLabels && week) {
                 val name = data.labels[index]
-                val short = if (measure(name, label, bold) > step - 1f) name.take(1) else name
-                center(short, x, a.bottom - label * .5f, step - 1f, label, if (today) ink else muted, bold)
+                val short = if (initials) name.take(1) else name
+                center(short, x, a.bottom - label * .5f, weekdayWidth,
+                    if (initials) label else weekdaySize, if (today) ink else muted, bold)
             }
         }
         if (showLabels && !week) {

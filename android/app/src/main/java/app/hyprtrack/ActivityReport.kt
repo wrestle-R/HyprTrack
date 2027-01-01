@@ -249,7 +249,8 @@ private fun LazyListScope.timeline(
     }
     val day = dates.find { it.date == f.date } ?: dates.first()
     val zone = ZoneId.of(day.zoneId)
-    val hour = f.hour
+    val chart = if (remote) history?.chartDay else day
+    val hour = f.hour.takeIf { chart != null }
     val sessions = day.sessions.orEmpty().asReversed().filter { session ->
         f.matches(s, session.id, categories) && (hour == null || session.inHour(day.date, zone, hour))
     }
@@ -270,9 +271,9 @@ private fun LazyListScope.timeline(
                 history?.note?.let { Note(it) }
                 if (history?.loading == true) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                } else if (!day.sessions.isNullOrEmpty()) {
+                } else if (chart != null && !day.sessions.isNullOrEmpty()) {
                     Gap(6)
-                    SeriesChart(hourReadings(day.hours, day), "Filter sessions by hour", selectedIndex = hour ?: -1) {
+                    SeriesChart(hourReadings(chart.hours, chart), "Filter sessions by hour", selectedIndex = hour ?: -1) {
                         f.hour = it
                     }
                     if (hour != null) TextButton(onClick = { f.hour = null }) { Text("Show all hours") }

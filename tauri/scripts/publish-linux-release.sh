@@ -43,22 +43,4 @@ if (!entry) throw Error('Missing release notes')
 fs.writeFileSync(process.env.RELEASE_NOTES, [entry.title, '', `Release date · ${entry.date}`, '', ...entry.highlights.map(s => `- ${s}`), '', 'Linux network capture needs the one-time NetHogs setup described in the README. Signed in-app updates are available for AppImage installations.', ''].join('\n'))
 JS
 
-if gh release view "$tag" --json isDraft >/dev/null 2>&1; then
-  [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == true ]] || {
-    echo 'Refusing to replace an already published release' >&2; exit 1;
-  }
-else
-  gh release create "$tag" --verify-tag --draft --title "HyprTrack Desktop $tag" --notes-file "$notes"
-fi
-
-# Upload final assets sequentially. A retry can safely replace a partial draft upload.
-for asset in "${assets[@]}"; do
-  uploaded=false
-  for attempt in 1 2 3; do
-    if gh release upload "$tag" "$asset" --clobber; then uploaded=true; break; fi
-    sleep "$((attempt * 3))"
-  done
-  [[ "$uploaded" == true ]] || exit 1
-done
-[[ "$(gh release view "$tag" --json assets --jq '.assets | length')" == "${#assets[@]}" ]]
-gh release edit "$tag" --draft=false
+node scripts/release-assets.mjs "$tag" "$notes" "${assets[@]}"
