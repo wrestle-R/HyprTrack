@@ -278,10 +278,13 @@ class WrappedPreviewTest {
         light.finish(Color.YELLOW)
         disabled()
         assertTrue(outputs.isEmpty())
-        wide.result.completeExceptionally(IllegalStateException("Synthetic failure"))
+        assertTrue(wide.result.completeExceptionally(IllegalStateException("Synthetic failure")))
         // This rule uses StandardTestDispatcher. Let the suspended renderer
         // finish and the replacement action reach the measured layout.
-        ui.waitUntil(10_000) { ui.onNodeWithText("Retry preview").isDisplayed() }
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithText("Preparing snapshot…").fetchSemanticsNodes().isEmpty()
+        }
+        ui.onNodeWithText("Preview unavailable").assertIsDisplayed()
         ui.onNodeWithText("Retry preview").assertIsDisplayed()
         disabled()
         capture("retry")

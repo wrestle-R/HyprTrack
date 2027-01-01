@@ -411,6 +411,12 @@ internal data class PosterOptions(
 // only live requests, without running several bitmap allocations in parallel.
 private val posterDispatcher = Dispatchers.Default.limitedParallelism(1)
 
+private sealed interface PosterPrint {
+    data object Preparing : PosterPrint
+    data object Failed : PosterPrint
+    class Ready(val bitmap: Bitmap) : PosterPrint
+}
+
 private suspend fun renderPoster(context: Context, story: YearStory, options: PosterOptions) =
     withContext(posterDispatcher) {
         StoryArt(context).poster(story,options.light,options.landscape,options.hideApps)
@@ -444,28 +450,29 @@ private suspend fun exportPoster(context: Context, image: Bitmap, year: Int, sav
     var expanded by remember(scope) { mutableStateOf(false) }
     // Keep the result with its exact inputs. A producer restart alone can
     // leave its old value visible until the replacement bitmap is ready.
-    val print = remember(story,style,request) { mutableStateOf<Result<Bitmap>?>(null) }
+    val print = remember(story,style,request) { mutableStateOf<PosterPrint>(PosterPrint.Preparing) }
     LaunchedEffect(print) {
-        val rendered = try { Result.success(render(ctx,story,style)) }
+        val rendered = try { PosterPrint.Ready(render(ctx,story,style)) }
         catch (e: CancellationException) { throw e }
-        catch (e: Exception) { Result.failure(e) }
+        catch (_: Exception) { PosterPrint.Failed }
         ensureActive()
         print.value = rendered
     }
     val result = print.value
-    val image = result?.getOrNull()
+    val image = (result as? PosterPrint.Ready)?.bitmap
+    val failed = result === PosterPrint.Failed
     val fg = Color(cream)
     val description = remember(story,hideApps) { story.describe(Chapter.POSTER,hideApps=hideApps) }
     fun change(update: PosterOptions.() -> PosterOptions) {
         if (busy || !scope.isActive) return
         // Cancel a stale tap immediately, before the next composition.
-        print.value = null
+        print.value = PosterPrint.Preparing
         options.value = options.value.update()
         generation++
     }
     fun output(save: Boolean) {
         // A second tap can arrive before Compose has disabled the buttons.
-        if (image == null || print.value?.getOrNull() !== image || busy || request != generation || !scope.isActive) return
+        if (image == null || print.value !== result || busy || request != generation || !scope.isActive) return
         busy = true
         scope.launch {
             try { export(ctx,image,story.year,save) }
@@ -487,7 +494,6 @@ private suspend fun exportPoster(context: Context, image: Bitmap, year: Int, sav
     val preview: @Composable (Modifier) -> Unit = { modifier ->
         val printColor = Color(if (light) cream else plum)
         val ink = Color(if (light) plum else cream)
-        val failed = result?.isFailure == true
         val enlarge = if (image == null) Modifier else Modifier.clickable(onClickLabel="Enlarge snapshot") {
             if (request == generation) expanded = true
         }
@@ -558,7 +564,7 @@ private suspend fun exportPoster(context: Context, image: Bitmap, year: Int, sav
     // Dispose the old subcomposition, including its accessibility nodes,
     // before presenting a different print. Keep the user's scroll position.
     val scroll = rememberScrollState()
-    key(print) {
+    key(print, failed) {
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center) {
             if (maxWidth > maxHeight && maxWidth >= 380.dp && maxHeight >= 136.dp) {
                 val actionWidth=(maxWidth*.45f).coerceIn(235.dp,345.dp)
