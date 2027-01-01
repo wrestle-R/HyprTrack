@@ -46,13 +46,14 @@ func (d *day) rank() {
 }
 
 type summaryReply struct {
-	V      int               `json:"v"`
-	Now    int64             `json:"now"`
-	Zone   string            `json:"zone"`
-	Days   []day             `json:"days"`
-	Labels map[string]string `json:"labels"`
-	More   bool              `json:"more"`
-	Next   int               `json:"next,omitempty"`
+	V             int               `json:"v"`
+	Now           int64             `json:"now"`
+	Zone          string            `json:"zone"`
+	Days          []day             `json:"days"`
+	Labels        map[string]string `json:"labels"`
+	More          bool              `json:"more"`
+	Next          int               `json:"next,omitempty"`
+	WrappedTotals bool              `json:"wrappedTotals,omitempty"`
 }
 
 func (s *snapshot) summary(q request, periods []period, now int64) (string, error) {
@@ -64,7 +65,7 @@ func (s *snapshot) summary(q request, periods []period, now int64) (string, erro
 	if _, err := s.walk(page, days, nil); err != nil {
 		return "", err
 	}
-	if err := s.network(page, days); err != nil {
+	if err := s.network(page, days, q.Kind == "wrapped"); err != nil {
 		return "", err
 	}
 	for i := range days {
@@ -75,6 +76,9 @@ func (s *snapshot) summary(q request, periods []period, now int64) (string, erro
 	}
 	return fit(len(days), func(n int) any {
 		out := summaryReply{V: 1, Now: now, Zone: q.Zone, Days: days[:n], Labels: map[string]string{}, More: n < len(periods)}
+		// The first year page is unchanged for older phones. Only a client
+		// reading Wrapped can opt into totals on the following pages.
+		out.WrappedTotals = q.Kind == "wrapped" || q.Kind == "year" && q.Cursor == 0 && len(periods) > maxDaysPerPage
 		if out.More {
 			out.Next = q.Cursor + n
 		}

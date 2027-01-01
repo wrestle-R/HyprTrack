@@ -27,6 +27,7 @@ type desktop struct {
 	path      string
 	intervals atomic.Bool
 	timelines atomic.Int32
+	wrapped   atomic.Int32
 }
 
 func (h *desktop) Load() []byte { return nil }
@@ -38,6 +39,8 @@ func (h *desktop) Query(q string) string {
 		switch req.Kind {
 		case "intervals":
 			h.intervals.Store(true)
+		case "wrapped":
+			h.wrapped.Add(1)
 		case "timeline":
 			if req.From == "" || req.From != req.Through {
 				panic("requested unnecessary session history")
@@ -46,6 +49,9 @@ func (h *desktop) Query(q string) string {
 		}
 	}
 	result := reports.Query(h.path, q)
+	if req.Kind == "wrapped" && strings.Contains(result, "OnlyNetworkProbe") {
+		panic("Wrapped leaked a network app identifier")
+	}
 	if strings.Contains(result, "never transmit") {
 		panic("a window title reached the response")
 	}
@@ -171,6 +177,10 @@ func main() {
 		check(err)
 		_, err = db.Exec("INSERT INTO activity_samples(sampled_at,ended_at,app_class,window_title,window_full) VALUES(?,?,?,'never transmit','never transmit')", start.Format(time.RFC3339), start.Add(23*time.Minute).Format(time.RFC3339), app)
 		check(err)
+		if dashboard {
+			_, err = db.Exec("INSERT INTO network_samples VALUES(?, 'OnlyNetworkProbe', 'OnlyNetworkProbe', 'app', 100003, 497)", start.Unix())
+			check(err)
+		}
 		check(db.Close())
 	}
 	if !dashboard {
@@ -241,6 +251,9 @@ func main() {
 	})
 	if dashboard && !host.intervals.Load() {
 		panic("Combined did not request the desktop intervals")
+	}
+	if dashboard && host.wrapped.Load() != 1 {
+		panic("expected one Wrapped continuation")
 	}
 	if dashboard && host.timelines.Load() != 1 {
 		panic("expected a single one-day timeline for the session comparison")

@@ -39,6 +39,7 @@ import androidx.test.espresso.matcher.RootMatchers
 import androidx.test.espresso.matcher.ViewMatchers
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.*
 import org.junit.Assume
 import org.junit.After
@@ -51,7 +52,11 @@ import java.time.ZoneId
 import kotlin.concurrent.timer
 
 class JourneysTest {
-    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    // Room and icon loads can complete on a worker during a range change.
+    // Queue their continuations on the Compose test clock instead of
+    // letting the unconfined test dispatcher resume composition inline.
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>(effectContext = StandardTestDispatcher())
     private val inst = InstrumentationRegistry.getInstrumentation()
     private val app get() = inst.targetContext.tracker
     private val scheduler get() = app.getSystemService(JobScheduler::class.java)
@@ -141,6 +146,9 @@ class JourneysTest {
                 }
             }
             if (!moved) break
+            // ScrollBy can enqueue a coroutine before the list requests
+            // layout. Give that work a frame before reading bounds again.
+            ui.mainClock.advanceTimeByFrame()
             ui.waitForIdle()
         }
         node.assertIsDisplayed().assertIsEnabled().performClick()
@@ -259,10 +267,16 @@ class JourneysTest {
     private fun activityList() = ui.onNode(hasScrollToIndexAction() and
         SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
 
+    private fun scrollActivityTo(index: Int) {
+        activityList().performScrollToIndex(index)
+        ui.mainClock.advanceTimeByFrame()
+        ui.waitForIdle()
+    }
+
     private fun openNotes() {
         show("Find an app")
         val notes = hasText("Field Notes") and hasClickAction()
-        if (!exists(notes)) activityList().performScrollToIndex(1)
+        if (!exists(notes)) scrollActivityTo(1)
         tap(notes)
         show("Total usage")
         show("14") // Two Field Notes sessions per day in the selected week.
@@ -271,12 +285,12 @@ class JourneysTest {
     private fun timeline(capture: (String) -> Unit = {}) {
         tap("Timeline")
         val chart = hasContentDescription("Filter sessions by hour")
-        if (!exists(chart)) activityList().performScrollToIndex(1)
+        if (!exists(chart)) scrollActivityTo(1)
         find(chart).performSemanticsAction(SemanticsActions.SetProgress) { it(9f) }
         show("Show all hours")
         capture("10b-timeline")
         tap("Show all hours")
-        activityList().performScrollToIndex(0)
+        scrollActivityTo(0)
         tap("Apps")
     }
 
@@ -341,6 +355,27 @@ class JourneysTest {
         show("Find an app")
         timeline()
         openNotes()
+        // Simulate midnight without changing the system clock. Six of the
+        // seven seeded days remain in the new window. Restoring the date
+        // must bring all fourteen sessions back in the same app detail.
+        val before = app.state.value
+        try {
+            val tomorrow = before.today.plusDays(1)
+            ui.runOnUiThread { app.state.value = before.copy(today = tomorrow) }
+            show(ReportRange.selected("Last 7 days", tomorrow).label)
+            show("12")
+            find(hasContentDescription("Back to report"))
+        } finally {
+            ui.runOnUiThread { app.state.value = before }
+        }
+        show(ReportRange.selected("Last 7 days", before.today).label)
+        show("14")
+        chooseRange("Yesterday")
+        show("Total usage")
+        show("2")
+        chooseRange("Last 7 days")
+        show("14")
+        find(hasContentDescription("Back to report"))
         tap("Add limit")
         val input = find(hasSetTextAction() and hasAnyAncestor(isDialog()))
         input.performTextReplacement("15")
@@ -657,8 +692,18 @@ class JourneysTest {
             show("Screen time")
             show("Field Notes")
             capture("06-today")
-            chooseRange("Last 7 days")
-            show("Field Notes")
+            // Switch while both the current and comparison ranges have
+            // history. Verify the chart and ranked apps on each pass.
+            repeat(3) { turn ->
+                if (turn != 0) {
+                    chooseRange(TODAY)
+                    find(hasContentDescription("Screen time by hour"))
+                    show("Field Notes")
+                }
+                chooseRange("Last 7 days")
+                find(hasContentDescription("Screen time by day"))
+                show("Field Notes")
+            }
             capture("07-week")
             tab("Insights")
             show("Weekly rhythm")

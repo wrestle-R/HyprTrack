@@ -130,11 +130,14 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
                                     }
                                 }
                                 if (reports) {
+                                    // A phone app stays selected while a new date range loads.
+                                    // Keep only its id in memory, outside the range subscription.
+                                    val phoneApp = remember(current) { mutableStateOf<String?>(null) }
                                     DeviceReport(s, range.from, range.through) { state, days, remote ->
                                         key(current, remote, if (remote) range else null) {
                                             val registry = if (remote) null else LocalSaveableStateRegistry.current
                                             CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
-                                                ReportBody(current, state, days, range, remote, wide, wrapped, navigate)
+                                                ReportBody(current, state, days, range, remote, wide, wrapped, phoneApp, navigate)
                                             }
                                         }
                                     }
@@ -175,15 +178,19 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
 
 @Composable private fun ReportBody(
     page: String, s: State, days: List<Day>, range: ReportRange, remote: Boolean,
-    wide: Boolean, wrapped: Boolean, go: (String) -> Unit
+    wide: Boolean, wrapped: Boolean, phoneApp: MutableState<String?>, go: (String) -> Unit
 ) {
     val app = LocalContext.current.tracker
     val version = prefVersion()
     val activity = remember(range) { ActivityFilters(app.prefs) }
     val flowFilters = remember(range) { FlowFilters(app.prefs) }
     val list = key(range) { rememberLazyListState() }
-    // The selected app, query and derived data never enter the saved state bundle.
-    var detail by remember { mutableStateOf<String?>(null) }
+    // Desktop and Combined selections belong only to the current live report.
+    // A disconnect or a change of peer disposes their selection with its data.
+    var detail by if (remote) {
+        LaunchedEffect(Unit) { phoneApp.value = null }
+        remember { mutableStateOf<String?>(null) }
+    } else phoneApp
     val id = detail
     val inspect: (String) -> Unit = { detail = it }
     val devices = LocalDesktopSource.current

@@ -239,9 +239,15 @@ class DashboardProbe {
             tab("This phone").assertIsSelected()
             overview("phone", localTime)
             secure(false)
+            // Phone app details can survive a change of dates but must never
+            // leak into a different source or return after a live disconnect.
+            val notes = app.state.value.label(SyntheticHistory.NOTES)
+            reveal(hasText(notes) and hasClickAction()).performClick()
+            await("phone app details") { present(hasContentDescription("Back to report")) }
 
             tab(desktop).assertIsDisplayed().performClick().assertIsSelected()
             overview("Linux", "23m")
+            ui.onNodeWithContentDescription("Back to report").assertDoesNotExist()
             secure(true)
             reveal(hasText(editor) and hasText("23m"))
 
@@ -282,6 +288,19 @@ class DashboardProbe {
             reveal(hasText(note))
             ui.onNodeWithText("1 session").assertExists()
             ui.onNodeWithText("23m").assertExists()
+            // Exercise the actual wire negotiation. The synthetic desktop's
+            // only network reading is on the final day of the second page.
+            val peerId = Connect.state.value.devices.single().id
+            val history = runBlocking {
+                loadPeer(date.minusDays(31), date, listOf(original), mutableMapOf(), wrapped = true) { request ->
+                    Connect.query(peerId, request)
+                }
+            }
+            check(history.desktop.size == 32 && history.desktop.last().total == 23 * MINUTE)
+            check(history.desktop.last().networks == 4)
+            check(Report(history.desktop).bytes == Transfer(100003, 497))
+            check(Report(history.days).bytes == Report(listOf(original)).bytes + Transfer(100003, 497))
+            check(history.labels.none { "OnlyNetworkProbe" in it.key || "OnlyNetworkProbe" in it.value })
             checkLocalStorage(app, storage)
             tab("Hide comparison").performScrollTo().performClick()
             ui.onNodeWithText(note).assertDoesNotExist()
@@ -289,7 +308,7 @@ class DashboardProbe {
             ui.onNodeWithTag("tab-Today").performClick()
             await("combined day after insights") { present(hasTestTag("combined-total")) }
             secure(true)
-            measurements.publish("dashboard=verified phone_min=$phone desktop_min=23 overlap_min=$shared combined_min=$combined secure=1 skipped=1 cancelled=1 paired_from_settings=1 focus_phone_min=$shared")
+            measurements.publish("dashboard=verified phone_min=$phone desktop_min=23 overlap_min=$shared combined_min=$combined secure=1 skipped=1 cancelled=1 paired_from_settings=1 focus_phone_min=$shared wrapped_days=32 detail_reset=1")
 
             val disconnected = "Desktop disconnected. Showing this phone."
             await("Linux revocation and phone fallback", 30_000) {
@@ -298,6 +317,7 @@ class DashboardProbe {
             }
             ui.onNodeWithText(disconnected).assertIsDisplayed()
             overview("restored phone", localTime)
+            ui.onNodeWithContentDescription("Back to report").assertDoesNotExist()
             secure(false)
             for (label in listOf(desktop, editor, "Combined", "Combined screen time")) {
                 ui.onNodeWithText(label, useUnmergedTree = true).assertDoesNotExist()

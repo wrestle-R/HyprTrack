@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -78,7 +79,19 @@ while history.compact_history(path, now, batch_size=50000):
 `, path)
 			}
 			t.Run("summary", func(t *testing.T) {
-				measureYearPages(t, path, "year", first, mode == "smart")
+				full := measureYearPages(t, path, "year", first, mode == "smart")
+				wrapped := measureYearPages(t, path, "wrapped", first, mode == "smart")
+				// Both walks check the traffic shape on each page. Compare by
+				// date position since the smaller replies may fit more days.
+				for i, got := range wrapped {
+					want := full[i]
+					if len(got.Traffic) == 0 {
+						want.Traffic = map[string][2]int64{}
+					}
+					if !reflect.DeepEqual(got, want) {
+						t.Fatalf("wrapped day %s: got %+v want %+v", want.Date, got, want)
+					}
+				}
 			})
 			t.Run("last30", func(t *testing.T) {
 				measureYearPages(t, path, "intervals", time.Date(2025, 12, 2, 0, 0, 0, 0, ist), mode == "smart")
@@ -123,9 +136,68 @@ func yearIntervals(first time.Time) [][2]int64 {
 	return pairs
 }
 
+// Sum grow.py's four streams before any app ranking or archiving.
+func yearTraffic(daysAgo, ticks int) (rx, tx int64) {
+	for i := range ticks {
+		for stream, limit := range [...]int{12, 8, 3, 1} {
+			if (i+daysAgo)%13 < limit {
+				rx += int64((i*1039 + daysAgo*719 + stream*4967) % 500000 >> (3 * stream))
+				tx += int64((i*119 + daysAgo*397 + stream*211) % 80000 >> (2 * stream))
+			}
+		}
+	}
+	return rx, tx
+}
+
+func checkYearCollections(t *testing.T, r response, compact bool) {
+	t.Helper()
+	ids := make(map[string]bool)
+	for _, d := range r.Days {
+		// Every recorded day has 15 activity apps and 18 network apps.
+		// The full report keeps the top 12 and 10 plus each remainder.
+		wantApps, wantTraffic := 0, 0
+		if d.Available {
+			wantApps = 13
+		}
+		if d.Network && !compact {
+			wantTraffic = 11
+		}
+		var apps, hours, rx, tx int64
+		for id, ms := range d.Apps {
+			ids[id] = true
+			apps += ms
+		}
+		for _, ms := range d.Hours {
+			hours += ms
+		}
+		if d.Apps == nil || len(d.Apps) != wantApps || apps != d.MS || d.Detail && hours != d.MS ||
+			!d.Detail && (hours != 0 || d.Longest != 0 || d.Switches != 0) {
+			t.Fatalf("inconsistent activity: %+v", d)
+		}
+		for id, pair := range d.Traffic {
+			ids[id] = true
+			rx += pair[0]
+			tx += pair[1]
+		}
+		if d.Traffic == nil || len(d.Traffic) != wantTraffic || !compact && (rx != d.RX || tx != d.TX) {
+			t.Fatalf("inconsistent traffic (compact=%t): %+v", compact, d)
+		}
+	}
+	// A full page may use a network display name for an activity app.
+	// Only the set of visible IDs and nonempty labels must match.
+	for id := range ids {
+		if strings.TrimSpace(r.Labels[id]) == "" {
+			t.Fatalf("missing label for %q", id)
+		}
+	}
+	if len(r.Labels) != len(ids) {
+		t.Fatalf("unexpected labels for %v: %v", ids, r.Labels)
+	}
+}
+
 // Sum Query wall time and process CPU only. Exclude fixture setup, validation
 // and client-side decoding. Bytes count every uncompressed JSON response.
-func measureYearPages(t *testing.T, path, kind string, first time.Time, smart bool) {
+func measureYearPages(t *testing.T, path, kind string, first time.Time, smart bool) []day {
 	from, want := "2025-01-01", 365
 	label := kind
 	windowCount := 1
@@ -147,6 +219,7 @@ func measureYearPages(t *testing.T, path, kind string, first time.Time, smart bo
 	}
 	var elapsed time.Duration
 	var cpu float64
+	var summaries []day
 	var totalBytes, cursor int
 	// The 2025 schedule yields 17,263 merged pairs (17 pages). Guard
 	// against expensive repeated range scans if pagination regresses.
@@ -157,7 +230,11 @@ func measureYearPages(t *testing.T, path, kind string, first time.Time, smart bo
 			low = first.AddDate(0, 0, window*days/windowCount).Format(time.DateOnly)
 			high = first.AddDate(0, 0, (window+1)*days/windowCount-1).Format(time.DateOnly)
 		}
-		raw := rpc(kind, low, high, "Asia/Kolkata", cursor-base)
+		requestKind := kind
+		if kind == "wrapped" && cursor == 0 {
+			requestKind = "year"
+		}
+		raw := rpc(requestKind, low, high, "Asia/Kolkata", cursor-base)
 		before, _ := usage(t)
 		start := time.Now()
 		body := Query(path, raw)
@@ -198,27 +275,35 @@ func measureYearPages(t *testing.T, path, kind string, first time.Time, smart bo
 			if r.Zone != "Asia/Kolkata" || n > 31 {
 				t.Fatalf("invalid summary page: zone=%q rows=%d", r.Zone, n)
 			}
+			if (cursor == 0 || requestKind == "wrapped") && !r.WrappedTotals {
+				t.Fatalf("%s cursor=%d missing wrappedTotals", requestKind, cursor)
+			}
+			checkYearCollections(t, r, requestKind == "wrapped")
 			for i, d := range r.Days {
 				date := time.Date(2025, 1, 1+cursor+i, 0, 0, 0, 0, ist)
 				recorded := !date.Before(first)
-				var samples int64
+				var samples, rx, tx int64
 				if recorded {
 					samples = 1101
+					ticks := 5760
 					if date.Weekday() == time.Saturday || date.Weekday() == time.Sunday {
 						samples = 826
+						ticks = 4320
 					}
+					rx, tx = yearTraffic(365-date.YearDay(), ticks)
 				}
 				detail := recorded && (!smart || d.Date >= "2025-10-01")
 				if d.Date != date.Format(time.DateOnly) || d.Available != recorded || d.MS != samples*25000 ||
-					d.Detail != detail || d.Network != recorded || (d.RX > 0) != recorded || (d.TX > 0) != recorded {
+					d.Detail != detail || d.Network != recorded || d.RX != rx || d.TX != tx {
 					t.Fatalf("invalid summary for %s: %+v", date.Format(time.DateOnly), d)
 				}
 			}
+			summaries = append(summaries, r.Days...)
 		}
 		if !r.More && window+1 == windowCount {
 			t.Logf("%s from=%s through=2025-12-31 pages=%d rows=%d elapsed=%v cpu_ms=%.2f bytes=%d",
 				label, from, page, end, elapsed, cpu, totalBytes)
-			return
+			return summaries
 		}
 		cursor = end
 		if !r.More {
@@ -227,4 +312,5 @@ func measureYearPages(t *testing.T, path, kind string, first time.Time, smart bo
 		}
 	}
 	t.Fatalf("stopped after 32 pages: verified only %d/%d rows", cursor, want)
+	return nil
 }

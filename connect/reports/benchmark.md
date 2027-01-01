@@ -29,7 +29,22 @@ The [year test](year_scale_test.go) checks each date and interval against a sche
 
 Android divides selections longer than a month into groups of at most 20 days. The desktop then scans only that group for the next interval page. The test checked the same 17,263 start and end pairs in order. Two extra round trips can matter on a slow connection. Smart storage withheld the annual overlap because older intervals had been summarized. It still provided the 365 daily totals and 1,426 detailed intervals for the last 30 days.
 
-The full year of uncompressed history missed the two-second goal even before network and display costs. The Smart storage timing measures the desktop query portion of Wrapped.
+The full report with per-app network rankings missed two seconds under Keep everything.
+
+## What the story needs
+
+Wrapped shows how much data moved each day. The first page still includes network rankings and advertises support for daily totals. A new phone can then request totals for the remaining days. Dataflow still gets the rankings.
+
+On December 31, 2026 UTC I ran the same test on Arch Linux amd64 with Go 1.27.5 and two Go workers. Each of three runs generated a fresh 375 MiB history. The full report ran first, then Wrapped, in each storage mode. Filesystem caches and other work on the machine can affect the results. Each variant served all 365 days in 12 pages.
+
+| Storage and request | Median elapsed | Elapsed range | Median CPU | Response bytes |
+|---|---:|---:|---:|---:|
+| Keep everything, full | 3,215 ms | 3,211–3,324 ms | 3,258 ms | 303,315 |
+| Keep everything, Wrapped | 1,477 ms | 1,384–1,492 ms | 1,528 ms | 193,755 |
+| Smart storage, full | 355 ms | 335–411 ms | 366 ms | 289,518 |
+| Smart storage, Wrapped | 193 ms | 186–196 ms | 206 ms | 179,958 |
+
+These are provider times and uncompressed JSON bytes. They exclude interval requests for Combined, the connection, and drawing on the phone. Both formats check each date against the generated schedule. Rerun from the `connect` directory with `GOMAXPROCS=2 go test -count=1 -v -timeout=6m -run '^TestYearScale$/^(keep|smart)$/^summary$' ./reports -args -year-scale`.
 
 ## Earlier laptop measurements
 
