@@ -19,8 +19,33 @@ internal data class TimelineDetail(
     val labels: Map<String, String> = emptyMap(),
     val note: String? = null,
     val loading: Boolean = false,
-    val desktop: Day? = null
+    val desktop: Day? = null,
+    val chartDay: Day? = day
 )
+
+// App rows keep both sessions. The chart measures elapsed time, so its
+// hourly buckets must agree with the verified overlap for this date.
+internal fun TimelineDetail.withPhone(phone: Day?, expected: Overlap?): TimelineDetail {
+    val remote = checkNotNull(day)
+    val merged = mergeDesktopDay(remote, phone, includeSessions = true)
+    fun display(chart: Day?, message: String?) =
+        copy(day = merged, desktop = remote, chartDay = chart, note = message)
+    val localRows = phone?.sessions
+    val remoteRows = remote.sessions
+    if (phone == null || localRows == null) {
+        return display(remote, note ?: if (remoteRows != null) "Only desktop sessions are available." else null)
+    }
+    if (remoteRows == null) return display(phone, "Only phone sessions are available.")
+    val bins = if (expected?.simultaneous == null) null else combinedSeries(
+        listOf(phone), listOf(remote), localRows.map { Span(it.start, it.end) },
+        remoteRows.map { Span(it.start, it.end) }, ZoneId.of(remote.zoneId), remote.date, remote.date
+    )
+    if (bins == null || expected?.verifiedSplit(1, bins) == null) {
+        return display(null, "Showing individual sessions. Shared time couldn’t be verified for this day.")
+    }
+    val combined = merged.copy(hours = bins.map { requireNotNull(it.combined) })
+    return display(combined, "The chart counts shared time once. Sessions are listed by device.")
+}
 
 // App percentages, session counts and averages use just the app's device.
 // An inspected timeline can contain an app below the summary's top 12.
@@ -119,21 +144,17 @@ internal suspend fun readTimeline(
     // sessions on the current desktop clock without reliable day boundaries.
     val local = source.phone?.firstOrNull { it.date == date }
         ?.takeIf { ZoneId.of(it.zoneId).rules == ZoneId.of(desktop.zoneId).rules }
-    return key(source.peer, date) {
-        var detail by remember { mutableStateOf(TimelineDetail(loading = true)) }
-        LaunchedEffect(desktop, local, source.peer, source.manualRefresh) {
+    val series = LocalCombinedSeries.current
+    val expected = if (source.days.size == 1) LocalOverlap.current
+        else series?.getOrNull(source.days.indexOfFirst { it.date == date })
+    return key(source.peer, date, source.phone != null) {
+        var detail by remember(expected, desktop, local) { mutableStateOf(TimelineDetail(loading = true)) }
+        LaunchedEffect(desktop, local, expected, source.manualRefresh) {
             detail = try {
                 withContext(Dispatchers.Default) {
                     val result = readTimeline(desktop) { request -> Connect.query(source.peer, request) }
-                    val remote = checkNotNull(result.day)
-                    val note = when {
-                        result.note != null -> result.note
-                        source.phone == null -> null
-                        local?.sessions == null && remote.sessions != null -> "Only desktop sessions are available."
-                        local?.sessions != null && remote.sessions == null -> "Only phone sessions are available."
-                        else -> null
-                    }
-                    result.copy(day = mergeDesktopDay(remote, local, true), note = note, desktop = remote)
+                    if (source.phone == null) result.copy(desktop = result.day)
+                    else result.withPhone(local, expected)
                 }
             } catch (e: CancellationException) {
                 throw e

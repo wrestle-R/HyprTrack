@@ -57,6 +57,9 @@ replace(code / "LiveReports.kt", "DeviceRange(s,from,through,null,content)",
 replace(code / "LiveReports.kt",
         "DeviceRange(s, LocalDate.of(year,1,1), minOf(s.today, LocalDate.of(year,12,31)),year)",
         "WalkthroughReport(s, LocalDate.of(year,1,1), minOf(s.today, LocalDate.of(year,12,31)))")
-replace(code / "DesktopTimeline.kt", "    return key(source.peer, date) {", """
-    if (source.peer == "walkthrough") return TimelineDetail(mergeDesktopDay(desktop, local, true), desktop = desktop)
-    return key(source.peer, date) {""")
+replace(code / "DesktopTimeline.kt", "    return key(source.peer, date, source.phone != null) {", """
+    if (source.peer == "walkthrough") return remember(desktop, local, expected, source.phone != null) {
+        val result = TimelineDetail(desktop, desktop = desktop)
+        if (source.phone == null) result else result.withPhone(local, expected)
+    }
+    return key(source.peer, date, source.phone != null) {""")
