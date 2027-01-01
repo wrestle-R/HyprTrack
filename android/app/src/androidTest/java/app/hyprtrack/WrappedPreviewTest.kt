@@ -58,7 +58,7 @@ class WrappedPreviewTest {
     // The host only draws synthetic reports. Never capture the system bars,
     // a live peer, or a real share chooser.
     private fun capture(name: String) {
-        val bitmap = ui.onNodeWithTag("story-screen").captureToImage().asAndroidBitmap()
+        val bitmap = ui.onNodeWithTag("story-screen").captureCommittedImage().asAndroidBitmap()
         try {
             val folder = File(app.filesDir, "story")
             check(folder.isDirectory || folder.mkdirs())
@@ -109,7 +109,7 @@ class WrappedPreviewTest {
         fun preview() = ui.onNodeWithContentDescription("Preview snapshot").performClick()
         fun absent(name: String) = ui.onNodeWithContentDescription(name, substring = true).assertDoesNotExist()
         fun tabLuminance(name: String): Float {
-            val bitmap = ui.onNodeWithText(name).captureToImage().asAndroidBitmap()
+            val bitmap = ui.onNodeWithText(name).captureCommittedImage().asAndroidBitmap()
             try {
                 // A median avoids the rounded ends and any two-line text.
                 return (1..9).map { x ->
@@ -241,7 +241,7 @@ class WrappedPreviewTest {
         try {
             ui.onNodeWithText("Snapshot").performClick()
             ui.mainClock.advanceTimeBy(48)
-            val frame = ui.onNodeWithTag("story-screen").captureToImage().asAndroidBitmap()
+            val frame = ui.onNodeWithTag("story-screen").captureCommittedImage().asAndroidBitmap()
             try { assertEquals(Chapter.POSTER.paper, frame.getPixel(2, frame.height / 2)) }
             finally { frame.recycle() }
         } finally { ui.mainClock.autoAdvance = true }
@@ -264,7 +264,7 @@ class WrappedPreviewTest {
         assertTrue("A stale action exported an unredacted print", outputs.isEmpty())
         val hidden = pending(1)
         assertTrue(hidden.options.hideApps)
-        val cleared = print().captureToImage().asAndroidBitmap()
+        val cleared = print().captureCommittedImage().asAndroidBitmap()
         try {
             assertEquals("The previous print is still visible", plum,
                 cleared.getPixel(cleared.width / 8, cleared.height / 8))
@@ -292,7 +292,7 @@ class WrappedPreviewTest {
         val retry = pending(4)
         val current = retry.finish(Color.GREEN)
         ready("Busiest day,")
-        val bitmap = print().captureToImage().asAndroidBitmap()
+        val bitmap = print().captureCommittedImage().asAndroidBitmap()
         try { assertEquals(Color.GREEN, bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)) }
         finally { bitmap.recycle() }
 

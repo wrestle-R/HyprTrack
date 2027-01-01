@@ -651,7 +651,7 @@ class JourneysTest {
         check(!app.prefs.getBoolean("countNotifications", false))
         ui.waitForIdle()
         check(Connect.state.value.devices.isEmpty()) { "Evidence requires an unpaired emulator" }
-        val root = ui.onRoot().captureToImage().asAndroidBitmap()
+        val root = ui.onRoot().captureCommittedImage().asAndroidBitmap()
         try {
             val directory = File(inst.targetContext.filesDir, "evidence")
             check(directory.isDirectory || directory.mkdirs())

@@ -123,7 +123,7 @@ class SettingsUiTest {
                 val source = ui.onNodeWithText(label)
                 source.assertIsDisplayed()
                 val header = ui.onNodeWithTag("reserved-header").fetchSemanticsNode().size
-                val image = ui.onNodeWithTag("settings-host").captureToImage().toPixelMap()
+                val image = ui.onNodeWithTag("settings-host").captureCommittedImage().toPixelMap()
                 for (py in 1 until header.height - 1 step 2) {
                     for (px in 1 until header.width - 1 step 2) {
                         if (image[px, py] != Color.Magenta) fail("Settings drew above the list at $px, $py after $label")
