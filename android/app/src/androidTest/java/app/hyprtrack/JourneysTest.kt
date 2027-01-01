@@ -355,6 +355,27 @@ class JourneysTest {
         show("Find an app")
         timeline()
         openNotes()
+        // Simulate midnight without changing the system clock. Six of the
+        // seven seeded days remain in the new window. Restoring the date
+        // must bring all fourteen sessions back in the same app detail.
+        val before = app.state.value
+        try {
+            val tomorrow = before.today.plusDays(1)
+            ui.runOnUiThread { app.state.value = before.copy(today = tomorrow) }
+            show(ReportRange.selected("Last 7 days", tomorrow).label)
+            show("12")
+            find(hasContentDescription("Back to report"))
+        } finally {
+            ui.runOnUiThread { app.state.value = before }
+        }
+        show(ReportRange.selected("Last 7 days", before.today).label)
+        show("14")
+        chooseRange("Yesterday")
+        show("Total usage")
+        show("2")
+        chooseRange("Last 7 days")
+        show("14")
+        find(hasContentDescription("Back to report"))
         tap("Add limit")
         val input = find(hasSetTextAction() and hasAnyAncestor(isDialog()))
         input.performTextReplacement("15")
