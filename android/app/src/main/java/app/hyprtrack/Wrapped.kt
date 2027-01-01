@@ -555,19 +555,24 @@ private suspend fun exportPoster(context: Context, image: Bitmap, year: Int, sav
             }
         }
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center) {
-        if (maxWidth > maxHeight && maxWidth >= 380.dp && maxHeight >= 136.dp) {
-            val actionWidth=(maxWidth*.45f).coerceIn(235.dp,345.dp)
-            Row(Modifier.fillMaxSize(),verticalAlignment=Alignment.CenterVertically) {
-                preview(Modifier.weight(1f).fillMaxHeight())
-                Column(Modifier.width(actionWidth)
-                    .verticalScroll(rememberScrollState())) { actions() }
-            }
-        } else {
-            val previewHeight=(maxHeight-152.dp).coerceAtLeast(136.dp)
-            Column(Modifier.widthIn(max=550.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                preview(Modifier.fillMaxWidth().height(previewHeight))
-                actions()
+    // Dispose the old subcomposition, including its accessibility nodes,
+    // before presenting a different print. Keep the user's scroll position.
+    val scroll = rememberScrollState()
+    key(print) {
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center) {
+            if (maxWidth > maxHeight && maxWidth >= 380.dp && maxHeight >= 136.dp) {
+                val actionWidth=(maxWidth*.45f).coerceIn(235.dp,345.dp)
+                Row(Modifier.fillMaxSize(),verticalAlignment=Alignment.CenterVertically) {
+                    preview(Modifier.weight(1f).fillMaxHeight())
+                    Column(Modifier.width(actionWidth)
+                        .verticalScroll(scroll)) { actions() }
+                }
+            } else {
+                val previewHeight=(maxHeight-152.dp).coerceAtLeast(136.dp)
+                Column(Modifier.widthIn(max=550.dp).fillMaxWidth().verticalScroll(scroll)) {
+                    preview(Modifier.fillMaxWidth().height(previewHeight))
+                    actions()
+                }
             }
         }
     }

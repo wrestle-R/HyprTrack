@@ -214,9 +214,11 @@ class WrappedPreviewTest {
         }
         fun pending(index: Int): Print {
             ui.waitUntil(10_000) { requests.size > index }
-            // The held renderer starts during composition. The preview and
-            // buttons live in a BoxWithConstraints measured on the next frame.
-            ui.mainClock.advanceTimeByFrame()
+            // The renderer starts before BoxWithConstraints measures its
+            // children. Check the held print once the layout is on screen.
+            ui.waitForIdle()
+            assertEquals("Unexpected render sequence: ${requests.map { it.options }}", index + 1, requests.size)
+            assertEquals(options.value, requests[index].options)
             disabled()
             ui.onNodeWithText("Preparing snapshot…").assertIsDisplayed()
             val size = print().fetchSemanticsNode().size
@@ -258,6 +260,8 @@ class WrappedPreviewTest {
         val oldSave = action("Save PNG")
         val oldShare = action("Share")
         ui.runOnIdle { hide(); oldSave(); oldShare() }
+        assertTrue(options.value.hideApps)
+        assertTrue("A stale action exported an unredacted print", outputs.isEmpty())
         val hidden = pending(1)
         assertTrue(hidden.options.hideApps)
         val cleared = print().captureToImage().asAndroidBitmap()
