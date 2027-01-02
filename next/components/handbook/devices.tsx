@@ -37,33 +37,37 @@ export function Android() {
 export function Connect() {
   return <>
     <Section id="download" number="01" title="Get both devices ready">
-      <p>Pairing is built into <Link href="/#download">HyprTrack Desktop</Link> on Linux, Mac and Windows. Install the <Link href="/docs/android">Android app</Link> and join the same private Wi-Fi network or hotspot on both devices. Local pairing works without internet access or a browser.</p>
+      <p>Pairing is built into <Link href="/#download">HyprTrack Desktop</Link> on Linux, Mac and Windows. Install the <Link href="/docs/android">Android app</Link> and join the same private Wi-Fi network or hotspot on both devices. Shared Wi-Fi works without internet access or a browser. Already on Tailscale? Keep it connected on both devices and choose Local network.</p>
       <p>Each app works on its own. Sharing is off by default. On Linux, unlock your desktop keyring before pairing.</p>
       <p><strong>Already paired in Connect 2.5.0?</strong> Turn off its login option and quit the old app. In HyprTrack Desktop 2.6.0 or later, open <strong>Settings → Devices</strong>. If your phone is listed, keep your pairing and skip the scan. Turn on <strong>Start sharing at login</strong> here if you want it.</p>
     </Section>
-    <Section id="pair" number="02" title="Pair over Wi-Fi">
+    <Section id="pair" number="02" title="Pair with a QR or a code">
       <ol>
-        <li>On your computer, open <strong>Settings → Devices → Pair a phone</strong>. The first click turns on local Wi-Fi sharing and shows a one-time QR code. You can also reach Devices from <strong>Settings → General → Connect phone</strong>.</li>
-        <li>On Android, open <strong>Settings → Connected devices → Scan desktop QR code</strong>. Allow camera access and scan the code on your computer.</li>
+        <li>On your computer, open <strong>Settings → Devices → Pair a phone</strong>. The first click turns on local sharing and shows a one-time QR code. You can also reach Devices from <strong>Settings → General → Connect phone</strong>.</li>
+        <li>On Android, open <strong>Settings → Connected devices → Scan desktop QR code</strong>. Scan the QR, or choose <strong>Copy pairing code</strong> on the computer, transfer it privately and tap <strong>Paste pairing code</strong> on Android.</li>
         <li>Check the computer’s name. On first use, tap <strong>Enable local sharing and pair</strong>. If local sharing is already on, tap <strong>Pair</strong>.</li>
         <li>Back on your computer, check the phone’s name and choose <strong>Confirm phone</strong>. Both devices can now read each other’s reports.</li>
       </ol>
-      <p>Keep the code private. If you don’t recognize a name, cancel. If the code expires after two minutes, choose <strong>Pair a phone</strong> again. Guest networks can prevent devices from reaching each other.</p>
+      <p>Both options carry the same private invitation. Clear the code from clipboard history after use. If you don’t recognize a name, cancel. If the code expires after two minutes, choose <strong>Pair a phone</strong> again. Guest networks can prevent devices from reaching each other.</p>
     </Section>
     <Section id="combined" number="03" title="See where time overlaps">
       <p>Keep HyprTrack open on your phone. On your computer, open <strong>Overview</strong> and choose <strong>This desktop</strong>, your phone’s name or <strong>Combined</strong>. With several phones online, select one first, then choose Desktop + its name.</p>
       <p>On Android, choose your computer or <strong>Combined</strong> above Today. To see individual sessions, open <strong>Today → All apps → Timeline</strong>.</p>
-      <p>If you use both screens for the same ten minutes, Combined counts ten minutes. If a day lacks detailed sessions, you’ll see separate totals. Each device keeps its own history. Live reports disappear when the connection ends.</p>
+      <p>If you use both screens for the same ten minutes, Combined counts ten minutes. If a day lacks detailed sessions, you’ll see separate totals. Your device choice follows you across Overview, Insights, Applications, Dataflow and Activity. Dataflow adds traffic from both devices, including during overlap.</p>
+      <p><strong>Offline</strong> shows the last successful refresh time. The whole comparison stays together while local tracking continues. Each app keeps up to six recent reports in memory for ranges up to 31 days. Open a range while connected first. Session details and Wrapped may need a live connection.</p>
+      <p>Quitting the app process, turning sharing off or removing a pairing clears the relevant snapshots on that device. Revoking access elsewhere cannot erase information already received. Android allows screenshots by default. To block capture and mirroring, turn on <strong>Settings → Appearance → Hide screen previews</strong>.</p>
     </Section>
     <Section id="method" number="04" title="Choose how to share">
-      <p>Use <strong>Settings → Devices</strong> on desktop and <strong>Settings → Connection preferences</strong> on Android. Choose the same method on both devices. Both internet options are opt-in.</p>
+      <p>Use <strong>Settings → Devices</strong> on desktop and <strong>Settings → Connection preferences</strong> on Android. Choose the same method on both devices. Sharing is opt-in.</p>
       <ul>
-        <li><strong>Local network only</strong> keeps reports on your private network.</li>
+        <li><strong>Local network</strong> uses shared Wi-Fi, a hotspot or your existing system Tailscale tunnel. No additional login is needed. On a tailnet, allow the phone to reach the desktop on TCP 47821. If an old pairing only knows your Wi-Fi address, meet once on Wi-Fi or use a fresh code.</li>
         <li><strong>Direct internet</strong> uses a signaling service and may relay encrypted traffic. The service can see IP addresses and connection times.</li>
-        <li><strong>Embedded Tailscale</strong> connects both devices on your personal tailnet. Sign in to Tailscale in a browser on each device.</li>
       </ul>
       <p>To resume sharing automatically when you sign in, enable <strong>Start sharing at login</strong>. While the computer is awake, an approved phone can still read reports with the desktop app closed or the screen locked. Sleep pauses access.</p>
-      <p>Choose <strong>Off</strong> to stop sharing and keep your pairings. Choose <strong>Revoke</strong> to permanently remove a pairing. To share with that device again, scan a new code.</p>
+      <p>Choose <strong>Off</strong> to stop sharing and keep your pairings. Choose <strong>Revoke</strong> to permanently remove a pairing. To share with that device again, use a new code.</p>
+      <h3>How much data does sharing use?</h3>
+      <p>Dataflow measures app traffic. The cost of exchanging reports is separate from the totals shown. In our synthetic test, the phone sent and received about 4.1 KB to pair. The first Combined read used 3.2 KB for one day, 5.0 KB for a week and 18.5 KB for 30 days. Unchanged refreshes used 514, 518 and 781 bytes respectively.</p>
+      <p>One unchanged daily report refreshed every minute plus connection checks would use about 41 KB per hour. Opening sessions, changing dates or refreshing on both devices adds traffic. These examples include TLS but exclude IP, VPN, relay and reconnection overhead. Tailscale and Direct internet can use mobile data. <a href={REPO + "/blob/main/android/guide/connect.md#how-much-data-does-sharing-use"}>See the byte counts and test method</a>.</p>
     </Section>
   </>;
 }

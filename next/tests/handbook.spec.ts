@@ -216,14 +216,18 @@ test("Android Activity and local pairing use the installed apps", async ({ page 
   await expect(page.locator("#download")).toContainText("without internet access or a browser");
   await expect(page.locator("#download")).toContainText(/Already paired in Connect 2\.5\.0.*quit the old app.*Settings → Devices.*skip the scan.*Start sharing at login/);
   await expect(page.locator("#pair li")).toHaveText([
-    /Settings → Devices → Pair a phone.*first click turns on local Wi-Fi sharing.*General → Connect phone/,
+    /Settings → Devices → Pair a phone.*first click turns on local sharing.*General → Connect phone/,
     /Settings → Connected devices → Scan desktop QR code/,
     /Enable local sharing and pair/,
     /Confirm phone/,
   ]);
   await expect(page.locator("#combined")).toContainText(/Overview.*This desktop.*phone’s name.*Combined/);
   const methods = page.locator("#method");
-  await expect(methods).toContainText(/opt-in.*Local network only.*Direct internet.*Embedded Tailscale.*browser/);
+  await expect(methods).toContainText(/opt-in.*Local network.*system Tailscale.*Direct internet/);
+  await expect(methods).not.toContainText("Embedded Tailscale");
+  await expect(methods).toContainText("514, 518 and 781 bytes");
+  await expect(page.locator("#pair")).toContainText(/Copy pairing code.*Paste pairing code/);
+  await expect(page.locator("#combined")).toContainText(/Offline.*last successful refresh.*in memory/);
   await expect(methods).toContainText(/Start sharing at login.*awake.*desktop app closed.*screen locked/);
   await expect(methods).toContainText(/Off to stop sharing and keep your pairings.*Revoke to permanently remove/);
   await checkColumn(page);

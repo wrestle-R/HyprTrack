@@ -4,12 +4,12 @@ Skip pairing during setup if you just want to track this phone. Nothing signs in
 
 ## Pair a computer
 
-1. Open [HyprTrack Desktop](../../README.md) 2.6.0 or newer. Join the same trusted Wi-Fi network or hotspot on both devices. Guest network isolation or a firewall can block local connections.
+1. Open [HyprTrack Desktop](../../README.md) 2.7.0 or newer and Android 1.4.0 or newer. Use the same trusted Wi-Fi, a hotspot or an existing system Tailscale connection. Guest network isolation or a firewall can block local connections.
 2. On your computer choose **Settings → Devices → Pair a phone**. The first time, this enables local sharing and shows a QR code. Linux needs an unlocked desktop keyring.
-3. On Android open **Settings → Connected devices → Scan desktop QR code** or use the scanner during setup. Allow camera access, check the computer’s name and tap **Enable local sharing and pair**. If sharing is already on, choose **Pair**. Check the phone name and choose **Confirm phone** on your computer. Codes expire after two minutes or one use.
+3. On Android open **Settings → Connected devices → Scan desktop QR code** or use the scanner during setup. For camera-free pairing choose **Copy pairing code** on desktop, transfer it privately and choose **Paste pairing code** on Android. The code contains the same invitation as the QR. Clear any clipboard history afterward. Check the computer’s name and tap **Enable local sharing and pair**. If sharing is already on, choose **Pair**. Check the phone name and choose **Confirm phone** on your computer. Codes expire after two minutes or one use.
 4. Keep HyprTrack open on your phone. Choose the laptop above a report to see its activity, or tap **Combined** to see both devices. If several computers are online, choose one first, then tap **Phone +** and its name.
 
-To reconnect automatically when you sign in, enable **Start sharing at login** in desktop Settings → Devices. Approved phones can request reports after you close the window, while the computer is locked or while its lid is closed if it stays awake. Sleep stops access. HyprTrack does not keep the computer awake. Android only serves phone analytics while HyprTrack is visible. **Disconnect** pauses a pairing. **Revoke** requires a new QR code. **Off** shuts down connections and retains encrypted pairing settings.
+To reconnect automatically when you sign in, enable **Start sharing at login** in desktop Settings → Devices. Approved phones can request reports after you close the window, while the computer is locked or while its lid is closed if it stays awake. Sleep stops access. HyprTrack does not keep the computer awake. Android only serves phone analytics while HyprTrack is visible. **Disconnect** pauses a pairing. **Revoke** requires a new invitation. **Off** shuts down connections and retains encrypted pairing settings.
 
 ## Read a combined day
 
@@ -29,13 +29,14 @@ For **Wrapped**, select **Combined** above the story. When every day has matchin
 
 Open **Today → All apps**, select your computer and choose **Timeline**. HyprTrack requests sessions for that date only. In a combined view each entry says Phone or Desktop. Tap a session to see that app's activity for the day. If a device has already summarized a date, its individual sessions are unavailable.
 
-Desktop reports refresh while visible even if you skipped Android Usage Access. Tap **Refresh report** to recheck an older date. Session lists and app names stay in memory and disappear when you disconnect or leave the report.
+Desktop reports refresh while visible even if you skipped Android Usage Access. Tap **Refresh report** to recheck an older date. On the desktop, the same selector follows you through **Overview**, **Insights**, **Applications**, **Dataflow** and **Activity**. Activity loads individual sessions for the selected day on demand.
 
 ## Away from home
 
-* **Embedded Tailscale** uses [tsnet](https://tailscale.com/docs/features/tsnet) for this app's traffic. Select the method on both devices, sign in through the browser and approve the nodes on the same tailnet. The tailnet must permit phone access to the desktop on TCP 47159. Reopen HyprTrack after signing in. Use a new QR code if you re-enroll the desktop. Tailscale sees the node identities and connection metadata. Removing an enrolled node from the tailnet is separate from unpairing. See [adapter limits and tests](../connect/mesh/NOTES.md).
+* **Local network** works on a shared private IPv4 network or over an existing system Tailscale tunnel. Both devices must be able to reach each other. On a tailnet, open the Tailscale app on each device and check that both are connected. Allow the phone to reach the desktop’s tunnel address on TCP 47821. If the port is busy, the invitation carries a temporary port. There is no second sign-in inside HyprTrack. Tunnel traffic can use mobile data and a relay. HyprTrack does not contact its signaling service in this mode.
+* When upgrading from embedded Tailscale, the local route stays enabled. The old embedded client no longer starts. Keep the system VPN running. If your previous pairing has only a Wi-Fi address, reconnect on Wi-Fi once to learn the new address or pair again with a fresh code. The tunnel needs an IPv4 address in the shared 100.64.0.0/10 range. Some VPN configurations hide that interface or exclude HyprTrack.
 * **Direct internet** requires both builds to use the same approved signaling origin. It is unavailable in builds without one. The [WebRTC adapter](../connect/direct/README.md) tries relayed WebRTC through Cloudflare TURN, then direct WebRTC and finally an encrypted WebSocket tunnel. LAN still comes first. [Worker setup](../signaling/README.md) describes rate limits and what the provider can see. Both peers need the new transport to use TURN. Older clients keep direct WebRTC and the WebSocket fallback.
-* **Local network only** never uses either remote service. The phone dials the private address from the invitation or a previously approved endpoint. The engine uses local discovery to recover from address changes. Multicast filtering and client isolation can interfere. Both remote modes prefer an authenticated local route when available.
+* If pairing fails, check that both apps use the same mode and both clocks are correct. On guest Wi-Fi, clients may be isolated even with the same network name. Use a hotspot or Direct internet on both devices. Keep HyprTrack open on Android through desktop approval. An expired or declined code cannot be reused.
 
 ## Ownership and wire format
 
@@ -47,10 +48,42 @@ Android encrypts the device settings with a Keystore-backed AES-GCM key in app-p
 
 **Wrapped** uses the first page of a long report to check whether the desktop can send just daily download and upload totals on later pages. Screen time and app rankings stay intact. Older desktop builds send the full report throughout. Dataflow always requests the per-app network breakdown.
 
-The phone drops remote reports when the screen leaves composition or the connection ends. A disconnected desktop view falls back to local history. HyprTrack Desktop clears its phone report on disconnect. Network failure detection takes time. A deliberate Wrapped export is the exception to live-only viewing. Widgets, automatic exports and local storage never use remote reports.
+## When a device goes offline
+
+The last completed comparison stays on screen. **Offline** shows when that report was successfully read, in the viewer’s local time. A frozen comparison keeps both readings together. Local tracking continues independently. Select **This desktop** or **This phone** for fresh local totals. Detection is not immediate if a network silently drops packets.
+
+Each app keeps up to six recent reports in process memory, keyed by device, source, dates and time zone. Android caches ranges of up to 31 days. Desktop offers Today, 7 days and 30 days. Open the range while connected first. Unopened dates, fresh timeline details and Wrapped may need a live peer. This is not a backup. Quitting the process clears it, as do Off, Disconnect and Revoke on the viewing device for affected pairings. Revoking on another device stops new requests but cannot remotely erase a report already received.
+
+Shared reports do not enter the local activity database, widgets or automatic exports. Screenshots, copied pairing codes and deliberate Wrapped exports can outlive the app. Android now allows screen capture and app previews by default. Enable **Settings → Appearance → Hide screen previews** to block screenshots and mirroring of the main activity.
 
 ## Refreshes
 
 The official builds use `https://hyprtrack-connect.vidyoyo.workers.dev` for Direct internet. Cloudflare receives the upgrade IP, room identifiers and timing. The service checks signatures, applies rate limits and discards expired connections. It has no activity database. Only the Worker needs the TURN key. The clients receive temporary credentials after the host approves the connection. Local-only mode does not contact the Worker.
 
 During a live session each side can send an opaque content validator for the page already on screen. If only the clock changed, the sender returns the current time and an unchanged flag. The receiver keeps bounded pages in memory and drops them when the view closes or the peer goes offline. This saves network bytes. The device serving the report still computes the page before comparing it. No application icons are transferred.
+
+## How much data does sharing use?
+
+Dataflow totals describe all measured app traffic on the devices. They do **not** measure the cost of sharing a dashboard. HyprTrack requests reports, never the entire history database. Opening a previously unloaded range, changing source, reconnecting, viewing sessions or refreshing a changed report can transfer more data.
+
+These are two runs of [the traffic test](../../connect/reports/traffic_test.go) with a synthetic 40 MiB desktop fixture, in bytes at the phone end of the encrypted stream. Sent and received include requests, framing, compression and TLS records. The Combined rows include the summary and all overlap pages. In this example the desktop answers and the phone computes its own half locally.
+
+| Operation | Phone sent | Phone received | Total | Unchanged refresh |
+| --- | ---: | ---: | ---: | ---: |
+| Pair once | 2,160 | 1,930 | 4,090 | — |
+| Desktop only, 1 day | 136 | 1,250 | 1,386 | 254 |
+| Combined, 1 day | 278 | 2,941 | 3,219 | 514 |
+| Combined, 7 days | 282 | 4,733 | 5,015 | 518 |
+| Combined, 30 days | 427 | 18,045–18,049 | 18,472–18,476 | 781 |
+| Named sessions, 1 day | 132 | 3,710–3,711 | 3,842–3,843 | — |
+
+The two peers each send a ping every 45 seconds and answer the other peer. Four 9-byte frames plus TLS records cost about 124 bytes per cycle, or about 10 KB per hour on an established local connection. As an illustration, 60 unchanged one-day Combined refreshes plus those heartbeats work out to roughly 41 KB in an hour. If every refresh instead resends the full example, budget roughly 204 KB for that hour. This excludes initial pairing and separate session requests. Both screens can request reports independently, so count both if both are refreshing. An offline snapshot needs no new report bytes, but the connection service may still try to reconnect.
+
+These figures are **not a cap or carrier estimate**. App names, day length, number of sessions and changing pages affect the size. Android responses differ from the synthetic desktop provider. The figures exclude IP and TCP headers, retransmissions, discovery, system VPN traffic, signaling, NAT traversal, TURN, WebRTC and WebSocket overhead. Relays and reconnects can add traffic even with no report open. Use Android’s per-app network settings to check actual usage, including any VPN app. Choose Off on both devices to stop Connect.
+
+To reproduce on Linux with Go and Python, from the repository root run the following command. The fixture uses disposable data and loopback only.
+
+```sh
+cd connect
+HYPRTRACK_TRAFFIC_FIXTURE=1 go test ./reports -run '^TestReportTraffic$' -v -count=2
+```

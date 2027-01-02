@@ -65,6 +65,6 @@ export const DOCS = [
   { slug: "mac", title: "Mac setup", description: "Choose the right build for your Mac, check the download and set up recording at login." },
   { slug: "windows", title: "Windows setup", description: "Install HyprTrack for your Windows account and choose whether to record at sign-in." },
   { slug: "android", title: "Android setup", description: "Install the signed app, choose what your phone records and add a home screen widget." },
-  { slug: "connect", title: "Pair your devices", description: "Pair Android with HyprTrack Desktop over Wi-Fi and see both screens in Overview." },
+  { slug: "connect", title: "Pair your devices", description: "Pair by QR or code, check offline reports and see how much data sharing uses." },
   { slug: "troubleshooting", title: "Troubleshooting", description: "Resolve startup, recording and launcher issues." },
 ] as const;

@@ -18,6 +18,6 @@ Focus starts off. Turn on **Settings → Focus and wellbeing → Enable Focus** 
 
 ## See both screens
 
-On your computer open **Settings → Devices → Pair a phone** in HyprTrack Desktop. On Android open **Settings → Connected devices → Scan desktop QR code**. [Confirm on both screens](https://gethyprtrack.vercel.app/docs/connect). Each device keeps its own history. If you spent an hour on both at once, [Combined](guide/connect.md#read-a-combined-day) counts that hour once when both devices have detailed records.
+On your computer open **Settings → Devices → Pair a phone** in HyprTrack Desktop. On Android open **Settings → Connected devices** and scan the QR or paste the one-time pairing code. [Confirm on both screens](https://gethyprtrack.vercel.app/docs/connect). Each device keeps its own history. [See what stays offline and how much data sharing uses](guide/connect.md#when-a-device-goes-offline). If you spent an hour on both at once, [Combined](guide/connect.md#read-a-combined-day) counts that hour once when both devices have detailed records.
 
 [Permissions and storage](guide/design.md) · [Pairing and privacy](guide/connect.md) · [Tests and measurements](guide/verification.md) · [Build and signing](guide/build.md)
