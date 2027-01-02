@@ -302,6 +302,39 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
         }
     }
 
+    // Explicit, one-shot recovery. Android may keep traffic counters longer
+    // than activity events. Do not turn an empty query into a zero-use day.
+    suspend fun recoverRecentHistory(): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
+        var activity = 0
+        var traffic = 0
+        for (back in 1L..29L) {
+            ensureActive()
+            val date = today.minusDays(back)
+            serial.withLock {
+                check(hasUsageAccess())
+                if (store.deleted(date) || store.days(date, date).isNotEmpty()) return@withLock
+                val floor = store.floor()
+                val start = date.start(zone)
+                if (start < floor) return@withLock
+                val end = date.plusDays(1).start(zone)
+                val usage = try { readUsage(date, zone, end, floor)?.takeIf { it.coverageThrough != null } }
+                    catch (_: RuntimeException) { null }
+                val network = readNetwork(start, end)?.takeIf { it.wifi.orEmpty().isNotEmpty() || it.mobile.orEmpty().isNotEmpty() }
+                check(hasUsageAccess())
+                if (usage != null || network != null) {
+                    store.reconcile(usage ?: Day(date, zoneId = zone.id), network)
+                    val saved = store.days(date, date).singleOrNull()
+                    if (saved?.hasUsageReading == true) activity++
+                    if (saved?.hasTraffic == true) traffic++
+                }
+            }
+        }
+        serial.withLock { publish() }
+        activity to traffic
+    }
+
     suspend fun importHistory(uri: Uri): Int = withContext(Dispatchers.IO) {
         serial.withLock {
             require(uri.scheme == ContentResolver.SCHEME_CONTENT)

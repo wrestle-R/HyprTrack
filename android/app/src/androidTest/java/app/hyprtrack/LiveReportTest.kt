@@ -241,6 +241,28 @@ class LiveReportTest {
                 }
             }
         }
+        val partial = runBlocking {
+            loadPeer(date.minusDays(1), date, listOf(local), mutableMapOf(), zone) { q ->
+                val response = JSONObject().put("v", 1).put("now", System.currentTimeMillis()).put("more", false)
+                if (q.getString("kind") == "summary") {
+                    val previous = JSONObject(row.toString()).put("date", date.minusDays(1).toString())
+                    response.put("zone", zone.id).put("days", JSONArray().put(previous).put(row))
+                } else {
+                    assertEquals(date.toString(), q.getString("from"))
+                    response.put("detail", true).put("next", 1)
+                        .put("intervals", JSONArray().put(JSONArray().put(start).put(start + 20 * MINUTE)))
+                }
+            }
+        }
+        assertEquals(MatchedDays(1, DeviceSplit(0, 15 * MINUTE, 5 * MINUTE)), partial.matched)
+        assertEquals(40 * MINUTE, partial.overlap?.desktop)
+        val key = SnapshotKey("sample", true, date.minusDays(1), date, zone)
+        val bytes = encodeSnapshots(mapOf(key to ReportSnapshot(partial, 1000, 7)))
+        val saved = requireNotNull(decodeSnapshots(bytes, 1001)[key])
+        assertEquals(-1L, saved.connection)
+        assertEquals(partial.matched, saved.report.matched)
+        assertNull(saved.report.phone?.single()?.sessions)
+        assertTrue(decodeSnapshots(bytes, 1001 + SNAPSHOT_TTL).isEmpty())
         val exact = fetch()
         assertEquals(Overlap(15 * MINUTE, 20 * MINUTE, 10 * MINUTE, 25 * MINUTE), exact.overlap)
         assertEquals(listOf(local), exact.phone)

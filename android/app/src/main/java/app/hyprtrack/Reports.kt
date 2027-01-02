@@ -195,11 +195,12 @@ internal fun percent(part: Long, total: Long): String {
             if (!remote) {
                 Rule()
                 val classified = report.apps.any { (categories[it.first]?.kind ?: "Neutral") != "Neutral" }
-                PairOfMetrics("Productive", if (classified) duration(report.classTime(categories, "Productive")) else "Unset",
-                    "Entertainment", if (classified) duration(report.classTime(categories, "Entertainment")) else "Unset")
-                Gap(6)
-                Note(if (classified) "Classified apps only."
-                    else "Classify apps in Activity.")
+                var classify by remember { mutableStateOf(false) }
+                if (classified) PairOfMetrics("Productive", duration(report.classTime(categories, "Productive")),
+                    "Entertainment", duration(report.classTime(categories, "Entertainment")))
+                else Note("Track productive and entertainment time")
+                TextButton(onClick = { classify = true }) { Text("Classify apps") }
+                if (classify) ClassifyApps(s) { classify = false }
             }
         }
     }, {
@@ -243,6 +244,13 @@ internal fun percent(part: Long, total: Long): String {
 }
 
 @Composable private fun SharedTime(range: ReportRange, total: Overlap, series: List<Overlap>?) {
+    LocalMatched.current?.let { match ->
+        Title(duration(match.split.total), 30)
+        Note("Combined · ${match.count} of ${range.count} days")
+        Gap(8)
+        Note("${duration(match.split.both)} on both screens")
+        return
+    }
     val shared = total.simultaneous
     if (shared == null || total.combined == null || series == null) {
         Title("Overlap unavailable", 20)

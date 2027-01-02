@@ -58,6 +58,8 @@ private enum class Section(val label: String, val icon: SettingsIcon, val keywor
         "activity reminders alerts android permission app limits count notifications counts frequency"),
     Wellbeing("Focus and wellbeing", SettingsIcon.Focus,
         "activity app limits daily goals reminders well being timer pomodoro break session enable schedule bedtime screen time Focus widget"),
+    Categories("Classify apps", SettingsIcon.Categories,
+        "categories productivity productive entertainment distracting neutral labels"),
     Tracking("Tracking", SettingsIcon.Tracking,
         "on this device screen time mobile data and billing cycle usage access dashboard daily goal minutes network dataflow category categories analytics activity"),
     Permissions("Permissions", SettingsIcon.Permissions,
@@ -80,7 +82,7 @@ private val sections = linkedMapOf(
     "HyprTrack Connect" to listOf(Section.Devices, Section.Connection),
     "On this device" to listOf(Section.Appearance, Section.Widgets),
     "Reminders and focus" to listOf(Section.Notifications, Section.Wellbeing),
-    "Activity" to listOf(Section.Tracking, Section.Permissions, Section.Exclusions),
+    "Activity" to listOf(Section.Tracking, Section.Categories, Section.Permissions, Section.Exclusions),
     "Your data" to listOf(Section.Storage, Section.Privacy, Section.Archives),
     "Support" to listOf(Section.Help, Section.About)
 )
@@ -90,6 +92,7 @@ private val sections = linkedMapOf(
     val focus = LocalFocusManager.current
     prefVersion()
     var query by rememberSaveable { mutableStateOf("") }
+    var classify by rememberSaveable { mutableStateOf(false) }
     var exclusions by rememberSaveable { mutableStateOf(false) }
     var trail by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var returnTo by rememberSaveable { mutableStateOf<Section?>(null) }
@@ -112,6 +115,7 @@ private val sections = linkedMapOf(
             Section.Devices, Section.Connection -> {
                 go(if (section == Section.Connection) "Connection" else "Connect")
             }
+            Section.Categories -> classify = true
             Section.Exclusions -> exclusions = true
             else -> trail = trail + section.name
         }
@@ -161,7 +165,7 @@ private val sections = linkedMapOf(
                                     HorizontalDivider(color = divider)
                                     SettingsDestination(SettingsIcon.Exclusions, "Application exclusions", exclusionSummary(s)) { exclusions = true }
                                     SettingsDestination(SettingsIcon.Categories, "App categories",
-                                        "Choose an app in Activity to edit its category.") { go(APPS) }
+                                        "Productive, entertainment and more") { classify = true }
                                 }
                                 Section.Wellbeing -> WellbeingSettings(s, go)
                                 Section.Permissions -> PermissionSettings(s) { open(Section.Notifications) }
@@ -179,7 +183,7 @@ private val sections = linkedMapOf(
                                 Section.Archives -> ArchiveSettings()
                                 Section.Help -> RecoverySettings(s, scroll, go)
                                 Section.About -> AboutSettings()
-                                Section.Devices, Section.Connection, Section.Exclusions, Section.Widgets -> Unit
+                                Section.Devices, Section.Connection, Section.Categories, Section.Exclusions, Section.Widgets -> Unit
                             }
                         }
                     }
@@ -187,6 +191,7 @@ private val sections = linkedMapOf(
             }
         }
     }
+    if (classify) ClassifyApps(s) { classify = false }
     if (exclusions) ExclusionPicker(s) { exclusions = false }
 }
 

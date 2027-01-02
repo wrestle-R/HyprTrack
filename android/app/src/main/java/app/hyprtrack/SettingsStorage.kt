@@ -147,7 +147,7 @@ private fun Context.storageUse(): StorageUse {
 
 // The app owns long operations so rotation or navigating away does not interrupt a file write.
 // Only a short status message survives leaving the screen. Never persist the URI or file contents.
-private enum class HistoryAction { Export, Import, Remove }
+private enum class HistoryAction { Export, Import, Recover, Remove }
 private data class Operation(
     val action: HistoryAction? = null, val busy: Boolean = false, val message: String = ""
 )
@@ -205,6 +205,20 @@ private fun Tracker.manageHistory(action: HistoryAction, start: String, failure:
             operation.value = Operation(action, message = "The file picker is unavailable. Enable a document provider and try again.")
         }
     }
+    Title("Recover from Android", 19, modifier = Modifier.semantics { heading() })
+    Gap(6)
+    Note("Fill missing days from the last 30. Android may have kept data usage longer than screen time.")
+    Gap(8)
+    Button(onClick = {
+        app.manageHistory(HistoryAction.Recover, "Checking Android history…", "Check Usage Access and try again. Saved days are kept.") {
+            val (usage, network) = app.recoverRecentHistory()
+            "Days added · Screen time $usage · Data usage $network"
+        }
+    }, enabled = !status.busy) { Text("Recover missing days") }
+    if (status.action == HistoryAction.Recover) OperationStatus(status)
+    Gap(24)
+    HorizontalDivider(color = divider)
+    Gap(24)
     Title("Export local history", 19, modifier = Modifier.semantics { heading() })
     Gap(6)
     Note("Save only this device's history as a readable JSON file. It can include app identifiers, activity times and data usage. Paired device reports and credentials stay out of the file.")

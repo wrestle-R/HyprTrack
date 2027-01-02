@@ -264,7 +264,7 @@ import java.time.LocalDate
     }
 }
 
-@Composable private fun CategoryEditor(id: String, tag: Classification, close: () -> Unit) {
+@Composable internal fun CategoryEditor(id: String, tag: Classification, close: () -> Unit) {
     val prefs = LocalContext.current.tracker.prefs
     var category by remember { mutableStateOf(tag.category.takeUnless { it == "Uncategorized" }.orEmpty()) }
     var kind by remember { mutableStateOf(tag.kind) }

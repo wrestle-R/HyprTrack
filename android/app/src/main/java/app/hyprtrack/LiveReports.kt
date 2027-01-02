@@ -26,9 +26,13 @@ private const val MAX_TRANSFER_BYTES = 1L shl 49
 val LocalOverlap = compositionLocalOf<Overlap?> { null }
 internal val LocalCombinedSeries = compositionLocalOf<List<Overlap>?> { null }
 
+internal data class MatchedDays(val count: Int, val split: DeviceSplit)
+internal val LocalMatched = compositionLocalOf<MatchedDays?> { null }
+
 internal data class LiveReport(
     val days: List<Day>, val labels: Map<String, String>, val overlap: Overlap?,
-    val desktop: List<Day> = days, val series: List<Overlap>? = null, val phone: List<Day>? = null
+    val desktop: List<Day> = days, val series: List<Overlap>? = null, val phone: List<Day>? = null,
+    val matched: MatchedDays? = null
 )
 
 // JSONObject.getLong also accepts strings and truncates fractions.
@@ -135,8 +139,10 @@ internal suspend fun loadPeer(
     val pTotal = phone.sumOf { it.total }
     val dTotal = rows.sumOf { it.total }
     val unknown = LiveReport(merged, labels, Overlap(pTotal, dTotal, null, null), rows, phone = phone)
-    if (!reliableClock || rows.any { !it.detailed } || local.size != count ||
-        phone.any { it.sessions == null || ZoneId.of(it.zoneId).rules != zone.rules }) return unknown
+    if (!reliableClock || phone.any { ZoneId.of(it.zoneId).rules != zone.rules }) return unknown
+    val common = rows.filter { it.detailed && local[it.date]?.sessions != null }
+    val partial = common.size != count
+    if (common.isEmpty() || partial && (wrapped || count > 31)) return unknown
     // A v1 interval cursor is relative to the requested dates. Replaying a
     // full year for every 1,024 intervals repeatedly scans the same SQLite
     // rows. In the scale fixture 20 days fit a page. Balance longer ranges
@@ -145,8 +151,11 @@ internal suspend fun loadPeer(
     val series = ArrayList<Overlap>(if (count == 1) 24 else count)
     var requests = 0
     var remaining = 100_000
-    repeat(windows) { window ->
-        val batch = rows.subList(window * count / windows, (window + 1) * count / windows)
+    // Cursors are relative to a continuous date range. Never bridge missing dates.
+    val batches = if (!partial) List(windows) { window ->
+        rows.subList(window * count / windows, (window + 1) * count / windows)
+    } else common.withIndex().groupBy({ it.value.date.toEpochDay() - it.index }, { it.value }).values
+    for (batch in batches) {
         val first = batch.first().date
         val last = batch.last().date
         val start = first.start(zone)
@@ -178,10 +187,14 @@ internal suspend fun loadPeer(
         series.addAll(verified)
     }
     val together = series.sumOf { requireNotNull(it.simultaneous) }
+    if (partial) {
+        val split = DeviceSplit(series.sumOf { it.phone } - together, together, series.sumOf { it.desktop } - together)
+        return unknown.copy(matched = MatchedDays(common.size, split))
+    }
     return LiveReport(merged, labels, Overlap(pTotal, dTotal, together, pTotal + dTotal - together), rows, series, phone)
 }
 
-// Only complete, read-only reports live in process memory. Never cache an
+// Keep only completed, read-only reports. Never cache an
 // invitation, protocol pages, Wrapped or an in-flight half of a comparison.
 internal data class SnapshotKey(val peer: String, val both: Boolean, val from: LocalDate,
     val through: LocalDate, val zone: ZoneId)
@@ -190,17 +203,51 @@ internal object ReportCache {
     private val reports = linkedMapOf<SnapshotKey, ReportSnapshot>()
     var epoch by mutableIntStateOf(0)
         private set
+    private val disk by lazy { PairStorage(Connect.app.noBackupFilesDir, "hyprtrack.reports.1") }
+    private val io = Any()
+    private var loaded = false
+    private var allowed = emptySet<String>()
+    private fun persist() = synchronized(io) {
+        val copy = synchronized(this) { reports.toMap() }
+        try {
+            if (copy.isNotEmpty()) disk.write(encodeSnapshots(copy))
+            else if (disk.exists()) disk.clear()
+        } catch (_: Exception) {
+            runCatching { disk.clear() }
+        }
+    }
     @Synchronized fun read(key: SnapshotKey?) = key?.let { reports[it] }
+        ?.takeIf { System.currentTimeMillis() - it.at in 0..SNAPSHOT_TTL }
     @Synchronized fun put(key: SnapshotKey?, value: ReportSnapshot, expected: Int) {
-        if (key == null || expected != epoch) return
+        if (key == null || expected != epoch || key.peer !in allowed) return
         reports.remove(key)
         reports[key] = value
         while (reports.size > 6) reports.remove(reports.keys.first())
+        Connect.app.scope.launch { persist() }
     }
-    @Synchronized fun retain(peers: Set<String>) {
-        if (reports.keys.removeAll { it.peer !in peers }) epoch++
+    // Called from the Connect and history IO workers. Always authorize against
+    // the current pairing list before exposing anything restored from disk.
+    fun retain(peers: Set<String>) = synchronized(io) {
+        val now = System.currentTimeMillis()
+        val restored = if (!loaded && peers.isNotEmpty()) runCatching {
+            decodeSnapshots(disk.read(), now)
+        }.getOrDefault(emptyMap()) else emptyMap()
+        val dirty = synchronized(this) {
+            val initial = !loaded
+            loaded = true
+            reports.putAll(restored)
+            val revoked = !peers.containsAll(allowed)
+            allowed = peers
+            val removed = reports.entries.removeAll { it.key.peer !in peers || now - it.value.at !in 0..SNAPSHOT_TTL }
+            if (removed || revoked) epoch++
+            initial || removed
+        }
+        if (dirty) persist()
     }
-    @Synchronized fun clear() { reports.clear(); epoch++ }
+    fun clear() = synchronized(io) {
+        synchronized(this) { loaded = true; reports.clear(); epoch++ }
+        persist()
+    }
 }
 
 @Composable fun DeviceReport(s: State, from: LocalDate, through: LocalDate,
@@ -274,7 +321,11 @@ internal object ReportCache {
                     // only affects current reports. Wrapped holds a snapshot.
                     app.reportRefreshes.filter { manual ->
                         year == null && (manual || through == s.today)
-                    }.onStart { emit(false) }.collectLatest { manual ->
+                    }.onStart {
+                        val saved = snapshot
+                        if (saved == null || saved.connection != selected.lastConnected ||
+                            System.currentTimeMillis() - saved.at !in 0L until 60_000L) emit(false)
+                    }.collectLatest { manual ->
                         try {
                             val report = withContext(Dispatchers.IO) {
                                 loadPeer(from, through, rows, pages, wrapped = year != null) { request ->
@@ -325,7 +376,7 @@ internal object ReportCache {
                         DesktopSource(selected.id, result.desktop, result.phone, manualRefresh, selected.name)
                     }
                     CompositionLocalProvider(LocalOverlap provides result.overlap, LocalDesktopSource provides details,
-                        LocalCombinedSeries provides result.series) {
+                        LocalMatched provides result.matched, LocalCombinedSeries provides result.series) {
                         content(source, result.days, true)
                     }
                 }

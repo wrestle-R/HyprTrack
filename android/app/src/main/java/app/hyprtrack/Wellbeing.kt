@@ -106,7 +106,17 @@ import java.util.Locale
     }, dismissButton = { TextButton(onClick = close) { Text("Close") } })
 }
 
-@Composable private fun AppPicker(s: State, close: () -> Unit, choose: (String) -> Unit) {
+@Composable internal fun ClassifyApps(s: State, close: () -> Unit) {
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val tags = rememberCategories(remember(s.days) { Report(s.days) }, false, prefVersion())
+    AppPicker(s, close, tags) { selected = it }
+    selected?.let { id ->
+        CategoryEditor(id, tags[id] ?: Classification()) { selected = null }
+    }
+}
+
+@Composable private fun AppPicker(s: State, close: () -> Unit, tags: Map<String, Classification>? = null,
+    choose: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val ctx = LocalContext.current
     val options = remember(s.labels, s.days, s.excluded) {
@@ -114,7 +124,7 @@ import java.util.Locale
             .filterNot { it in s.excluded || it == ctx.packageName || it.startsWith('#') }
             .sortedBy { s.label(it).lowercase() }
     }
-    AlertDialog(onDismissRequest = close, title = { Title("Choose an app", 22) }, text = {
+    AlertDialog(onDismissRequest = close, title = { Title(if (tags == null) "Choose an app" else "Classify apps", 22) }, text = {
         val matches = options.filter { s.label(it).contains(query.trim(), true) || it.contains(query.trim(), true) }
         LazyColumn(Modifier.heightIn(max = 410.dp)) {
             item { SettingsSearch("Search apps", query) { query = it } }
@@ -123,11 +133,14 @@ import java.util.Locale
                 Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { choose(id) }.padding(vertical = 9.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Badge(id)
-                    Text(s.label(id))
+                    Column(Modifier.weight(1f)) {
+                        Text(s.label(id))
+                        if (tags != null) Note(tags[id]?.kind ?: "Neutral")
+                    }
                 }
             }
         }
-    }, confirmButton = { TextButton(onClick = close) { Text("Cancel") } })
+    }, confirmButton = { TextButton(onClick = close) { Text(if (tags == null) "Cancel" else "Done") } })
 }
 
 @Composable fun AlertOptions() {

@@ -40,7 +40,7 @@ class SettingsIndexUiTest {
 
     @Test fun allDestinationsHaveOneReachableTouchTargetAtDoubleTextSize() {
         for (label in listOf("Connected devices", "Connection preferences", "Appearance", "Widgets",
-            "Notifications", "Focus and wellbeing", "Tracking", "Permissions", "Application exclusions",
+            "Notifications", "Focus and wellbeing", "Tracking", "Classify apps", "Permissions", "Application exclusions",
             "Storage and retention", "Privacy", "Data export and import", "Troubleshooting", "About and updates")) {
             ui.onNodeWithText(label).performScrollTo().assertIsDisplayed().assertHasClickAction()
                 .assertHeightIsAtLeast(48.dp)

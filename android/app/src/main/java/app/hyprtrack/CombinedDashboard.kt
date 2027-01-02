@@ -172,12 +172,18 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
 }
 
 @Composable private fun PairSummary(
-    range: ReportRange, split: DeviceSplit?, phone: Report, desktop: Report,
+    range: ReportRange, verified: DeviceSplit?, phone: Report, desktop: Report,
     alongside: List<Overlap>? = null, modifier: Modifier = Modifier
 ) {
     val palette = deviceColors()
+    val match = LocalMatched.current
+    val split = verified ?: match?.split
     Panel(modifier) {
-        Note(if (split != null) "Combined screen time" else "Screen time by device")
+        Note(when {
+            match != null -> "Combined · ${match.count} of ${range.count} days"
+            split != null -> "Combined screen time"
+            else -> "Screen time by device"
+        })
         Gap(4)
         if (split != null) {
             val total = split.total
@@ -220,7 +226,7 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
                 DeviceTotal(false, desktop, range.count, palette.desktop, Modifier.weight(1f))
             }
         }
-        if (range.count > 1 && split != null) {
+        if (range.count > 1 && split != null && match == null) {
             Gap(12)
             Note("${duration(split.total / range.count)} per day · ${range.label}")
         }
