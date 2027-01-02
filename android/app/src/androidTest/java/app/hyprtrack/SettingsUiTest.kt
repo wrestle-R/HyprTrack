@@ -74,7 +74,7 @@ class SettingsUiTest {
             visible(ui.onNodeWithText("Your history stays on your devices"))
             tap("Get started")
             visible(ui.onNodeWithText("Usage Access"))
-            visible(ui.onNodeWithText("Reminder notifications"))
+            visible(ui.onNodeWithText("Reminders"))
             tap("Continue")
             visible(ui.onNodeWithText("On your computer"))
             visible(ui.onNodeWithText("On this device"))
@@ -144,9 +144,9 @@ class SettingsUiTest {
         ui.setContent { Compact(2f) { SettingsPage(State()) {} } }
         tap("Tracking")
         tap("Review permissions")
-        tap("Review notification counting")
-        visible(ui.onNodeWithText("Reminder notifications"))
-        visible(ui.onNodeWithText("Manage notification counting"))
+        tap("Review counts")
+        visible(ui.onNodeWithText("Reminders"))
+        visible(ui.onNodeWithText("Manage access"))
         for (parent in listOf("Permissions", "Tracking", "settings")) {
             visible(ui.onNodeWithContentDescription("Back to $parent")).performTouchInput { click() }
         }

@@ -74,9 +74,9 @@ private fun Context.granted(permission: String) = checkSelfPermission(permission
     val context = LocalContext.current
     val allowed = remember(resumeVersion(), s.allowed) { context.hasUsageAccess() }
     Capability(SettingsIcon.Tracking, "Usage Access", if (allowed) "Allowed" else "Off", when {
-        allowed -> "HyprTrack can read screen time, pickups and available Wi-Fi and mobile data totals."
-        review != null -> "Turn on Usage Access in Permissions to record screen time, pickups and data usage."
-        else -> "For screen time, pickups and data usage, select HyprTrack in Android settings and turn on Usage Access."
+        allowed -> "Screen time, pickups and data usage."
+        review != null -> "Needed for screen time and data usage."
+        else -> "Select HyprTrack in Android settings."
     }, when {
         review != null -> "Review permissions"
         allowed -> "Manage Usage Access"
@@ -85,12 +85,12 @@ private fun Context.granted(permission: String) = checkSelfPermission(permission
 }
 
 internal enum class ReminderAccess(val status: String, val detail: String) {
-    Off("Off", "Allow reminders for limits and goals. Apps stay available when you reach a limit."),
-    Restricted("Restricted", "Android restricts notifications for this app. Check your device policy."),
-    Muted("Muted", "Android has turned off reminder channels for this app."),
-    LimitsMuted("Partly muted", "Daily limits, goals and bedtime alerts are muted. Focus alerts are on."),
-    FocusMuted("Partly muted", "Focus alerts are muted. Daily limits, goals and bedtime alerts are on."),
-    On("Allowed", "Android can show reminders for limits and goals. Apps stay available.")
+    Off("Off", "Limits and goals."),
+    Restricted("Restricted", "Blocked by device policy."),
+    Muted("Muted", "Muted in Android settings."),
+    LimitsMuted("Partly muted", "Only focus alerts are on."),
+    FocusMuted("Partly muted", "Focus alerts are muted."),
+    On("Allowed", "Limits and goals.")
 }
 
 internal fun reminderAccess(
@@ -134,9 +134,9 @@ internal fun reminderAccess(
     if (showOnlyProblems) Gap(14)
     val canRequest = access == ReminderAccess.Off && !asked && Build.VERSION.SDK_INT >= 33 &&
         !context.granted(Manifest.permission.POST_NOTIFICATIONS)
-    Capability(SettingsIcon.Notifications, "Reminder notifications", access.status, access.detail, when {
+    Capability(SettingsIcon.Notifications, "Reminders", access.status, access.detail, when {
         review != null -> "Review reminders"
-        canRequest -> "Allow reminders"
+        canRequest -> "Allow notifications"
         else -> "Notification settings"
     }) {
         when {
@@ -170,15 +170,14 @@ internal fun reminderAccess(
         granted -> "Off · Access allowed"
         else -> "Off"
     }
-    val next = when {
-        counting && granted -> "HyprTrack counts alerts by app without reading messages."
-        counting -> "Allow access again to resume counting."
-        granted -> "Turn on Count notifications in App limits to start counting."
-        else -> "To count alerts, allow access and turn on Count notifications in App limits."
+    val detail = when {
+        counting && granted -> "Counts alerts by app."
+        counting -> "Restore access to resume."
+        granted -> "Enable counts in App limits."
+        else -> "Access includes notification contents."
     }
-    Capability(SettingsIcon.Counts, "Notification counting", status,
-        "Reminders work without counting. Android grants access to notification contents. $next",
-        if (review == null) "Manage notification counting" else "Review notification counting") {
+    Capability(SettingsIcon.Counts, "Notification counting", status, detail,
+        if (review == null) "Manage access" else "Review counts") {
         if (review != null) review() else {
             val all = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
             if (Build.VERSION.SDK_INT >= 30) {

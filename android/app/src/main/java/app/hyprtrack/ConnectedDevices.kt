@@ -33,8 +33,8 @@ import java.util.Date
 
 private val methods = linkedMapOf("off" to "Off", "local" to "Local network", "direct" to "Direct internet")
 private val explanations = mapOf(
-    "off" to "Keep pairings, stop sharing.",
-    "local" to "Shared Wi-Fi, hotspot or system Tailscale.",
+    "off" to "Keep saved devices.",
+    "local" to "Wi-Fi, hotspot or Tailscale.",
     "direct" to if (BuildConfig.DIRECT_CONFIGURED)
         "Encrypted across networks. Cloudflare can see IPs and connection times."
     else "Unavailable in this build."
@@ -140,7 +140,7 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
         }
         if (status.mode != "off" && status.devices.any { !it.paused }) {
             val enabled by SharingService.enabled.collectAsState()
-            SettingSwitch("Background sync", "Keep paired devices connected with a notification. Uses mobile data when needed.", enabled) {
+            SettingSwitch("Background sync", "Share while locked. May use mobile data.", enabled) {
                 if (it) SharingService.enable(context.tracker) else SharingService.disable(context.tracker)
             }
             if (SharingService.blocked.collectAsState().value) Note("Android blocked background sync. Try again with the app open.")

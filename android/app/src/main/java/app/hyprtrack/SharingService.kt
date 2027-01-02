@@ -21,6 +21,10 @@ class SharingService : Service() {
         val enabled = MutableStateFlow(false)
         val blocked = MutableStateFlow(false)
 
+        fun paired(app: Tracker) {
+            if (!enabled.value && !blocked.value && app.prefs.getBoolean(PREF, true)) enable(app)
+        }
+
         fun restore(app: Tracker) {
             if (!enabled.value && app.prefs.getBoolean(PREF, false)) enable(app)
         }
@@ -38,7 +42,7 @@ class SharingService : Service() {
 
         fun disable(app: Tracker) {
             if (!enabled.value && !app.prefs.getBoolean(PREF, false)) return
-            app.prefs.edit().remove(PREF).apply()
+            app.prefs.edit().putBoolean(PREF, false).apply()
             app.stopService(Intent(app, SharingService::class.java))
         }
     }

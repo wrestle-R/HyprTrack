@@ -175,8 +175,7 @@ private val sections = linkedMapOf(
                                     NotificationCounts()
                                     Gap(12)
                                     HorizontalDivider(color = divider)
-                                    SettingsDestination(SettingsIcon.Limits, "App limits",
-                                        "Goals, reminders and alert counts") { go("Limits") }
+                                    SettingsDestination(SettingsIcon.Limits, "App limits") { go("Limits") }
                                 }
                                 Section.Storage -> StorageSettings(s) { open(Section.Privacy) }
                                 Section.Privacy -> PrivacySettings(s, go) { open(Section.Archives) }

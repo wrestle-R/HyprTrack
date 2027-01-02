@@ -216,6 +216,7 @@ internal object Connect : DefaultLifecycleObserver {
         if (snapshot.getString("mode") == "off") ReportCache.retain(emptySet())
         else ReportCache.retain(peers.filterNot { it.paused }.map { it.id }.toSet())
         if (snapshot.getString("mode") == "off" || peers.none { !it.paused }) SharingService.disable(app)
+        else if (visible) SharingService.paired(app)
         if (serving) state.value = LinkState(snapshot.getString("mode"), peers,
             snapshot.optString("authURL"), generation = generation)
     }
