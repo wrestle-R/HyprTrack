@@ -258,6 +258,9 @@ try {
     Test-ForeignConnect
     if (Get-ConnectCommand) { throw 'Foreign fixture login cleanup failed' }
 
+    # The installer already started recording. A continuously focused window
+    # updates one row, so take the baseline before that row can exist.
+    $before = Get-DatabaseState
     $dashboard = Start-Process -FilePath $desktop -PassThru
     Wait-For 'installed dashboard window and WebView2 child' {
         $dashboard.Refresh()
@@ -281,7 +284,6 @@ print(int(bool(focus and focus[1].casefold() == "hyprtrack-desktop")))
         Write-Warning 'Dashboard and WebView2 launched, but foreground capture could not be tested in this runner session'
     }
 
-    $before = Get-DatabaseState
     Invoke-Recorder enable
     Invoke-Recorder status
     $savedCommand = Get-RunCommand
