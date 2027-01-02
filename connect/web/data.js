@@ -50,14 +50,14 @@ export async function fetchReport(call, id, count, through, signal, pages, combi
     return result === cached ? {...result, now:reply.now} : result
   }
 
-  async function summary(op) {
-    const date = new Date(first)
+  async function summary(op, start = firstDate, size = count) {
+    const date = new Date(start)
     const days = []
     const labels = new Map()
-    while (days.length < count) {
-      const result = await page(op, count === 1 ? 'day' : 'summary', days.length)
+    while (days.length < size) {
+      const result = await page(op, size === 1 ? 'day' : 'summary', days.length, start, through)
       requireValid(result.zone === zone && Array.isArray(result.days) && result.days.length &&
-        days.length + result.days.length <= count)
+        days.length + result.days.length <= size)
       for (const day of result.days) {
         requireValid(day.date === dayKey(date) && Number.isSafeInteger(day.ms) && day.ms >= 0)
         if (combined) {
@@ -72,7 +72,7 @@ export async function fetchReport(call, id, count, through, signal, pages, combi
         date.setUTCDate(date.getUTCDate() + 1)
       }
       for (const [key, value] of Object.entries(result.labels || {})) labels.set(key, value)
-      requireValid(result.more === (days.length < count) && (!result.more || result.next === days.length))
+      requireValid(result.more === (days.length < size) && (!result.more || result.next === days.length))
     }
     return {days, labels}
   }
@@ -119,7 +119,26 @@ export async function fetchReport(call, id, count, through, signal, pages, combi
       if (!reliable) reason = skew
       else if (!mobile || !local) reason = incomplete
       else {
-        const result = compare(dates, desktop.days.slice(start, i), mobile, local, count === 1)
+        let result = compare(dates, desktop.days.slice(start, i), mobile, local, count === 1)
+        // A large range may span several recorder checkpoints. Read today's
+        // local summary and intervals together, without waiting for the phone.
+        if (!result && count > 1 && i === count && through === today()) {
+          const [current, spans] = await Promise.all([
+            summary('localReport', through, 1), intervals('localReport', through, through)
+          ])
+          if (!reliable) { reason = skew; break }
+          const day = current.days[0]
+          if (spans && day.available && day.detail) {
+            const cutoff = dayBounds(through).start
+            const prior = local.filter(([a]) => a < cutoff).map(([a, b]) => [a, Math.min(b, cutoff)])
+            result = compare(dates, [...desktop.days.slice(start, -1), day], mobile, prior.concat(spans), false)
+            if (result) {
+              desktop.days[i - 1] = day
+              for (const [id, label] of current.labels) desktop.labels.set(id, label)
+              changed = true
+            }
+          }
+        }
         if (!result) reason = mismatch
         else {
           points.push(...result.points)

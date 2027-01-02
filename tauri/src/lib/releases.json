@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.8.1",
+    "date": "2027-01-02",
+    "title": "Keep the comparison when today changes",
+    "highlights": [
+      "If the recorder updates while a shared report loads, HyprTrack rechecks today on this desktop before requesting the full range again.",
+      "The comparison still requires matching daily totals and activity intervals on both devices."
+    ]
+  },
+  {
     "version": "2.8.0",
     "date": "2027-01-02",
     "title": "Compare the days both devices recorded",

@@ -422,3 +422,36 @@ test('a live checkpoint between summary and interval reads gets one bounded retr
   assert.match(bad.reason, /daily totals/)
   assert.ok(!bad.comparison)
 })
+
+test('a live range rechecks only today locally and still rejects a mismatch yesterday', async t => {
+  const api = await inZone(t, 'UTC', midnight + 5 * minute)
+  const yesterday = '2024-02-28'
+  for (const badHistory of [false, true]) {
+    const calls = []
+    const report = await api.fetchReport(async ({op, request}) => {
+      const {kind, from, through} = JSON.parse(request)
+      calls.push([op, kind, from])
+      assert.equal(through, date)
+      const current = from === date
+      if (current) assert.equal(op, 'localReport')
+      const reply = {v: 1, now: Date.now(), zone: 'UTC', more: false}
+      if (kind === 'intervals') {
+        const start = current ? midnight : midnight - minute
+        const end = midnight + (op === 'query' ? minute : 2 * minute)
+        return {...reply, intervals: [[start, end]], detail: true, next: 1}
+      }
+      if (current) return {...reply, days: [day(date, 2 * minute)], labels: {editor: 'Editor'}}
+      return {...reply, days: [day(yesterday, badHistory ? 0 : minute), day(date, minute)]}
+    }, 'phone', 2, date, new AbortController().signal, new Map(), true)
+    if (badHistory) {
+      assert.equal(report.comparison, undefined)
+      assert.match(report.reason, /daily totals/)
+    } else {
+      assert.equal(report.comparison.total.either, 3 * minute)
+      assert.equal(report.desktop.days[1].ms, 2 * minute)
+      assert.equal(report.desktop.labels.get('editor'), 'Editor')
+      assert.equal(calls.length, 6)
+      assert.deepEqual(calls.slice(4), [['localReport', 'day', date], ['localReport', 'intervals', date]])
+    }
+  }
+})
