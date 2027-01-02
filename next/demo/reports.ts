@@ -411,3 +411,63 @@ export function demoReport(command: string, args: Record<string, unknown>, frame
     default: throw new Error(`Unknown demo report: ${command}`);
   }
 }
+
+// Generate the two devices from a single simulation frame. The desktop uses
+// the same slots and byte counters as its standalone dashboard.
+export function sampleDevice(frame: Frame, phone: boolean, request: {
+  kind: string; from: string; through: string; zone: string; cursor: number;
+}) {
+  const labels: Record<string, string> = {};
+  const intervals: (string | number)[][] = [];
+  const days = [...frame.history, frame.today]
+    .filter(d => d.day >= request.from && d.day <= request.through)
+    .map(d => {
+      const stop = d === frame.today ? frame.now : 1440;
+      const seed = Number(d.day.slice(-2));
+      const apps: Record<string, number> = {};
+      const traffic: Record<string, [number, number]> = {};
+      const hours = Array<number>(24).fill(0);
+      let ms = 0, rx = 0, tx = 0, longest = 0, sessions = 0;
+      function bytes(id: string, down: number, up: number) {
+        const pair = traffic[id] ??= [0, 0];
+        pair[0] += down; pair[1] += up;
+        rx += down; tx += up;
+      }
+      function session(start: number, minutes: number, name: string) {
+        const end = Math.min(stop, start + minutes);
+        if (end <= start) return;
+        const low = Date.parse(timestamp(d.day, start));
+        const high = Date.parse(timestamp(d.day, end));
+        if (high <= low) return;
+        const elapsed = high - low;
+        ms += elapsed;
+        longest = Math.max(longest, elapsed);
+        sessions++;
+        labels[name] = name;
+        apps[name] = (apps[name] ?? 0) + elapsed;
+        for (let t = low; t < high; t += 60000) hours[new Date(t).getHours()] += 60000;
+        intervals.push(request.kind === "timeline" ? [low, high, name] : [low, high]);
+        if (phone) bytes(name, (end - start) * (name === "YouTube" ? 11400000 : 315000), (end - start) * 65000);
+      }
+      if (phone) {
+        const names = ["Messages", "Maps", "YouTube", "Photos", "Reader", "Signal"];
+        [4, 435, 480, 531, 622, 738, 827, 932, 1036, 1142, 1228, 1306, 1370].forEach((minute, i) => {
+          const app = (i + seed) % names.length;
+          session(minute + (seed + 3 * i) % 10, 3 + (seed * 3 + i * 7) % [14, 10, 32, 6, 23, 18][app], names[app]);
+        });
+      } else {
+        for (const slot of d.slots) session(slot.start, slot.minutes, windows[slot.window][0]);
+        for (const item of network([d], d.label, stop).applications) {
+          bytes(item.appName, item.rxBytes, item.txBytes);
+        }
+      }
+      return { date:d.day, ms, hours, apps, traffic, rx, tx, longest, switches:Math.max(0,sessions-1),
+        detail:true, network:true, available:true, ...(phone ? { pickups:sessions, unlocks:sessions } : {}) };
+    });
+  const common = { v:1, zone:request.zone, now:Math.max(Date.now(), Date.parse(frame.end)), labels };
+  if (request.kind === "timeline" || request.kind === "intervals") {
+    const next = Math.min(intervals.length, request.cursor + 1024);
+    return { ...common, detail:true, intervals:intervals.slice(request.cursor, next), next, more:next < intervals.length };
+  }
+  return { ...common, days, more:false };
+}

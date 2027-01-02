@@ -16,7 +16,7 @@ test("the demo stays on sample data even inside a desktop webview", async ({page
   await page.addInitScript(() => Object.defineProperty(window, "isTauri", {value:true}));
   await page.goto("/demo");
   await expect(page.locator(".overview-metrics")).toContainText("6h 21m");
-  await expect(page.getByRole("button", {name:/^(This desktop|Combined)$/})).toHaveCount(0);
+  await expect(page.getByRole("button", {name:/^(This desktop|Phone|Combined)$/})).toHaveCount(3);
   await page.getByRole("button", {name:"Settings", exact:true}).click();
   const sections = page.getByRole("navigation", {name:"Settings sections"});
   await expect(sections).toBeVisible();
@@ -151,8 +151,7 @@ test("dashboard pages have accessible names, roles and contrast",async({page})=>
 });
 
 test("Wrapped can export both sample layouts without a desktop app", async ({ page }) => {
-  // The sample year stays available outside the desktop's December window.
-  await page.clock.setFixedTime(new Date("2027-02-14T12:00:00Z"));
+
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/demo");
   await page.getByRole("button", { name:"HyprTrack Wrapped" }).click();
@@ -296,4 +295,27 @@ test("Wrapped cycles focus in the story and snapshot and restores the launcher",
   await launch.press("Enter");
   await close.click();
   await expect(launch).toBeFocused();
+});
+
+test("outside year-end the demo shows two sample devices without Wrapped", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2027-02-14T12:00:00Z"));
+  await page.goto("/demo");
+  const choose = (name: string) => page.getByRole("button", {name, exact:true}).click();
+  await expect(page.getByRole("button", {name:"HyprTrack Wrapped"})).toHaveCount(0);
+  await choose("Phone");
+  await expect(page.getByRole("region", { name:"Phone report" })).toContainText("Pickups");
+  await choose("Combined");
+  const shared = page.getByRole("region", { name:"Combined report" });
+  await expect(shared).toContainText("Combined screen time");
+  await choose("30 days");
+  await expect(shared.locator(".bucket")).toHaveCount(30);
+  await screenshot(page, "combined");
+  for (const name of ["Insights", "Applications", "Dataflow", "Activity", "Overview"]) {
+    await choose(name);
+    await expect(page.getByRole("button", {name:"Combined", exact:true})).toHaveAttribute("aria-pressed", "true");
+    await expect(shared).not.toContainText("Refresh failed");
+    await screenshot(page, "shared-" + name);
+  }
+  await choose("This desktop");
+  await expect(shared).toHaveCount(0);
 });

@@ -41,7 +41,7 @@ function InstallCopy({platform}: {platform: Platform | null}) {
     <h2 id="install-title">Install on<br /><em>{names[platform]}.</em></h2>
     <p>{platform === "android"
       ? "Track screen time on your phone. You can use the app on its own or pair it with your desktop."
-      : "Open HyprTrack from Start. Turn on Record at login in Settings → General when you’re ready."}</p>
+      : "Choose Yes to record at sign-in, or turn on Record at login later in Settings → General."}</p>
   </>;
   return <>
     <h2 id="install-title">One command.<br /><em>Starts at login.</em></h2>

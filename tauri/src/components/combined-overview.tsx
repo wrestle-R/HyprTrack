@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { keepPaired, readSnapshots, saveSnapshots, type Cache } from "../lib/report-snapshots"
 import { SharedPage } from "./shared-page"
 import { connectRequest } from "../lib/connect-request"
-import { fetchReport, today, type Pages, type ReportResult, type ReportPayload } from "../../../connect/web/data.js"
+import { fetchReport, today, type Pages, type ReportPayload } from "../../../connect/web/data.js"
 import { renderCombined } from "../../../connect/web/combined.js"
 import { loadingReport, renderPhone } from "../../../connect/web/report.js"
 import type { RangeKey } from "../lib/types"
 import "../../../connect/web/combined.css"
 import "./combined-overview.css"
 
-type Phone = { id: string; name: string; online: boolean; paused: boolean; lastConnected: number }
+type Phone = { sample?: boolean; id: string; name: string; online: boolean; paused: boolean; lastConnected: number }
 type Status = { mode: string; revision: number; devices: Phone[] }
 type Payload = ReportPayload | { op: "status"; revision: number }
 type Scope = { id: string; both: boolean }
@@ -21,6 +22,7 @@ function read<T>(payload: Payload, signal: AbortSignal) {
 // disabled connection is quiet until a refresh or focus change.
 function usePhones(refresh: number, cache: Cache, visible: boolean) {
   const [devices, setDevices] = useState<Phone[]>()
+  const restored = useRef(false)
   const watch = useRef<AbortController | null>(null)
   const stop = useCallback(() => {
     watch.current?.abort()
@@ -38,14 +40,22 @@ function usePhones(refresh: number, cache: Cache, visible: boolean) {
           if (session.signal.aborted || document.hidden) return
           if (!["local", "tailscale", "direct"].includes(next.mode) || !next.revision) {
             cache.clear()
+            saveSnapshots(cache)
             setDevices([])
             return
           }
           if (revision !== next.revision) {
             const paired = next.devices.filter(device => !device.paused && device.lastConnected > 0)
-            for (const [key, entry] of cache) {
-              if (!paired.some(p => p.id === entry.id)) cache.delete(key)
+            const first = !restored.current
+            if (first) {
+              const history = await readSnapshots()
+              if (session.signal.aborted || document.hidden) return
+              for (const [key, value] of history) cache.set(key, value)
+              restored.current = true
             }
+            const size = cache.size
+            keepPaired(cache, new Set(paired.map(p => p.id)), Date.now())
+            if (first || size !== cache.size) saveSnapshots(cache)
             const online = paired.filter(p => p.online || Array.from(cache.values()).some(entry => entry.id === p.id))
             // The service returns a stable ID order. Names are display
             // labels only, and two phones can have the same factory name.
@@ -68,7 +78,7 @@ function usePhones(refresh: number, cache: Cache, visible: boolean) {
   useEffect(() => {
     function hide() {
       stop()
-      setDevices([])
+      setDevices(undefined)
     }
     function resume() { if (document.hidden) hide(); else check() }
     document.addEventListener("visibilitychange", resume)
@@ -87,8 +97,6 @@ function usePhones(refresh: number, cache: Cache, visible: boolean) {
   return devices
 }
 
-type Saved = { id: string; data: ReportResult; at: number; connection: number }
-type Cache = Map<string, Saved>
 type LiveProps = { phone: Phone; range: RangeKey; through: string; refresh: number; both: boolean
   page: string; cache: Cache; cacheKey: string }
 
@@ -137,6 +145,7 @@ function LiveReport({ phone, range, through, refresh, both, page, cache, cacheKe
         cache.delete(cacheKey)
         cache.set(cacheKey, current)
         if (cache.size > 6) cache.delete(Array.from(cache.keys())[0])
+        saveSnapshots(cache)
         setSaved(current)
         setConfirmed(true)
         setFailed(false)
@@ -153,8 +162,8 @@ function LiveReport({ phone, range, through, refresh, both, page, cache, cacheKe
   }, [id, range, through, both, refresh, retry, online, lastConnected, cacheKey, cache])
   const pending = !data && !failed && online
   return <section className="live-overview" aria-label={both ? "Combined report" : "Phone report"}>
-    {saved && <div className={"sync-state" + (live ? " fresh" : "")} role="status">
-      <span>{live ? "Live from " + phone.name : "Offline"}</span> · <time dateTime={new Date(saved.at).toISOString()}>
+    {saved && !phone.sample && <div className={"sync-state" + (live ? " fresh" : "")} role="status">
+      <span>{live ? "Live from " + phone.name : online && !failed ? "Syncing…" : "Offline"}</span> · <time dateTime={new Date(saved.at).toISOString()}>
         {new Date(saved.at).toLocaleString([], { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" })}
       </time>
     </div>}

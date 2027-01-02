@@ -13,7 +13,7 @@ env -i PATH="/usr/bin:/bin" HOME="$scratch/home" XDG_RUNTIME_DIR="$scratch/runti
     LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 APPIMAGE_EXTRACT_AND_RUN=1 \
     xvfb-run -a dbus-run-session -- bash -euo pipefail <<'SMOKE'
 installer_log=$(mktemp "$HOME/install.XXXXXX")
-bash next/public/install.sh --autostart | tee "$installer_log"
+bash next/public/install.sh | tee "$installer_log"
 installed_version=$(sed -nE 's/^Verified HyprTrack (v[0-9]+\.[0-9]+\.[0-9]+) at .+$/\1/p' "$installer_log")
 [[ $installed_version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 timeout 30 xdotool search --sync --onlyvisible --name 'HyprTrack Desktop' >/dev/null

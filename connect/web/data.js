@@ -28,7 +28,8 @@ export async function fetchReport(call, id, count, through, signal, pages, combi
   let changed = false
   let reliable = true
   let hasDetail = true
-  async function page(op, kind, cursor) {
+  const firstDate = from, lastDate = through
+  async function page(op, kind, cursor, from = firstDate, through = lastDate) {
     signal.throwIfAborted()
     const key = JSON.stringify([id, op, kind, from, through, zone, cursor])
     const cached = pages.get(key)
@@ -76,12 +77,12 @@ export async function fetchReport(call, id, count, through, signal, pages, combi
     return {days, labels}
   }
 
-  async function intervals(op) {
+  async function intervals(op, from, through) {
     const low = dayBounds(from).start
     const high = dayBounds(through).end
     const spans = []
     for (let n = 0; n < 128; n++) {
-      const result = await page(op, 'intervals', spans.length)
+      const result = await page(op, 'intervals', spans.length, from, through)
       if (result.detail !== true) hasDetail = false
       if (!reliable || !hasDetail) return null
       const part = result.intervals
@@ -101,19 +102,33 @@ export async function fetchReport(call, id, count, through, signal, pages, combi
   let reason = ''
   let comparison
   if (combined) {
-    const days = phone.days.concat(desktop.days)
+    // Only ask for intervals on consecutive dates recorded by both devices.
+    // Keep all device readings for device totals, apps and data usage.
+    const shared = phone.days.map((d, i) => d.available && d.detail &&
+      desktop.days[i].available && desktop.days[i].detail)
+    const points = []
+    const total = {phone: 0, desktop: 0, either: 0, shared: 0}
     if (!reliable) reason = skew
-    else if (days.some(d => !d.available)) reason = missing
-    else if (days.some(d => !d.detail)) reason = incomplete
-    else {
-      const [mobile, local] = await Promise.all([intervals('query'), intervals('localReport')])
+    for (let i = 0; i < count && !reason;) {
+      if (!shared[i]) { i++; continue }
+      const start = i
+      while (shared[i]) i++
+      const dates = phone.days.slice(start, i)
+      const read = op => intervals(op, dates[0].date, dates.at(-1).date)
+      const [mobile, local] = await Promise.all([read('query'), read('localReport')])
       if (!reliable) reason = skew
       else if (!mobile || !local) reason = incomplete
       else {
-        comparison = compare(phone.days, desktop.days, mobile, local)
-        if (!comparison) reason = mismatch
+        const result = compare(dates, desktop.days.slice(start, i), mobile, local, count === 1)
+        if (!result) reason = mismatch
+        else {
+          points.push(...result.points)
+          for (const key of Object.keys(total)) total[key] += result.total[key]
+        }
       }
     }
+    if (!reason && points.length) comparison = {points, total, hourly: count === 1}
+    else if (!reason) reason = phone.days.concat(desktop.days).some(d => !d.available) ? missing : incomplete
     // A new current hour also changes which bars can be selected, even
     // when neither device reported any new activity.
     const now = Date.now()
@@ -165,9 +180,8 @@ function nextHour(start, end) {
   return high
 }
 
-function compare(phone, desktop, mobile, local) {
+function compare(phone, desktop, mobile, local, hourly) {
   const points = []
-  const hourly = phone.length === 1
   for (const day of phone) {
     const {start, end} = dayBounds(day.date)
     for (let t = start; t < end;) {

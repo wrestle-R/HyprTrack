@@ -19,7 +19,7 @@ export function GettingStarted() {
       <p>Hyprland, Sway and niri work directly. X11 needs Python Xlib. Other compatible wlroots sessions need <code>wlrctl</code>. On GNOME or Plasma Wayland, set up Python GObject and enable the <a href={integrationGuide}>focus bridge for your desktop</a>.</p>
     </Section>
     <Section number="02" title="Install the AppImage" id="download">
-      <p>Review the <a href="/install.sh">installer</a>. Run it as your own user in a desktop terminal. Leave off <code>-s -- --autostart</code> if you only want the dashboard.</p>
+      <p>Review the <a href="/install.sh">installer</a>. Run it as your own user in a desktop terminal. Use <code>--no-autostart</code> if you only want the dashboard.</p>
       <Command code={INSTALL} label="Linux / Install and launch">
         You should see <code>Verified HyprTrack v{VERSION}</code> and the dashboard should open. With <code>--autostart</code>, recording starts now and at login. <a href="#recording">Check your first session</a>.
       </Command>

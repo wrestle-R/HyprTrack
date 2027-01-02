@@ -63,7 +63,7 @@ class Install(unittest.TestCase):
         return out + err
 
     def test_xdg_login_and_second_install(self):
-        self.install("--autostart")
+        self.install()
         self.assertIn(f'Exec="{self.bin.parent}/hyprtrack/collector/hyprtrack-monitor.py"', self.entry.read_text())
         if shutil.which("desktop-file-validate"):
             subprocess.run(["desktop-file-validate",self.entry], check=True)
@@ -135,7 +135,7 @@ class Install(unittest.TestCase):
         self.assertEqual((self.root/"runs").read_text(), "running\n")
 
     def test_failed_upgrade_does_not_start_stale_recorder(self):
-        self.install()
+        self.install("--no-autostart")
         failed = b"#!/bin/bash\nexit 1\n"
         self.script = self.script.replace(hashlib.sha256(APP).hexdigest(), hashlib.sha256(failed).hexdigest())
         (self.root/"fixture").write_bytes(failed)
@@ -154,7 +154,8 @@ class Install(unittest.TestCase):
         self.assertEqual(self.bin.read_text(),"previous")
         self.assertFalse(self.entry.exists())
 
-    def test_no_implicit_recording_or_unrequested_replacement(self):
+    def test_dashboard_only_and_repeat_install_respect_opt_out(self):
+        self.install("--no-autostart")
         self.install()
         self.assertFalse(self.entry.exists())
         self.assertFalse((self.root/'runs').exists())

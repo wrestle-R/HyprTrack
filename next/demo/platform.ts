@@ -1,5 +1,4 @@
-import type { ReactNode } from "react";
-import { demoReport, studioAt, localDay } from "./reports";
+import { demoReport, studioAt, localDay, sampleDevice } from "./reports";
 import { version } from "../../tauri/package.json";
 
 export const isWindows = false;
@@ -7,7 +6,6 @@ export const isMac = false;
 export const hasLoginControl = false;
 export const LoginRecording = () => null;
 export const ConnectSettings = () => null;
-export const CombinedOverview = ({ children }: { children: ReactNode }) => children;
 
 let history = "summarize";
 let notifications = false;
@@ -59,3 +57,21 @@ export async function invoke(command: string, args: Record<string, unknown> = {}
       return demoReport(command, args, frame);
   }
 }
+
+// The demo has no bridge, pairing credentials, or network transport.
+export async function connectRequest(command: string, payload: {
+  op: string; revision?: number; request: string;
+}, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (command !== "connect_read") throw Error("The demo is read-only");
+  if (payload.op === "status") {
+    if (payload.revision) return new Promise((_, reject) =>
+      signal.addEventListener("abort", () => reject(signal.reason), {once:true}));
+    return { mode:"local", revision:1, devices:[
+      { id:"sample", name:"Phone", online:true, paused:false, lastConnected:1, sample:true },
+    ] };
+  }
+  return sampleDevice(frame, payload.op === "query", JSON.parse(payload.request));
+}
+
+export const simulationTime = () => Math.max(Date.now(), Date.parse(frame.end));

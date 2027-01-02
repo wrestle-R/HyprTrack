@@ -48,11 +48,23 @@ const result = await build({
           throw new Error("The demo can only use generated activity.");
         }
       });
-      // The web demo only uses sample data. Native-only views import files
-      // from Connect that are intentionally absent from web deployments.
-      ctx.onResolve({filter: /\/(login-recording|combined-overview|connect-settings)$/},
+      ctx.onLoad({filter: /[\\/]tauri[\\/]src[\\/]lib[\\/]wrapped\.ts$/}, async ({path}) => ({
+        contents: (await readFile(path, "utf8")).replace("now.getTime() + 330 * 60_000",
+          "now.getTime() - now.getTimezoneOffset() * 60_000"),
+        loader:"ts",
+      }));
+      // Share the desktop views, with the simulated clock and read-only fixtures.
+      ctx.onResolve({filter: /\/(login-recording|connect-request|connect-settings)$/},
         () => ({ path: resolve(root, "demo/platform.ts") }));
-      ctx.onResolve({filter: /\/lib\/wrapped$/}, () => ({ path: resolve(root, "demo/wrapped.js") }));
+      ctx.onResolve({filter: /\/combined-overview$/}, () => ({ path: resolve(root, "demo/devices.jsx") }));
+      ctx.onLoad({filter: /[\\/]connect[\\/]web[\\/](data|combined)\.js$/}, async ({path}) => ({
+        contents: 'import {simulationTime} from "./platform";\n' +
+          (await readFile(path, "utf8")).replaceAll("Date.now()", "simulationTime()"),
+        resolveDir: resolve(root, "demo"),
+        loader: "js",
+      }));
+      ctx.onResolve({filter: /^\.\/(data|report)\.js$/}, ({path, importer}) =>
+        importer.includes("connect/web/") ? { path:resolve(root, "../connect/web", path) } : null);
     },
   }],
 });

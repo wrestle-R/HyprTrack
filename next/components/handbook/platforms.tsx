@@ -31,7 +31,7 @@ export function Mac() {
       <h3 id="terminal" tabIndex={-1}>Or let the installer choose</h3>
       <p>The <a href="/install.sh">installer</a> detects your chip, checks the disk image against the release checksum and verifies the app's ad hoc signature. Use this command only if you accept the unnotarized build.</p>
       <Command code={MAC_INSTALL} label="Mac / Apple Silicon or Intel">
-        The installer opens the app and starts recording now and at login. Leave off <code>-s -- --autostart</code> to open just the dashboard.
+        The installer opens the app and starts recording now and at login. Use <code>--no-autostart</code> to open just the dashboard.
       </Command>
       <p>It installs in Applications or your home Applications folder if you lack write access.</p>
     </Section>
@@ -78,7 +78,7 @@ export function Windows() {
       </Command>
     </Section>
     <Section number="02" title="Start recording" id="login">
-      <p>Open HyprTrack Desktop from Start. Recording is off on a fresh install. In Settings → General → Record at login, choose Start recording at login. Recording starts now and at each sign-in, even after a restart.</p>
+      <p>Choose Yes when the installer asks about recording at sign-in. Silent installs need <code>/RECORDATLOGIN</code>. You can also choose Start recording at login in Settings → General → Record at login. Recording starts now and at each sign-in, even after a restart.</p>
       <p>If Windows disabled startup, check Settings → Apps → Startup for HyprTrack Recorder. The recorder saves app names and foreground window titles on this PC. Screen time pauses when you lock or disconnect.</p>
       <p>Open Settings → Devices to <Link href="/docs/connect">pair an Android phone</Link>. While your PC is awake, a paired phone can read reports even if you lock Windows.</p>
       <p>Closing the dashboard leaves it in the tray when available. Quit dashboard exits the viewer. The recorder keeps running until you stop it.</p>

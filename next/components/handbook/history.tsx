@@ -77,7 +77,7 @@ export function Privacy() {
         <div><dt><Link href="/docs/mac#login">Mac database</Link></dt><dd><code>{macData}/hyprtrack.db</code></dd></div>
         <div><dt><Link href="/docs/windows#update">Windows database</Link></dt><dd><code>{windowsDatabase}</code></dd></div>
       </dl>
-      <p>Sharing is off by default. If you <Link href="/docs/connect">pair a phone</Link>, each device can request reports from the other. Recent reports stay in memory during a disconnect and show their last refresh time. A paired phone can still read reports while the computer is awake and locked. In Settings → Devices, choose Off to stop sharing or Revoke to remove a pairing.</p>
+      <p>Sharing is off by default. If you <Link href="/docs/connect">pair a phone</Link>, each device can request reports from the other. Recent summaries are saved locally during a disconnect and show their last refresh time. A paired phone can still read reports while the computer is awake and locked. In Settings → Devices, choose Off to stop sharing or Revoke to remove a pairing.</p>
       <p>For updates, the dashboard checks GitHub for signed AppImage releases or this site for other package versions. Your activity history stays out of those requests.</p>
     </Section>
     <Section number="02" title="History retention" id="retention">

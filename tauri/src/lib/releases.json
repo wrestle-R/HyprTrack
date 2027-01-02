@@ -1,5 +1,15 @@
 [
   {
+    "version": "2.8.0",
+    "date": "2027-01-02",
+    "title": "Compare the days both devices recorded",
+    "highlights": [
+      "See combined time and overlap on shared dates, even with a shorter phone history. Each device keeps its full total.",
+      "Reopen recent reports offline with the time they last synced. Session details stay out of the saved summaries.",
+      "Choose recording at sign-in during Windows setup. The Linux and Mac installer scripts set up recording on a fresh install."
+    ]
+  },
+  {
     "version": "2.7.0",
     "date": "2027-01-02",
     "title": "Follow both screens in one dashboard",

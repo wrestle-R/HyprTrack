@@ -101,16 +101,17 @@ mac_install() (
   name='HyprTrack Desktop.app'
   release="https://github.com/wrestle-R/HyprTrack/releases/download/macos-v$version"
   launch=true
-  auto=false
+  auto=initial
   replace=false
   disable=false
   for option in "$@"; do
     case "$option" in
       --autostart) auto=true ;;
+      --no-autostart) auto=false ;;
       --disable-autostart) disable=true ;;
       --replace) replace=true ;;
       --no-launch) launch=false ;;
-      *) die "Options: --autostart, --disable-autostart, --replace, --no-launch" ;;
+      *) die "Options: --autostart, --no-autostart, --disable-autostart, --replace, --no-launch" ;;
     esac
   done
 
@@ -127,7 +128,7 @@ mac_install() (
     /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist"
   }
   if [[ $disable == true ]]; then
-    [[ $auto == false && $replace == false ]] || die "Use --disable-autostart on its own."
+    [[ $auto == initial && $replace == false ]] || die "Use --disable-autostart on its own."
     [[ -x "$recorder" && $(bundle_id "$destination") == com.hyprtrack.desktop ]] || die "Open the installed app and turn off Record at login in Settings."
     codesign --verify --deep --strict "$destination"
     "$recorder" --login disable
@@ -149,6 +150,9 @@ mac_install() (
     die "Preserved $destination. To update, stop recording, quit the app and add --replace."
   fi
 
+  if [[ $auto == initial && $launch == true && ! -e "$destination" ]]; then
+    auto=true
+  fi
   asset="HyprTrack.Desktop_${version}_${arch}.dmg"
   work=$(mktemp -d "${TMPDIR:-/tmp}/hyprtrack.XXXXXXXX")
   mount="$work/disk"
@@ -238,7 +242,7 @@ main() {
     Linux) [[ $(uname -m) == x86_64 ]] || die "This release needs x86_64 Linux." ;;
     *) die "Use a supported Linux or macOS desktop." ;;
   esac
-  local bin="$HOME/.local/bin" auto=false replace=false
+  local bin="$HOME/.local/bin" auto=initial replace=false
   local target="$bin/hyprtrack-desktop.AppImage" recorder="$bin/hyprtrack/collector/hyprtrack-monitor.py"
   local url='https://github.com/wrestle-R/HyprTrack/releases/download/v2.7.0/HyprTrack.Desktop_2.7.0_amd64.AppImage'
   local digest='ac48701dc99862c5bf5874ab230c2e2afd505bc3d2dc5f52b8a3598eb6fc19d6'
@@ -247,9 +251,10 @@ main() {
   for option in "$@"; do
     case "$option" in
       --autostart) auto=true ;;
+      --no-autostart) auto=false ;;
       --disable-autostart) login_item disable; return ;;
       --replace) replace=true ;;
-      *) die "Options: --autostart, --disable-autostart, --replace" ;;
+      *) die "Options: --autostart, --no-autostart, --disable-autostart, --replace" ;;
     esac
   done
   [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] || die "Run this from your graphical desktop."
@@ -259,6 +264,9 @@ main() {
   exec 9<"$bin"
   flock -n 9 || die "Another installation is in progress."
   [[ ! -L $target && (! -e $target || -f $target) ]] || die "Preserved the existing path at $target."
+  if [[ $auto == initial && ! -e "$target" && ! -e "$recorder" ]]; then
+    auto=true
+  fi
   local reused=true
   if [[ ! -e $target || $(sha256sum <"$target") != "$digest  -" ]]; then
     if [[ -e $target && $replace != true ]]; then

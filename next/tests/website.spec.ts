@@ -382,7 +382,7 @@ test("Windows setup is linked from the homepage, release and guide", async ({ pa
     expect(response.status()).toBe(307);
     expect(response.headers().location).toBe(`https://github.com/wrestle-R/HyprTrack/releases/download/windows-v${WINDOWS_VERSION}/${file}`);
   }
-  await expect(page.locator("#login")).toContainText("Recording is off on a fresh install");
+  await expect(page.locator("#login")).toContainText("recording at sign-in");
   await expect(page.locator("#update")).toContainText("%LOCALAPPDATA%");
   const digest = await page.getByLabel("Installer SHA-256 code").textContent();
   expect(digest).toMatch(/^[a-f0-9]{64}$/);

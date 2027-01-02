@@ -37,7 +37,7 @@ Choose **View report** for an online phone or go to **Overview**. Select the pho
 
 The first total counts minutes when either screen was active. Select a bar for the time on just the phone, just the desktop and both together. Choose a week or a month to inspect a day. Dates use this computer’s time zone. Missing readings, compacted details or mismatched clocks can prevent a reliable combined total. The device totals stay separate in that case.
 
-Only the authenticated dashboard with an approved, connected phone can request a comparison. The service reads the desktop database in a read-only transaction. The dashboard retains up to six completed reports in memory. Offline shows the last successful read. See [snapshot lifetime](../android/guide/connect.md#when-a-device-goes-offline) and [measured traffic](../android/guide/connect.md#how-much-data-does-sharing-use).
+Only the authenticated dashboard with an approved, connected phone can request a comparison. The service reads the desktop database in a read-only transaction. The dashboard retains up to six completed summaries on the viewing device for seven days. Offline shows the last successful read. See [snapshot lifetime](../android/guide/connect.md#when-a-device-goes-offline) and [measured traffic](../android/guide/connect.md#how-much-data-does-sharing-use).
 
 ## Start at login
 

@@ -76,24 +76,34 @@ async function sessions(id: string, device: Device, day: string, signal: AbortSi
   throw Error()
 }
 
+// A page change keeps the latest timeline in memory only. Dropping its
+// parent report also releases these session rows.
+type TimelineView = {day:string; rows:Session[]; missing:Device[]; at:number}
+const timelines = new WeakMap<ReportResult, TimelineView>()
+
 function Activity({id, report, at, online}: Props) {
   const days = report.phone.days
   const [day,setDay] = useState(days[days.length-1].date)
   const [limit,setLimit] = useState(50)
-  const [result,setResult] = useState<{day:string; rows:Session[]; missing:Device[]; at:number}>()
+  const [result,setResult] = useState(() => timelines.get(report))
   const [failed,setFailed] = useState(false)
   const both = !!report.desktop
   useEffect(() => {
+    const saved = timelines.get(report)
+    if (saved?.day === day && saved.at === at) { setResult(saved); return }
     if (!online) return
     const abort = new AbortController()
     const devices: Device[] = both ? ["Phone","Desktop"] : ["Phone"]
     setFailed(false)
     Promise.all(devices.map(d => sessions(id,d,day,abort.signal))).then(parts => {
-      if (!abort.signal.aborted) setResult({day, at, missing:devices.filter((_,i) => !parts[i]),
-        rows:parts.flatMap(p => p ?? []).sort((a,b) => b.start-a.start)})
+      if (abort.signal.aborted) return
+      const next = {day, at, missing:devices.filter((_,i) => !parts[i]),
+        rows:parts.flatMap(p => p ?? []).sort((a,b) => b.start-a.start)}
+      if (!next.missing.length) timelines.set(report, next)
+      setResult(next)
     }).catch(() => { if (!abort.signal.aborted) setFailed(true) })
     return () => abort.abort()
-  }, [id,both,online,day,at])
+  }, [id,both,online,day,at,report])
   const current = result?.day === day ? result : undefined
   return <div className="shared-card">
     <div className="shared-bar"><h3>Sessions</h3>
@@ -121,15 +131,16 @@ function Insights({report}: Props) {
   const days = report.phone.days
   const hourly = days.length === 1
   const values = comparison?.points.filter(p => p.start <= Date.now()).map(p => ({
-    name:hourly ? clock.format(p.start) : date.format(p.start), ms:p.either, shared:p.shared,
+    name:hourly ? clock.format(p.start) : date.format(p.start), ms:p.either, shared:p.shared, phone:p.phone-p.shared,
   })) ?? (report.desktop ? [] : hourly ? (days[0].hours ?? []).map((ms,h) => ({
-    name:String(h).padStart(2,"0")+":00", ms, shared:0,
-  })) : days.filter(d => d.available).map(d => ({name:date.format(new Date(d.date+"T12:00:00")),ms:d.ms,shared:0})))
+    name:String(h).padStart(2,"0")+":00", ms, shared:0, phone:ms,
+  })) : days.filter(d => d.available).map(d => ({name:date.format(new Date(d.date+"T12:00:00")),ms:d.ms,shared:0,phone:d.ms})))
   const ranked = values.filter(v => v.ms > 0).sort((a,b) => b.ms-a.ms)
   const peak = ranked[0]
   const together = comparison?.total.shared
   return <div className="shared-card">
     <h3>{hourly ? "Most active hours" : "Most active days"}</h3>
+    {comparison && !hourly && values.length < days.length && <p>{values.length} of {days.length} days on both devices</p>}
     {!peak ? <p>{report.reason || "No activity recorded."}</p> : <>
       <div className="shared-summary">
         <div>Peak<strong>{peak.name}</strong>{duration(peak.ms)}</div>
@@ -137,16 +148,16 @@ function Insights({report}: Props) {
         {together != null && <div>Time together<strong>{duration(together)}</strong>Counted once</div>}
       </div>
       {ranked.map((r,i) => <div key={i} className="shared-item">
-        <bdi>{r.name}</bdi><Meter value={r.ms} max={peak.ms} shared={r.shared}/>
+        <bdi>{r.name}</bdi><Meter value={r.ms} max={peak.ms} shared={r.shared} phone={r.phone}/>
         <span>{r.shared > 0 && duration(r.shared)+" together"}</span><strong>{duration(r.ms)}</strong>
       </div>)}
     </>}
   </div>
 }
 
-function Meter({value,max,shared=0}: {value:number; max:number; shared?:number}) {
+function Meter({value,max,shared=0,phone=0}: {value:number; max:number; shared?:number; phone?:number}) {
   return <div className="shared-meter" aria-hidden><i style={{width:100*value/max+"%"}}>
-    <i style={{width:100*shared/value+"%"}}/></i></div>
+    <i style={{width:100*phone/value+"%"}}/><i style={{width:100*shared/value+"%"}}/></i></div>
 }
 
 export function SharedPage(props: Props) {
@@ -178,7 +189,7 @@ export function SharedPage(props: Props) {
       </select>}
     </div>
     {rows.map((r,i) => <div className="shared-item" key={i}>
-      <bdi>{r.name}</bdi>{flow ? <span>↓ {bytes(r.rx)}　↑ {bytes(r.tx)}</span> : <Meter value={value(r)} max={value(rows[0])}/>}
+      <bdi>{r.name}</bdi>{flow ? <span>↓ {bytes(r.rx)}　↑ {bytes(r.tx)}</span> : <Meter value={value(r)} max={value(rows[0])} phone={r.device === "Phone" ? value(r) : 0}/>}
       <DeviceLabel device={r.device}/><strong>{flow ? bytes(value(r)) : duration(value(r))}</strong>
     </div>)}
     <p>{rows.length ? "Daily top apps by device. Remaining usage is grouped under Other apps." :

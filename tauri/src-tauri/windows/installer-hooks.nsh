@@ -4,6 +4,7 @@
 !define HYPRTRACK_CONNECT_KEY "Software\HyprTrackConnect"
 
 Var HyprTrackConnectStopped
+Var HyprTrackFresh
 
 !macro HyprTrackRecorderCommand ACTION
   ClearErrors
@@ -63,6 +64,11 @@ Var HyprTrackConnectStopped
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
+  StrCpy $HyprTrackFresh 0
+  ${IfNot} ${FileExists} "${HYPRTRACK_RECORDER}"
+  ${AndIf} $UpdateMode <> 1
+    StrCpy $HyprTrackFresh 1
+  ${EndIf}
   !insertmacro HyprTrackStopConnect
   ; An update can run the old uninstaller in a separate process first.
   ReadRegStr $0 HKCU "${HYPRTRACK_CONNECT_KEY}" "StoppedForUpdate"
@@ -92,11 +98,21 @@ Var HyprTrackConnectStopped
       ${EndIf}
     ${EndIf}
   ${EndIf}
-  ; An absent Run entry is the default for a new installation.
+  ; Never opt an existing user back in during an upgrade.
   ClearErrors
   ReadRegStr $0 HKCU "${HYPRTRACK_RUN_KEY}" "HyprTrack Recorder"
   ${IfNot} ${Errors}
     !insertmacro HyprTrackRecorderCommand resume
+  ${ElseIf} $HyprTrackFresh = 1
+    ClearErrors
+    ${GetOptions} $CMDLINE "/RECORDATLOGIN" $0
+    ${If} ${Errors}
+      ClearErrors
+      IfSilent hyprtrack_skip_recording
+      MessageBox MB_YESNO|MB_ICONQUESTION "Start HyprTrack Recorder now and at each sign-in? It saves app time, window titles and data usage locally. You can stop it in Settings." IDNO hyprtrack_skip_recording
+    ${EndIf}
+    !insertmacro HyprTrackRecorderCommand enable
+    hyprtrack_skip_recording:
   ${EndIf}
 !macroend
 

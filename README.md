@@ -16,11 +16,11 @@ It's called **Hypr**Track because it was only supposed to work on Hyprland. Now 
 
 [Download the APK](https://gethyprtrack.vercel.app/android) and [check its SHA-256](https://gethyprtrack.vercel.app/androidsum). Open it, allow Usage Access and choose **Skip for now** to use the phone on its own. [Android setup](https://gethyprtrack.vercel.app/docs/android) covers permissions and widgets.
 
-An hour on my phone while I'm using my laptop is still one hour. To see it that way, open **Settings → Devices → Pair a phone** in HyprTrack Desktop. [Scan or paste the code](https://gethyprtrack.vercel.app/docs/connect) on your phone and confirm on both screens. Choose **Combined** in Overview. Each device keeps its own history. Combined follows you across all five reports. Offline shows the last successful comparison and its time. [See what stays in memory and how much data it uses](android/guide/connect.md#when-a-device-goes-offline).
+An hour on my phone while I'm using my laptop is still one hour. To see it that way, open **Settings → Devices → Pair a phone** in HyprTrack Desktop. [Scan or paste the code](https://gethyprtrack.vercel.app/docs/connect) on your phone and confirm on both screens. Choose **Combined** in Overview. Each device keeps its own history. Combined follows you across all five reports. Offline shows the last successful comparison and its time. [See what gets saved and how much data it uses](android/guide/connect.md#when-a-device-goes-offline).
 
 ## Install on Linux
 
-Run this in a desktop terminal. It installs the dashboard and starts the recorder now and at login. App names and window titles stay on your machine. Leave off `-s -- --autostart` if you'd rather start recording yourself.
+Run this in a desktop terminal. It installs the dashboard and starts the recorder now and at login. App names and window titles stay on your machine. Pass `--no-autostart` instead of `--autostart` if you'd rather start recording yourself.
 
 ```sh
 curl -fsSL https://gethyprtrack.vercel.app/install.sh | bash -s -- --autostart
@@ -38,6 +38,6 @@ curl -fsSL https://gethyprtrack.vercel.app/install.sh | HYPRTRACK_ALLOW_UNSIGNED
 
 ## Install on Windows
 
-[Download the Windows installer (.exe)](https://gethyprtrack.vercel.app/windows) or use the [PowerShell command](https://gethyprtrack.vercel.app/docs/windows). The installer is unsigned. Open HyprTrack from Start and turn on **Settings → General → Record at login** when you’re ready. For app downloads and uploads, open **Dataflow → Enable per-app usage** and approve the network helper for this recorder session. Without approval you’ll still see adapter totals.
+[Download the Windows installer (.exe)](https://gethyprtrack.vercel.app/windows) or use the [PowerShell command](https://gethyprtrack.vercel.app/docs/windows). The installer is unsigned. Choose **Yes** to record at sign-in, or enable it later in **Settings → General → Record at login**. For app downloads and uploads, open **Dataflow → Enable per-app usage** and approve the network helper for this recorder session. Without approval you’ll still see adapter totals.
 
 [Android app](android/) · [Website](https://gethyprtrack.vercel.app) · [Setup and permissions](https://gethyprtrack.vercel.app/docs/collector) · [Background usage](https://gethyprtrack.vercel.app/docs/performance) · [Release files](https://gethyprtrack.vercel.app/releases)

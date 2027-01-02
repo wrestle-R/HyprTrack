@@ -52,28 +52,30 @@ function overview(sources, comparison, reason) {
     return node
   }
   const total = comparison?.total
+  const partial = comparison && !comparison.hourly && comparison.points.length < sources[0].days.length
+  const coverage = partial ? comparison.points.length + (comparison.points.length === 1 ? ' shared day' : ' shared days') : ''
   const current = sources[0].days.at(-1).date === today()
-  const main = metric(current ? 'Time on either device so far' : 'Time on either device', total?.either)
-  if (total) main.append(el('small', 'Shared time counts once.'))
+  const main = total && metric(current ? 'Time on either device so far' : 'Time on either device', total?.either)
+  if (total) main.append(el('small', coverage || 'Shared time counts once.'))
   for (const [i, source] of sources.entries()) {
     const recorded = source.days.filter(d => d.available)
     const value = recorded.length ? sum(recorded, 'ms') : null
     const item = metric(devices[i] + ' total', value)
-    if (total) {
+    if (total && !partial) {
       const alone = el('small')
       const exclusive = el('span', time(value - total.shared))
       exclusive.append(' only')
       alone.append(marked(exclusive, colors[i * 2]))
       item.append(alone)
     }
-    if (recorded.length && recorded.length !== source.days.length) {
+    if (partial || (recorded.length && recorded.length !== source.days.length)) {
       item.append(el('small', recorded.length + ' of ' + source.days.length + ' days'))
     }
   }
-  const overlap = metric('Overlap', total?.shared)
+  const overlap = total && metric('Overlap', total?.shared)
   if (total) {
     const both = el('small')
-    both.append(marked('Both active', 'shared'))
+    both.append(marked(coverage || 'Both active', 'shared'))
     overlap.append(both)
   }
   block.append(totals)
@@ -240,7 +242,9 @@ export function renderCombined({phone, desktop, comparison, reason}, selection, 
   if (integrated && comparison) {
     summary.querySelector('.metric').prepend(dial(comparison.total))
     summary.querySelector('.metric span').textContent = 'Combined screen time'
-    summary.querySelector('.metric small').textContent = 'Overlap counts once'
+    if (comparison.hourly || comparison.points.length === phone.days.length) {
+      summary.querySelector('.metric small').textContent = 'Overlap counts once'
+    }
   }
   fragment.append(summary)
   if (comparison) fragment.append(activity(comparison, selection))

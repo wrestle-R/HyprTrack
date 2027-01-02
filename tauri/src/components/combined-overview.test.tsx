@@ -164,17 +164,18 @@ it("keeps two identically named phones separate when selecting Combined", async 
   expect(screen.queryByText("Overlap")).toBeNull()
 })
 
-it("withholds union and overlap when the phone lacks a day of history", async () => {
+it("shows verified overlap on common dates and keeps full device totals", async () => {
   const { data } = mockConnect()
   data.missingDay = true
   render(overview())
   await selectCombined()
-  expect(await screen.findByText(/Screen time history is missing/)).toBeVisible()
-  expect(screen.getByText(/Time on either device/).parentElement).toHaveTextContent("Unavailable")
-  expect(screen.getByText("Overlap").parentElement).toHaveTextContent("Unavailable")
+  await screen.findByText("Combined screen time")
+  expect(screen.getByText("Combined screen time").parentElement).toHaveTextContent("1 h 30 min")
+  expect(screen.getByText("Overlap").parentElement).toHaveTextContent("15 min")
+  expect(screen.getAllByText("6 shared days")).toHaveLength(2)
   expect(screen.getByText("Phone total").parentElement).toHaveTextContent("6 of 7 days")
   expect(screen.getByText("Desktop total").parentElement).toHaveTextContent("1 h 10 min")
-  expect(screen.queryByRole("img", { name: /Phone only/ })).toBeNull()
+  expect(screen.getByRole("img", { name: /Phone only/ })).toBeInTheDocument()
 })
 
 it("requests the selected calendar range for both devices and shows updated activity on refresh", async () => {

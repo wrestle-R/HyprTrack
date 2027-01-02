@@ -56,7 +56,7 @@ async function read(api, phone, desktop, {
     const {kind, cursor, tag, ...range} = JSON.parse(request)
     assert.equal(peer, id)
     assert.equal(passedSignal, signal)
-    assert.deepEqual(range, {v: 1, from, through, zone: api.zone})
+    assert.deepEqual(range, {v: 1, from: kind === 'intervals' && !desktop.days[0].available ? date : from, through, zone: api.zone})
     const android = op === 'query'
     const source = android ? phone : desktop
     assert.ok(android || (op === 'localReport' && desktop))
@@ -226,6 +226,7 @@ test('partial history keeps traffic and app labels separate across devices and p
       reading('2024-02-28', minute, {apps: {reader: minute}, pickups: 2, unlocks: 1}),
       reading(date, 2 * minute, {apps: {maps: 2 * minute}, pickups: 1, unlocks: 0})
     ],
+    intervals: [[midnight, midnight + 2 * minute]],
     labels: [{reader: 'Reader'}, {maps: 'Maps'}]
   }
   const desktop = {
@@ -234,16 +235,19 @@ test('partial history keeps traffic and app labels separate across devices and p
         traffic: {sync: [800, 40]}}),
       reading(date, minute, {apps: {reader: minute}})
     ],
+    intervals: [[midnight, midnight + minute]],
     labels: [{sync: 'Sync'}, {reader: 'Desktop reader'}]
   }
   const result = await read(api, phone, desktop, {pageSize: 1})
-  assert.match(result.reason, /missing/)
-  assert.ok(!result.comparison)
+  assert.equal(result.reason, '')
+  assert.equal(result.comparison.points.length, 1)
+  assert.equal(result.comparison.hourly, false)
+  assert.deepEqual(result.comparison.total, {phone: 2 * minute, desktop: minute, shared: minute, either: 2 * minute})
   assert.deepEqual(result.phone.days, phone.days)
   assert.deepEqual(result.desktop.days, desktop.days)
   assert.deepEqual([...result.phone.labels], [['reader', 'Reader'], ['maps', 'Maps']])
   assert.deepEqual([...result.desktop.labels], [['sync', 'Sync'], ['reader', 'Desktop reader']])
-  assert.ok(result.calls.every(c => c.kind === 'summary'))
+  assert.equal(result.calls.filter(c => c.kind === 'intervals').length, 2)
   const alone = await read(api, phone, null, {pageSize: 1})
   assert.deepEqual(alone.phone, result.phone)
   assert.deepEqual(alone.calls.map(c => c.op), ['query', 'query'])
