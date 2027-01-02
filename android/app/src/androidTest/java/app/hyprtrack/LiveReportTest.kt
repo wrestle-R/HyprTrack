@@ -215,6 +215,45 @@ class LiveReportTest {
         assertEquals(68 * MINUTE, bad.overlap?.desktop)
     }
 
+    @Test fun liveCheckpointRechecksOnlyTodayAndRejectsOlderGaps() = runBlocking {
+        val today = LocalDate.now(utc)
+        val yesterday = today.minusDays(1)
+        val phone = listOf(yesterday, today).map {
+            val start = it.start(utc)
+            Day(it, zoneId = utc.id).withSessions(listOf(AppSession("study", start, start + MINUTE)))
+        }
+        fun row(date: LocalDate, ms: Long) = JSONObject().put("date", date.toString())
+            .put("ms", ms).put("hours", JSONArray(List(24) { if (it == 0) ms else 0L }))
+            .put("apps", JSONObject().put("read", ms)).put("longest", ms)
+            .put("detail", true).put("traffic", JSONObject()).put("network", false)
+        for (gap in listOf(false, true)) {
+            val calls = mutableListOf<String>()
+            val report = loadPeer(yesterday, today, phone, mutableMapOf(), utc) { q ->
+                val first = LocalDate.parse(q.getString("from"))
+                val kind = q.getString("kind")
+                calls.add(kind)
+                val reply = JSONObject().put("v", 1).put("now", System.currentTimeMillis())
+                    .put("more", false).put("zone", utc.id)
+                when (kind) {
+                    "summary" -> reply.put("days", JSONArray().put(row(yesterday, MINUTE)).put(row(today, MINUTE)))
+                    "day" -> {
+                        assertEquals(today, first)
+                        reply.put("days", JSONArray().put(row(today, 2 * MINUTE)))
+                    }
+                    else -> {
+                        val spans = JSONArray()
+                        if (first == yesterday && !gap) spans.put(JSONArray().put(first.start(utc)).put(first.start(utc) + MINUTE))
+                        spans.put(JSONArray().put(today.start(utc)).put(today.start(utc) + 2 * MINUTE))
+                        reply.put("detail", true).put("next", spans.length()).put("intervals", spans)
+                    }
+                }
+            }
+            assertEquals(listOf("summary", "intervals", "day", "intervals"), calls)
+            if (gap) assertNull(report.overlap?.combined)
+            else assertEquals(Overlap(2 * MINUTE, 3 * MINUTE, 2 * MINUTE, 3 * MINUTE), report.overlap)
+        }
+    }
+
     @Test fun incompletePagesAndClockDriftKeepOnlyDeviceTotals() {
         val zone = ZoneId.of("UTC")
         val date = LocalDate.of(2026, 1, 3)

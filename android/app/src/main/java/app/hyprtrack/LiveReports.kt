@@ -135,10 +135,12 @@ internal suspend fun loadPeer(
     }
     if (phone == null) return LiveReport(rows, labels, null)
     val local = phone.associateBy { it.date }
-    val merged = rows.map { mergeDesktopDay(it, local[it.date], includeSessions = false) }
-    val pTotal = phone.sumOf { it.total }
-    val dTotal = rows.sumOf { it.total }
-    val unknown = LiveReport(merged, labels, Overlap(pTotal, dTotal, null, null), rows, phone = phone)
+    // Build the device totals only after any live-day recheck has finished.
+    val unknown by lazy {
+        val merged = rows.map { mergeDesktopDay(it, local[it.date], includeSessions = false) }
+        LiveReport(merged, labels, Overlap(phone.sumOf { it.total }, rows.sumOf { it.total }, null, null),
+            rows, phone = phone)
+    }
     if (!reliableClock || phone.any { ZoneId.of(it.zoneId).rules != zone.rules }) return unknown
     val common = rows.filter { it.detailed && local[it.date]?.sessions != null }
     val partial = common.size != count
@@ -155,43 +157,72 @@ internal suspend fun loadPeer(
     val batches = if (!partial) List(windows) { window ->
         rows.subList(window * count / windows, (window + 1) * count / windows)
     } else common.withIndex().groupBy({ it.value.date.toEpochDay() - it.index }, { it.value }).values
-    for (batch in batches) {
-        val first = batch.first().date
-        val last = batch.last().date
+    suspend fun intervals(first: LocalDate, last: LocalDate): List<Span>? {
         val start = first.start(zone)
         val end = last.plusDays(1).start(zone)
         val desktop = mutableListOf<Span>()
         do {
-            if (++requests > 128) return unknown
+            if (++requests > 128) return null
             val page = fetch("intervals", desktop.size, first, last)
-            if (!reliableClock || !page.getBoolean("detail")) return unknown
+            if (!reliableClock || !page.getBoolean("detail")) return null
             val part = page.getJSONArray("intervals")
-            if (part.length() > minOf(1024, remaining)) return unknown
+            if (part.length() > minOf(1024, remaining)) return null
             remaining -= part.length()
             val more = page.getBoolean("more")
-            if (more && part.length() == 0) return unknown
-            if (page.optInt("next", -1) != desktop.size + part.length()) return unknown
+            if (more && part.length() == 0) return null
+            if (page.optInt("next", -1) != desktop.size + part.length()) return null
             repeat(part.length()) {
                 val pair = part.getJSONArray(it)
-                if (pair.length() != 2) return unknown
+                if (pair.length() != 2) return null
                 val a = pair.getLong(0)
                 val b = pair.getLong(1)
-                if (a < start || b <= a || b > end) return unknown
+                if (a < start || b <= a || b > end) return null
                 desktop += Span(a, b)
             }
             if (!more) break
         } while (true)
+        return desktop
+    }
+    for (batch in batches) {
+        val first = batch.first().date
+        val last = batch.last().date
+        val desktop = intervals(first, last) ?: return unknown
         val days = batch.map { local[it.date] ?: return unknown }
         val phoneSpans = days.flatMap { day -> day.sessions.orEmpty().map { Span(it.start, it.end) } }
-        val verified = combinedSeries(days, batch, phoneSpans, desktop, zone, first, last) ?: return unknown
-        series.addAll(verified)
+        val verified = combinedSeries(days, batch, phoneSpans, desktop, zone, first, last)
+        if (verified != null) {
+            series.addAll(verified)
+            continue
+        }
+        // A recorder checkpoint can land between the summary and the final
+        // interval page. Re-read just today once and verify the entire batch.
+        if (wrapped || count > 31 || last != through || last != LocalDate.now(zone)) return unknown
+        val fresh = fetch("day", 0, last, last)
+        val updated = fresh.getJSONArray("days")
+        if (!reliableClock || fresh.getString("zone") != zone.id || fresh.getBoolean("more") ||
+            updated.length() != 1 || fresh.optInt("next", 1) != 1) return unknown
+        val today = updated.getJSONObject(0).desktopDay(last, zone, false)
+        if (!today.detailed) return unknown
+        val spans = intervals(last, last) ?: return unknown
+        val cutoff = last.start(zone)
+        val prior = desktop.filter { it.start < cutoff }.map { Span(it.start, minOf(it.end, cutoff)) }
+        val checked = combinedSeries(days, batch.dropLast(1) + today, phoneSpans, prior + spans,
+            zone, first, last) ?: return unknown
+        rows[rows.lastIndex] = today
+        for (app in today.apps.keys + today.traffic.keys) {
+            val raw = app.removePrefix("desktop:")
+            labels[app] = desktopLabel(raw, fresh.optJSONObject("labels"))
+        }
+        series.addAll(checked)
     }
     val together = series.sumOf { requireNotNull(it.simultaneous) }
     if (partial) {
         val split = DeviceSplit(series.sumOf { it.phone } - together, together, series.sumOf { it.desktop } - together)
         return unknown.copy(matched = MatchedDays(common.size, split))
     }
-    return LiveReport(merged, labels, Overlap(pTotal, dTotal, together, pTotal + dTotal - together), rows, series, phone)
+    val totals = requireNotNull(unknown.overlap)
+    return unknown.copy(overlap = totals.copy(simultaneous = together,
+        combined = totals.phone + totals.desktop - together), series = series)
 }
 
 // Keep only completed, read-only reports. Never cache an
