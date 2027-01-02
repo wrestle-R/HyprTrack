@@ -34,6 +34,11 @@ const result = await build({
   plugins: [{
     name: "demo-platform",
     setup(ctx) {
+      // Desktop reports use IST. Only the web simulation follows the viewer's clock.
+      ctx.onLoad({ filter: /[\\/]tauri[\\/]src[\\/]lib[\\/]format\.ts$/ }, async ({ path }) => ({
+        contents: (await readFile(path, "utf8")).replaceAll('timeZone: "Asia/Kolkata",', ""),
+        loader: "ts",
+      }));
       // Only the app version and public changelog should supply local JSON.
       // Refuse accidental imports of exported reports or collector files.
       const metadata = new Set(["../tauri/package.json", "../tauri/src/lib/releases.json"]

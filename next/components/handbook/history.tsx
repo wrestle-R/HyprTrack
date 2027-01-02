@@ -118,7 +118,7 @@ export function Privacy() {
       </Command>
     </Section>
     <Section number="05" title="About this website" id="website">
-      <p>This Next.js site runs on Vercel. It has no connection to your desktop app or activity database. The screenshots, day dial and <a href="/demo">interactive demo</a> use fictional data. The demo follows a fictional game studio. Six seconds play one minute of its day. Pause it or jump to the next app. Reloading resets the demo. It can’t pair with your devices.</p>
+      <p>This Next.js site runs on Vercel. It has no connection to your desktop app or activity database. The screenshots, day dial and <a href="/demo">interactive demo</a> use fictional data. The demo follows a fictional game studio. Its clock follows your local time. Jump to the next app to preview a later session, then choose Go live to return to the current minute. Reloading resets the demo. It can’t pair with your devices.</p>
       <p>The website saves only your appearance choice in this browser's local storage. It has no analytics or third-party tracking scripts. Vercel handles normal web requests and hosting logs.</p>
       <p>The desktop app and website are <a href={REPO}>open source</a> under the MIT license.</p>
     </Section>

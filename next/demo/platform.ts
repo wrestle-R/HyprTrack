@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { demoReport, frameAt, openingMinute } from "./reports";
+import { demoReport, studioAt, localDay } from "./reports";
 import { version } from "../../tauri/package.json";
 
 export const isWindows = false;
@@ -11,13 +11,18 @@ export const CombinedOverview = ({ children }: { children: ReactNode }) => child
 
 let history = "summarize";
 let notifications = false;
-let frame = frameAt(openingMinute);
+let studio = studioAt(new Date());
+export let frame = studio.frameAt(studio.openingMinute);
 const refresh = new Set<() => void>();
 
-export function showMinute(minute: number) {
-  frame = frameAt(minute);
+export function showMinute(date: Date, preview?: number) {
+  const minute = preview ?? date.getHours() * 60 + date.getMinutes();
+  if (preview === undefined && (studio.demoDate !== localDay(date) || minute < studio.openingMinute)) {
+    studio = studioAt(date);
+  }
+  if (frame.now === minute && frame.today.day === studio.demoDate) return;
+  frame = studio.frameAt(minute);
   refresh.forEach(update => update());
-  return frame;
 }
 
 export async function listen(event: string, update: () => void) {

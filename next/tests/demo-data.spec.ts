@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { demoDate, demoReport, frameAt, openingMinute } from "../demo/reports";
+import { demoReport, studioAt } from "../demo/reports";
 import type { ActivityData, ApplicationsData, InsightsData, OverviewData } from "../../tauri/src/lib/types";
 import type { NetworkData, NetworkSummaryData } from "../../tauri/src/lib/network";
 import type { YearData } from "../../tauri/src/lib/wrapped";
+
+const { demoDate, frameAt, openingMinute } = studioAt(new Date(2026, 11, 31, 16, 18));
 
 type Reports = {
   get_activity: ActivityData;
@@ -15,7 +17,7 @@ type Reports = {
 };
 
 function report<K extends keyof Reports>(command: K, args: Record<string, unknown> = {}) {
-  return demoReport(command, args) as Reports[K];
+  return demoReport(command, args, frameAt(openingMinute)) as Reports[K];
 }
 
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
@@ -26,7 +28,7 @@ for (const range of ["today", "7d", "30d"]) {
     const insights = report("get_insights", { range, focusThresholdMinutes: 25 });
     const { sessions, pagination } = report("get_activity", { range, pageSize: 2000 });
     const { items } = report("get_applications", { range });
-    expect(overview.range.end).toBe("2026-12-31T16:18:00+05:30");
+    expect(Date.parse(overview.range.end)).toBe(new Date(2026, 11, 31, 16, 18).getTime());
     expect(overview.timeline).toHaveLength(range === "today" ? 17 : parseInt(range));
     expect(sessions).toHaveLength(pagination.totalItems);
     expect(sessions.every((s, i) =>
@@ -66,7 +68,7 @@ test("a focused session spans hours without losing focus at the boundary", () =>
   const focused = sessions.filter(s => s.durationMinutes >= 60);
   expect(focused.some(s => s.startAt.slice(0, 13) !== s.endAt.slice(0, 13))).toBe(true);
   for (const point of dailyTrend) {
-    const start = Date.parse(`${point.bucket}:00:00+05:30`);
+    const start = Date.parse(`${point.bucket}:00:00`);
     const expected = sum(focused.map(s => Math.max(0,
       Math.min(Date.parse(s.endAt), start + 3600000) - Math.max(Date.parse(s.startAt), start)) / 60000));
     expect(point.focusedMinutes).toBe(expected);
@@ -144,7 +146,7 @@ test("network totals agree across charts, apps, Overview and Wrapped", () => {
   }
 });
 
-test("Wrapped uses IST dates and seconds from the same deterministic year", () => {
+test("Wrapped uses local dates and seconds from the same deterministic year", () => {
   expect(demoDate).toBe("2026-12-31");
   const year = report("get_wrapped");
   expect(year.year).toBe(2026);
@@ -159,7 +161,7 @@ test("Wrapped uses IST dates and seconds from the same deterministic year", () =
   expect(report("get_wrapped")).toEqual(year);
 });
 
-test("the studio clock advances across breaks without creating activity or future sessions", () => {
+test("the studio clock advances in real time without creating activity or future sessions", () => {
   let previous = 0;
   for (let minute = openingMinute; minute < 1440; minute++) {
     const frame = frameAt(minute);
@@ -171,7 +173,7 @@ test("the studio clock advances across breaks without creating activity or futur
     expect(overview.latestSampleAt).toBe(latest.endAt);
     expect(overview.trackedMinutes).toBe(sum(overview.timeline.map(p => p.minutes)));
     expect(flow.observedSeconds).toBe(overview.trackedMinutes * 60);
-    if (previous) expect(overview.trackedMinutes - previous).toBe(frame.app === "On a break" ? 0 : 1);
+    if (previous) expect(overview.trackedMinutes - previous).toBe(1);
     previous = overview.trackedMinutes;
   }
   const last = frameAt(1440);

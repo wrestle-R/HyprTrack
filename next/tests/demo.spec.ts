@@ -1,6 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
+test.use({ timezoneId: "Asia/Kolkata" });
+test.beforeEach(async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-12-31T16:18:00+05:30") });
+});
+
 async function screenshot(page: Page, name: string) {
   if (process.env.HYPRTRACK_RENDER_DIR) {
     await page.screenshot({ path: process.env.HYPRTRACK_RENDER_DIR + "/" + name + page.viewportSize()?.width + ".png", scale: "css", animations: "disabled" });
@@ -195,7 +200,6 @@ test("Wrapped can export both sample layouts without a desktop app", async ({ pa
 });
 
 test("the studio runs offline, pauses, advances to another app and resets", async ({page}) => {
-  await page.clock.install();
   await page.goto("/demo");
   const time = page.locator(".simulation time");
   const metrics = page.locator(".overview-metrics");
@@ -203,8 +207,8 @@ test("the studio runs offline, pauses, advances to another app and resets", asyn
   await expect(page.locator(".current-app")).toHaveText("Godot");
   await expect(page.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute("content", /connect-src 'none'/);
   await page.context().setOffline(true);
-  await page.clock.fastForward(6000);
-  await expect(time).toHaveText("16:19");
+  await page.clock.fastForward(60000);
+  await expect(time).toHaveText(/^16:19:/);
   await expect(metrics).toContainText("6h 22m");
   await page.getByRole("button", {name:"Pause simulation"}).click();
   await page.clock.fastForward(12000);
@@ -213,11 +217,32 @@ test("the studio runs offline, pauses, advances to another app and resets", asyn
   await expect(time).toHaveText("16:23");
   await expect(page.locator(".current-app")).toHaveText("Discord");
   await expect(metrics).toContainText("6h 26m");
-  await page.getByRole("button", {name:"Resume simulation"}).click();
-  await page.clock.fastForward(6000);
-  await expect(metrics).toContainText("6h 27m");
+  await page.getByRole("button", {name:"Go live simulation"}).click();
+  await page.clock.fastForward(60000);
+  await expect(metrics).toContainText("6h 23m");
   await page.context().setOffline(false);
   await page.getByRole("link", {name:"Reset demo"}).click();
-  await expect(time).toHaveText("16:18");
-  await expect(metrics).toContainText("6h 21m");
+  await expect(time).toHaveText(/^16:20:/);
+  await expect(metrics).toContainText("6h 23m");
+});
+
+test.describe("local time outside India", () => {
+  test.use({ timezoneId: "America/Los_Angeles" });
+  test("Latest activity rolls over at local midnight and catches up after pause", async ({page}) => {
+    await page.clock.setSystemTime(new Date("2028-03-01T07:59:20Z"));
+    await page.goto("/demo");
+    const latest = page.locator(".hero-meta strong");
+    await expect(latest).toHaveText(/29 Feb 2028, 11:59 pm/i);
+    await page.clock.fastForward(45000);
+    // No completed minutes yet. Yesterday's total must disappear.
+    await expect(page.getByRole("heading", { name: "No activity yet" })).toBeVisible();
+    await page.clock.fastForward(60000);
+    await expect(latest).toHaveText(/1 Mar 2028, 12:01 am/i);
+    await page.getByRole("button", {name:"Pause simulation"}).click();
+    await page.clock.fastForward(120000);
+    await expect(latest).toHaveText(/12:01 am/i);
+    await page.getByRole("button", {name:"Go live simulation"}).click();
+    await expect(latest).toHaveText(/1 Mar 2028, 12:03 am/i);
+    await expect(page.locator(".overview-metrics")).toContainText("3m");
+  });
 });

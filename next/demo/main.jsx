@@ -1,5 +1,5 @@
-import { closingMinute, openingMinute, frameAt } from "./reports";
-import { showMinute } from "./platform";
+import { closingMinute } from "./reports";
+import { frame, showMinute } from "./platform";
 
 import { createRoot } from "react-dom/client";
 import "@fontsource/bricolage-grotesque/latin-500.css";
@@ -24,41 +24,36 @@ createRoot(document.getElementById("root")).render(<App />);
 const strip = document.querySelector(".simulation");
 const playback = document.querySelector("#playback");
 const next = document.querySelector("#next-app");
-let current = frameAt(openingMinute);
+const clock = strip.querySelector("time");
 let paused = false;
 let timer;
 
 function renderClock() {
-  const finished = current.now === closingMinute;
-  const label = finished ? "Replay" : paused ? "Resume" : "Pause";
-  strip.toggleAttribute("data-paused", paused || finished);
-  strip.querySelector("time").dateTime = current.end;
-  strip.querySelector("time").textContent = current.time;
-  strip.querySelector(".current-app").textContent = current.app;
+  clearTimeout(timer);
+  const date = new Date();
+  if (!paused) {
+    showMinute(date);
+    if (!document.hidden) timer = setTimeout(renderClock, 1000 - date.getMilliseconds());
+  }
+  clock.textContent = paused ? frame.time : frame.time + ":" + String(date.getSeconds()).padStart(2, "0");
+  if (clock.dateTime === frame.end && strip.hasAttribute("data-paused") === paused) return;
+  const label = paused ? "Go live" : "Pause";
+  strip.toggleAttribute("data-paused", paused);
+  clock.dateTime = frame.end;
+  strip.querySelector(".current-app").textContent = frame.app;
   playback.textContent = label;
   playback.setAttribute("aria-label", label + " simulation");
-  next.disabled = finished;
-  next.textContent = current.next === closingMinute ? "End day" : "Next app";
-  clearTimeout(timer);
-  if (!finished && !paused && !document.hidden) {
-    timer = setTimeout(() => advance(current.now + 1), 6000);
-  }
+  next.disabled = frame.now === closingMinute;
 }
 
-function advance(minute) {
-  current = showMinute(minute);
+next.onclick = () => {
+  paused = true;
+  showMinute(new Date(), frame.next);
   renderClock();
-}
-
-next.onclick = () => advance(current.next);
+};
 playback.onclick = () => {
-  if (current.now === closingMinute) {
-    paused = false;
-    advance(openingMinute);
-  } else {
-    paused = !paused;
-    renderClock();
-  }
+  paused = !paused;
+  renderClock();
 };
 document.addEventListener("visibilitychange", renderClock);
 renderClock();
