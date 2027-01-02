@@ -429,7 +429,11 @@ class LiveReportTest {
             rpc(operation("disconnect","*"))
             ui.waitUntil(15000) { ui.onAllNodesWithText("Offline ·", substring = true).fetchSemanticsNodes().isNotEmpty() }
             combined.assertIsSelected()
-            ui.onNodeWithTag("combined-chart").assertExists()
+            // A compact viewport can recycle the chart while the status row changes.
+            list.performScrollToIndex(0)
+            ui.onNodeWithTag("combined-total").assertTextEquals(duration(local.total + 3 * MINUTE))
+            list.performScrollToNode(hasTestTag("combined-chart"))
+            ui.onNodeWithTag("combined-chart").assertIsDisplayed()
             // Remote loss is indistinguishable from going out of range.
             // Removing the pairing on this device must evict its snapshot.
             runBlocking { check(Connect.change(operation("revoke","*"))) }

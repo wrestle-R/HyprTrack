@@ -205,15 +205,16 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
         // Keep the user's text size and move the icons beside their labels
         // when four columns would split a word.
         val dock = RoundedCornerShape(28.dp)
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
-            .clip(dock).background(sheet).border(1.dp, divider, dock).padding(5.dp).selectableGroup()) {
-            if (maxWidth < 55.dp * tabs.size * scale) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp).selectableGroup()) {
+            if (maxWidth < 55.dp * tabs.size * scale + 30.dp) {
+                // Give the two-column layout the entire width at large type.
                 Column {
                     for (pair in tabPairs) Row(Modifier.fillMaxWidth()) {
                         for (tab in pair) DashboardTab(tab, selected == tab, select, Modifier.weight(1f), beside = true)
                     }
                 }
-            } else Row(Modifier.fillMaxWidth()) {
+            } else Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+                .clip(dock).background(sheet).border(1.dp, divider, dock).padding(5.dp)) {
                 for (tab in tabs) DashboardTab(tab, selected == tab, select, Modifier.weight(1f))
             }
         }

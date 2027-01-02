@@ -290,7 +290,7 @@ private val sections = linkedMapOf(
             .then(if (keyboard && focused) Modifier.border(2.dp, accent, shape) else Modifier), action = open)
     // Clickable brings the focus target into view without a second scroll.
     LaunchedEffect(restore) {
-        if (keyboard && restore) {
+        if (restore) {
             withFrameNanos { }
             requester.requestFocus()
         }
