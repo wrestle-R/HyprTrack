@@ -214,7 +214,7 @@ async function test() {
     await retry((reply, op, kind) => {
       if (op === 'localReport' && kind === 'day') Object.assign(reply.days[0], {ms:0, detail:false, network:false, available:false})
     })
-    await totals(['Unavailable', day[1], 'Unavailable', 'Unavailable'])
+    await totals([day[1], 'Unavailable'])
     assert.equal(await page.locator('.network-total strong').textContent(), '115 MB')
     assert.match(await page.locator('.network').textContent(), /Partial coverage/)
     assert.ok(!reports.some(r => r.kind === 'intervals'))
@@ -223,7 +223,7 @@ async function test() {
     await retry((reply, op, kind) => {
       if (op === 'query' && kind === 'day') reply.days[0].detail = false
     })
-    const unknown = ['Unavailable', day[1], day[2], 'Unavailable']
+    const unknown = [day[1], day[2]]
     await totals(unknown)
     assert.ok(!reports.some(r => r.kind === 'intervals'))
     stage = 'missing intervals'
@@ -315,10 +315,11 @@ async function test() {
     })
     reports.length = 0
     await page.locator('#range').selectOption('7')
-    await totals(['Unavailable', '19 h 20 min', '43 h 10 min', 'Unavailable'])
+    await totals(['51 h 10 min', '19 h 20 min', '43 h 10 min', '5 h 30 min'])
+    assert.match(await page.locator('.metric').first().textContent(), /6 shared days/)
     assert.match(await page.locator('.metric').nth(1).textContent(), /6 of 7 days/)
     assert.match(await page.locator('.network').textContent(), /6 of 7 days/)
-    assert.ok(!reports.some(r => r.kind === 'intervals'))
+    assert.ok(reports.some(r => r.kind === 'intervals'))
     stage = 'partial phone coverage'
     await click('Phone')
     await page.locator('.plot').waitFor()
@@ -335,7 +336,7 @@ async function test() {
         reply.days[1].ms -= 60000
       }
     })
-    await totals(['Unavailable', '22 h 45 min', '43 h 10 min', 'Unavailable'])
+    await totals(['22 h 45 min', '43 h 10 min'])
     assert.match(await page.locator('.explanation').textContent(), /daily totals/)
     alter = undefined
     stage = 'device controls'
