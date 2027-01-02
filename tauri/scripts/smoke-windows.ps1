@@ -98,7 +98,7 @@ function Test-ForeignConnect {
         if ((Test-Path $connect) -or $service.HasExited -or (Get-ConnectCommand) -ne $otherCommand) {
             throw 'Uninstall interfered with another installation or left the bundled file'
         }
-        Invoke-Checked $installerPath @('/S', '/RECORDATLOGIN')
+        Invoke-Checked $installerPath @('/S', '/HYPRTRACKLOGIN')
         Invoke-Recorder status
         if (!(Get-RunCommand)) { throw 'Installer did not register the recorder' }
         if ($service.HasExited -or (Get-ConnectProcess) -or (Get-ConnectCommand) -ne $otherCommand) {

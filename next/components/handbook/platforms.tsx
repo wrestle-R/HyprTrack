@@ -78,7 +78,7 @@ export function Windows() {
       </Command>
     </Section>
     <Section number="02" title="Start recording" id="login">
-      <p>Choose Yes when the installer asks about recording at sign-in. Silent installs need <code>/RECORDATLOGIN</code>. You can also choose Start recording at login in Settings → General → Record at login. Recording starts now and at each sign-in, even after a restart.</p>
+      <p>Choose Yes when the installer asks about recording at sign-in. Silent installs need <code>/HYPRTRACKLOGIN</code>. You can also choose Start recording at login in Settings → General → Record at login. Recording starts now and at each sign-in, even after a restart.</p>
       <p>If Windows disabled startup, check Settings → Apps → Startup for HyprTrack Recorder. The recorder saves app names and foreground window titles on this PC. Screen time pauses when you lock or disconnect.</p>
       <p>Open Settings → Devices to <Link href="/docs/connect">pair an Android phone</Link>. While your PC is awake, a paired phone can read reports even if you lock Windows.</p>
       <p>Closing the dashboard leaves it in the tray when available. Quit dashboard exits the viewer. The recorder keeps running until you stop it.</p>

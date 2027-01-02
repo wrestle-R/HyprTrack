@@ -105,7 +105,7 @@ Var HyprTrackFresh
     !insertmacro HyprTrackRecorderCommand resume
   ${ElseIf} $HyprTrackFresh = 1
     ClearErrors
-    ${GetOptions} $CMDLINE "/RECORDATLOGIN" $0
+    ${GetOptions} $CMDLINE "/HYPRTRACKLOGIN" $0
     ${If} ${Errors}
       ClearErrors
       IfSilent hyprtrack_skip_recording
