@@ -1,16 +1,16 @@
 # Android builds and updates
 
-HyprTrack for Android 1.3.0 uses version code 4 and package ID `app.hyprtrack`. One APK covers ARM64, ARMv7 and x86-64 on Android 10 or newer. The app targets API 36. [Android](../) and [desktop](../../README.md) have separate releases in this repository. Both include [HyprTrack Connect](../../connect/OPERATIONS.md).
+HyprTrack for Android 1.3.1 uses version code 5 and package ID `app.hyprtrack`. One APK covers ARM64, ARMv7 and x86-64 on Android 10 or newer. The app targets API 36. [Android](../) and [desktop](../../README.md) have separate releases in this repository. Both include [HyprTrack Connect](../../connect/OPERATIONS.md).
 
 ## Check the download
 
-Download the [APK](https://gethyprtrack.vercel.app/android) and its [SHA-256 checksum](https://gethyprtrack.vercel.app/androidsum) from the same release. For [android-v1.3.0](https://github.com/wrestle-R/HyprTrack/releases/tag/android-v1.3.0), put both files in one folder and run this there on Linux.
+Download the [APK](https://gethyprtrack.vercel.app/android) and its [SHA-256 checksum](https://gethyprtrack.vercel.app/androidsum) from the same release. For [android-v1.3.1](https://github.com/wrestle-R/HyprTrack/releases/tag/android-v1.3.1), put both files in one folder and run this there on Linux.
 
 ```sh
-sha256sum -c HyprTrack-1.3.0.apk.sha256
+sha256sum -c HyprTrack-1.3.1.apk.sha256
 ```
 
-Look for `HyprTrack-1.3.0.apk: OK`. On a Mac use `shasum -a 256 HyprTrack-1.3.0.apk` or on Windows use `Get-FileHash .\HyprTrack-1.3.0.apk -Algorithm SHA256` in PowerShell. Compare the full digest with the one in the checksum file. Stop if they differ.
+Look for `HyprTrack-1.3.1.apk: OK`. On a Mac use `shasum -a 256 HyprTrack-1.3.1.apk` or on Windows use `Get-FileHash .\HyprTrack-1.3.1.apk -Algorithm SHA256` in PowerShell. Compare the full digest with the one in the checksum file. Stop if they differ.
 
 Open the APK and follow the [Android setup guide](https://gethyprtrack.vercel.app/docs/android). If Android asks to install from this source, you can turn that permission off again after setup.
 
@@ -18,7 +18,7 @@ Open the APK and follow the [Android setup guide](https://gethyprtrack.vercel.ap
 
 Check **Settings → About and updates** for the installed version and build number. Before updating, use **Settings → Data export and import → Export history** and keep the readable JSON somewhere private.
 
-Open the new APK over the existing installation. Version 1.3.0 has a higher code than 1.0.0, 1.1.0 and 1.2.0. Android checks the signing identity when you upgrade. If installation fails, check the version and signer before retrying. **Uninstalling deletes the app's local data.** After the update, check your earlier days and **Settings → Permissions**.
+Open the new APK over the existing installation. Version 1.3.1 has a higher code than 1.0.0, 1.1.0, 1.2.0 and 1.3.0. Android checks the signing identity when you upgrade. If installation fails, check the version and signer before retrying. **Uninstalling deletes the app's local data.** After the update, check your earlier days and **Settings → Permissions**.
 
 ## Build in Actions
 
@@ -48,10 +48,10 @@ From `android/` at that revision, set `ANDROID_HOME` to the SDK location. Pass p
 ```sh
 ci/sign.sh /path/to/release/app-release-unsigned.apk /path/to/keystore alias /path/to/password-file
 cd artifacts
-sha256sum -c HyprTrack-1.3.0.apk.sha256
-"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs HyprTrack-1.3.0.apk
+sha256sum -c HyprTrack-1.3.1.apk.sha256
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs HyprTrack-1.3.1.apk
 ```
 
 The [signing script](../ci/sign.sh) checks the package, version, build number, debug flag and alignment. It signs locally, verifies the signature and writes a checksum. Keep the original keystore backed up privately. Compare the signing certificate with a trusted prior APK, then test the exact signed file for an in-place upgrade and permission recovery.
 
-The Android release under `android-v1.3.0` takes only `HyprTrack-1.3.0.apk` and `HyprTrack-1.3.0.apk.sha256`. Leave the signed Linux desktop release marked as latest for the updater. Signing the APK does not publish it.
+The Android release under `android-v1.3.1` takes only `HyprTrack-1.3.1.apk` and `HyprTrack-1.3.1.apk.sha256`. Leave the signed Linux desktop release marked as latest for the updater. Signing the APK does not publish it.
