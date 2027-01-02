@@ -1,5 +1,15 @@
 [
   {
+    "version": "2.7.0",
+    "date": "2027-01-02",
+    "title": "Follow both screens in one dashboard",
+    "highlights": [
+      "Keep the same phone or Combined view across Overview, Insights, Applications, Dataflow and Activity.",
+      "See the last report and its time if the phone drops offline. Snapshots stay in memory.",
+      "Pair with a QR or a one-time copy code. Local network can use your existing Tailscale connection."
+    ]
+  },
+  {
     "version": "2.6.2",
     "date": "2027-01-02",
     "title": "Keep your edits when switching pages",

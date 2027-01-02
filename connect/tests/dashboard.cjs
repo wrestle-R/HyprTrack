@@ -58,7 +58,7 @@ async function test() {
     assert.equal(await page.locator('[value=off]').isChecked(), true)
     assert.equal(await page.locator('#login').isChecked(), false)
     assert.deepEqual(await page.locator('#methods strong').allTextContents(),
-      ['Off', 'Local network only', 'Embedded Tailscale', 'Direct internet'])
+      ['Off', 'Local network', 'Direct internet'])
     await capture('setup')
     stage = 'login'
     await page.locator('#login').check()

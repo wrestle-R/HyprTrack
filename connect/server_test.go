@@ -328,8 +328,8 @@ func TestLivePairing(t *testing.T) {
 	local := func() string { return api(command{Op: "localReport", ID: peer, Request: day}) }
 	for _, decision := range []string{"reject", "accept"} {
 		var invitation struct {
-			Image   string
-			Expires int64
+			Image, Code string
+			Expires     int64
 		}
 		if json.Unmarshal([]byte(api(command{Op: "invite"})), &invitation) != nil || invitation.Expires <= time.Now().Unix() {
 			t.Fatal("bad invitation")
@@ -343,6 +343,9 @@ func TestLivePairing(t *testing.T) {
 		qr, err := scan.Output()
 		if err != nil {
 			t.Fatal("unreadable pairing image")
+		}
+		if invitation.Code != "HT1."+base64.RawURLEncoding.EncodeToString([]byte(strings.TrimSpace(string(qr)))) {
+			t.Fatal("copy code and QR disagree")
 		}
 		result := make(chan string, 1)
 		go func() {

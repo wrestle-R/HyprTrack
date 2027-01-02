@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 module.exports = async function deviceStates(browser, base) {
   const page = await browser.newPage({viewport: {width: 320, height: 740}, colorScheme: 'dark'})
   page.setDefaultTimeout(4000)
-  const phone = {id:'first', name:'Travel ' + 'Z'.repeat(54), route:'tailscale', online:true}
+  const phone = {id:'first', name:'Travel ' + 'Z'.repeat(54), route:'local', online:true}
   const other = {id:'second', name:'Other phone', route:'local', online:true}
   const status = {revision:1, name:'Studio', mode:'off', direct:false, mesh:false, devices:[], pending:[]}
   const commands = []
@@ -45,12 +45,10 @@ module.exports = async function deviceStates(browser, base) {
   try {
     await page.goto(base + '/#synthetic')
     await page.locator('#setup').waitFor()
-    for (const method of ['direct', 'tailscale']) assert.ok(await page.locator('[value=' + method + ']').isDisabled())
+    for (const method of ['direct']) assert.ok(await page.locator('[value=' + method + ']').isDisabled())
     assert.ok(await button('Pair a phone').isDisabled())
-    await update({mesh:true, mode:'tailscale', authURL:'https://login.tailscale.com/'})
-    await page.getByRole('link', {name:'Sign in to Tailscale'}).waitFor()
-    assert.ok(await button('Pair a phone').isDisabled())
-    await update({authURL:''})
+    assert.equal(await page.locator('[value=tailscale]').count(), 0)
+    await update({mode:'local'})
     await button('Pair a phone').click()
     await page.getByText(/code expired/).waitFor()
     assert.equal(await page.locator('#code').getAttribute('src'), null)
@@ -62,7 +60,7 @@ module.exports = async function deviceStates(browser, base) {
 
     await update({devices:[phone, other]})
     await first.waitFor()
-    assert.match(await first.textContent(), /Online · Embedded Tailscale/)
+    assert.match(await first.textContent(), /Online · Local network/)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
     await first.getByRole('button', {name:'Rename'}).click()
     await update({devices:[other, {...phone, latency:8}]})

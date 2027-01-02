@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { SharedPage } from "./shared-page"
 import { connectRequest } from "../lib/connect-request"
-import { fetchReport, today, type Pages, type ReportPayload } from "../../../connect/web/data.js"
+import { fetchReport, today, type Pages, type ReportResult, type ReportPayload } from "../../../connect/web/data.js"
 import { renderCombined } from "../../../connect/web/combined.js"
 import { loadingReport, renderPhone } from "../../../connect/web/report.js"
 import type { RangeKey } from "../lib/types"
@@ -18,7 +19,7 @@ function read<T>(payload: Payload, signal: AbortSignal) {
 
 // A long-lived status read wakes on a pairing change. An unconfigured or
 // disabled connection is quiet until a refresh or focus change.
-function useOnlinePhones(refresh: number) {
+function usePhones(refresh: number, cache: Cache, visible: boolean) {
   const [devices, setDevices] = useState<Phone[]>()
   const watch = useRef<AbortController | null>(null)
   const stop = useCallback(() => {
@@ -36,11 +37,16 @@ function useOnlinePhones(refresh: number) {
           const next = await read<Status>({ op: "status", revision }, session.signal)
           if (session.signal.aborted || document.hidden) return
           if (!["local", "tailscale", "direct"].includes(next.mode) || !next.revision) {
+            cache.clear()
             setDevices([])
             return
           }
           if (revision !== next.revision) {
-            const online = next.devices.filter(device => device.online && !device.paused && device.lastConnected > 0)
+            const paired = next.devices.filter(device => !device.paused && device.lastConnected > 0)
+            for (const [key, entry] of cache) {
+              if (!paired.some(p => p.id === entry.id)) cache.delete(key)
+            }
+            const online = paired.filter(p => p.online || Array.from(cache.values()).some(entry => entry.id === p.id))
             // The service returns a stable ID order. Names are display
             // labels only, and two phones can have the same factory name.
             const ambiguous = online.some((p, i) => p.name === "This desktop" || p.name === "Combined"
@@ -52,13 +58,13 @@ function useOnlinePhones(refresh: number) {
           revision = next.revision
         }
       } catch {
-        if (!session.signal.aborted) setDevices([])
+        if (!session.signal.aborted) setDevices(old => old?.map(p => ({...p, online:false})) ?? [])
       } finally {
         if (watch.current === session) watch.current = null
       }
     }
     void listen()
-  }, [])
+  }, [cache])
   useEffect(() => {
     function hide() {
       stop()
@@ -77,86 +83,113 @@ function useOnlinePhones(refresh: number) {
       document.removeEventListener("visibilitychange", resume)
     }
   }, [check, stop])
-  useEffect(() => { check() }, [refresh, check])
+  useEffect(() => { check() }, [refresh, check, visible])
   return devices
 }
 
-type LiveProps = { id: string; range: RangeKey; through: string; refresh: number; both: boolean }
+type Saved = { id: string; data: ReportResult; at: number; connection: number }
+type Cache = Map<string, Saved>
+type LiveProps = { phone: Phone; range: RangeKey; through: string; refresh: number; both: boolean
+  page: string; cache: Cache; cacheKey: string }
 
-function LiveReport({ id, range, through, refresh, both }: LiveProps) {
+function LiveReport({ phone, range, through, refresh, both, page, cache, cacheKey }: LiveProps) {
+  const { id, online, lastConnected } = phone
   const target = useRef<HTMLDivElement>(null)
   const pages = useRef<Pages>(new Map())
-  const [state, setState] = useState<"loading" | "ready" | "failed">("loading")
+  const [saved, setSaved] = useState(() => cache.get(cacheKey))
+  const [failed, setFailed] = useState(false)
+  const [confirmed, setConfirmed] = useState(false)
   const [retry, setRetry] = useState(0)
-  // Reserve the same grid as the companion before painting a new scope.
-  // A refresh of the same scope leaves its unchanged content in place.
+  const data = saved?.data
+  const live = online && confirmed && !failed && saved?.connection === lastConnected
   useLayoutEffect(() => {
-    if (state === "loading") target.current!.replaceChildren(loadingReport(both))
-  }, [state, both])
-  // This subtree has a fresh key for each peer, connection, range and mode.
-  useLayoutEffect(() => {
-    const root = target.current!
-    return () => {
-      pages.current.clear()
-      root.replaceChildren()
+    const root = target.current
+    if (!root) return
+    if (!data) {
+      if (!failed && online) root.replaceChildren(loadingReport(both))
+      else root.replaceChildren()
+      return
     }
-  }, [])
+    const previous = root.querySelector<HTMLButtonElement>('.bucket[aria-pressed="true"]')
+    const focused = previous && previous === document.activeElement
+    const expanded = root.querySelector("details[open]") !== null
+    root.replaceChildren(both ? renderCombined(data, previous?.dataset.start, true)
+      : renderPhone(data.phone.days, data.phone.labels, previous?.dataset.start))
+    const details = root.querySelector("details")
+    if (details && expanded) details.open = true
+    if (focused) root.querySelector<HTMLButtonElement>('.bucket[aria-pressed="true"]')?.focus({ preventScroll: true })
+  }, [data, both, page, failed, online])
+
   useEffect(() => {
+    if (!online) { setConfirmed(false); pages.current.clear(); return }
     const abort = new AbortController()
     const count = range === "today" ? 1 : range === "7d" ? 7 : 30
-    const root = target.current!
     async function load() {
       try {
         const result = await fetchReport(read, id, count, through, abort.signal, pages.current, both)
         if (abort.signal.aborted || document.hidden) return
-        if (result.changed || !root.hasChildNodes() || root.querySelector(".placeholder")) {
-          const previous = root.querySelector<HTMLButtonElement>('.bucket[aria-pressed="true"]')
-          const focused = previous && previous === document.activeElement
-          const expanded = root.querySelector("details[open]") !== null
-          root.replaceChildren(both ? renderCombined(result, previous?.dataset.start)
-            : renderPhone(result.phone.days, result.phone.labels, previous?.dataset.start))
-          const details = root.querySelector("details")
-          if (details && expanded) details.open = true
-          if (focused) root.querySelector<HTMLButtonElement>('.bucket[aria-pressed="true"]')?.focus({ preventScroll: true })
-        }
         pages.current = result.next
-        setState("ready")
+        // Never keep raw interval pages with an offline report. Commit both
+        // totals together, scoped to a single pairing, zone and date range.
+        const previous = cache.get(cacheKey)
+        const data = !result.changed && previous ? previous.data : { ...result, next: new Map() }
+        const current = { id, data, at: Date.now(), connection: lastConnected }
+        cache.delete(cacheKey)
+        cache.set(cacheKey, current)
+        if (cache.size > 6) cache.delete(Array.from(cache.keys())[0])
+        setSaved(current)
+        setConfirmed(true)
+        setFailed(false)
       } catch {
         if (abort.signal.aborted) return
         abort.abort()
         pages.current.clear()
-        root.replaceChildren()
-        setState("failed")
+        setConfirmed(false)
+        setFailed(true)
       }
     }
     void load()
     return () => abort.abort()
-  }, [id, range, through, both, refresh, retry])
+  }, [id, range, through, both, refresh, retry, online, lastConnected, cacheKey, cache])
+  const pending = !data && !failed && online
   return <section className="live-overview" aria-label={both ? "Combined report" : "Phone report"}>
-    {state === "loading" && <p role="status">Reading {both ? "both devices" : "your phone"}…</p>}
-    {state === "failed" && <div className="live-notice" role="status">
-      Couldn’t read this period. Check the connection and the time on both devices.
-      <button className="button secondary" onClick={() => { setState("loading"); setRetry(n => n + 1) }}>Try again</button>
+    {saved && <div className={"sync-state" + (live ? " fresh" : "")} role="status">
+      <span>{live ? "Live from " + phone.name : "Offline"}</span> · <time dateTime={new Date(saved.at).toISOString()}>
+        {new Date(saved.at).toLocaleString([], { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" })}
+      </time>
     </div>}
-    <div className="ht-pair" aria-busy={state === "loading"} ref={target} />
+    {pending && <p role="status">Reading {both ? "both devices" : "your phone"}…</p>}
+    {!online && !saved && <p role="status">Offline · No saved report for these dates.</p>}
+    {failed && online && <div className="live-notice" role="status">
+      {saved ? "Refresh failed." : "Couldn’t read this period. Check the connection and the time on both devices."}
+      <button className="button secondary" onClick={() => { setFailed(false); setRetry(n => n + 1) }}>Try again</button>
+    </div>}
+    {page === "overview" || !data ? <div className="ht-pair" aria-busy={pending} ref={target} />
+      : <SharedPage key={page} page={page} report={data} id={id} online={!!live} at={saved.at} />}
   </section>
 }
 
-type OverviewProps = { children: ReactNode; range: RangeKey; refreshVersion: number; initialPhone?: string }
+type OverviewProps = { children: ReactNode; range: RangeKey; refreshVersion: number; initialPhone?: string; page?: string; active?: boolean }
 
 export function CombinedOverview({ enabled = true, ...props }: OverviewProps & { enabled?: boolean }) {
   return enabled ? <NativeOverview {...props} /> : props.children
 }
 
-function NativeOverview({ children, range, refreshVersion, initialPhone }: OverviewProps) {
-  const online = useOnlinePhones(refreshVersion)
+function NativeOverview({ children, range, refreshVersion, initialPhone, page = "overview", active: visible = true }: OverviewProps) {
+  const [cache] = useState<Cache>(() => new Map())
+  const online = usePhones(refreshVersion, cache, visible)
   const [scope, setScope] = useState<Scope | undefined>(() =>
     initialPhone ? { id: initialPhone, both: false } : undefined)
+  useEffect(() => {
+    if (initialPhone) setScope({ id: initialPhone, both: false })
+  }, [initialPhone])
+  if (!visible) return null
   if (scope && !online) return <div className="live-notice" role="status">Checking phone connection…</div>
   const phones = online ?? []
   const phone = phones.find(p => p.id === scope?.id)
   const through = today()
   const active = phone && scope
+  const cacheKey = JSON.stringify([phone?.id, scope?.both, range, through, Intl.DateTimeFormat().resolvedOptions().timeZone])
   return <>
     {phones.length > 0 && <div className="live-devices">
       <div className="segmented-control" role="group" aria-label="Report devices">
@@ -171,13 +204,12 @@ function NativeOverview({ children, range, refreshVersion, initialPhone }: Overv
           {phones.length === 1 ? "Combined" : "Desktop + " + phone?.name}
         </button>}
       </div>
-      {active && <span>Live from {phone.name}</span>}
     </div>}
     {scope && !phone && <div className="live-notice" role="status">
       Phone unavailable. Showing this desktop.
       <button type="button" className="button secondary" onClick={() => setScope(undefined)}>Dismiss</button>
     </div>}
-    {phone && scope ? <LiveReport key={[phone.id, phone.lastConnected, scope.both, range, through].join("/")}
-      id={phone.id} both={scope.both} refresh={refreshVersion} range={range} through={through} /> : children}
+    {phone && scope ? <LiveReport key={cacheKey} cacheKey={cacheKey} cache={cache} page={page}
+      phone={phone} both={scope.both} refresh={refreshVersion} range={range} through={through} /> : children}
   </>
 }

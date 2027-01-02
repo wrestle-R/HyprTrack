@@ -3,7 +3,7 @@ import {fetchReport, today, zone} from './data.js'
 import {renderCombined} from './combined.js'
 
 const $ = id => document.getElementById(id)
-const modes = {off: 'Off', local: 'Local network only', tailscale: 'Embedded Tailscale', direct: 'Direct internet'}
+const modes = {off: 'Off', local: 'Local network', direct: 'Direct internet'}
 const expired = 'Open Connect again on this computer to start a private session.'
 let token, state, watch, selected, report, refreshTimer, codeTimer
 // One selected report only. Destroy every page on leave, failure or disconnect.
@@ -257,27 +257,16 @@ function render(next) {
   $('methods').disabled = busy
   $('methods').querySelectorAll('input').forEach(input => {
     input.checked = input.value === next.mode
-    input.disabled = (input.value === 'direct' && !next.direct) || (input.value === 'tailscale' && !next.mesh)
+    input.disabled = (input.value === 'direct' && !next.direct)
   })
   $('directNote').hidden = next.direct
-  $('meshNote').hidden = next.mesh
   $('login').checked = next.login
   $('login').disabled = next.loginError || busy
   $('loginNote').textContent = next.loginError ? 'Check your system startup settings.' : 'Only runs when a connection mode is on.'
-  $('auth').hidden = true
-  $('auth').removeAttribute('href')
-  if (next.mode === 'tailscale' && next.authURL) {
-    const url = new URL(next.authURL)
-    if (url.origin === 'https://login.tailscale.com' && !url.username && !url.password) {
-      $('auth').href = url.href
-      $('auth').hidden = false
-    }
-  }
-  const unavailable = (next.mode === 'direct' && !next.direct) || (next.mode === 'tailscale' && !next.mesh)
+  const unavailable = (next.mode === 'direct' && !next.direct)
   $('invite').disabled = busy || unavailable || next.mode === 'off' || !!next.authURL || !!next.pending.length
   $('hint').textContent = next.mode === 'off' ? 'Choose the same connection on both devices to enable pairing.' :
     unavailable ? 'Choose a connection available on both devices.' :
-    next.authURL ? 'Sign in to Tailscale on this computer before pairing.' :
     'Choose Pair a phone to show a one-time code.'
   $('sharing').textContent = next.mode === 'off' ? 'Sharing is off. Your pairings stay saved.' :
     'Paired phones can read reports while this computer is awake, even when locked. Choose Off to stop sharing with all phones.'
@@ -355,7 +344,6 @@ function stop(message) {
   state = selected = token = restoreControl = undefined
   $('setup').hidden = $('view').hidden = true
   for (const id of ['machine', 'devices', 'pending', 'phone', 'feedback']) $(id).replaceChildren()
-  $('auth').removeAttribute('href')
   $('message').textContent = message
 }
 

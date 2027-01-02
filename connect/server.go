@@ -288,7 +288,7 @@ func (d *dashboard) run(ctx context.Context, c command) string {
 			V    int
 			Kind string
 		}
-		if json.Unmarshal([]byte(c.Request), &q) != nil || q.V != 1 || (q.Kind != "day" && q.Kind != "summary" && q.Kind != "intervals") {
+		if json.Unmarshal([]byte(c.Request), &q) != nil || q.V != 1 || (q.Kind != "day" && q.Kind != "summary" && q.Kind != "intervals" && q.Kind != "timeline") {
 			return problem("Invalid report request.")
 		}
 		connection := d.phoneConnection(c.ID)
@@ -359,7 +359,7 @@ func (d *dashboard) run(ctx context.Context, c command) string {
 		if err != nil || json.Unmarshal([]byte(invite.QR), &offer) != nil {
 			return problem("Cannot display the pairing code.")
 		}
-		return encode(map[string]any{"image": "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), "expires": offer.Expires})
+		return encode(map[string]any{"image": "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), "expires": offer.Expires, "code": "HT1." + base64.RawURLEncoding.EncodeToString([]byte(invite.QR))})
 	}
 	return result
 }

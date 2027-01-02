@@ -43,9 +43,9 @@ func TestPairedReportsOverEmbeddedNetwork(t *testing.T) {
 		},
 	}
 	type status struct {
-		ID, AuthURL string
-		Pending     []struct{ ID string }
-		Devices     []struct {
+		ID, AuthURL, Mode string
+		Pending           []struct{ ID string }
+		Devices           []struct {
 			Online bool
 			Route  string
 		}
@@ -134,6 +134,13 @@ func TestPairedReportsOverEmbeddedNetwork(t *testing.T) {
 	wait("disconnect", func() bool { return !online(d) })
 	resumed := engine.New(handset, "Test phone", false, factories)
 	defer resumed.Close()
+	if migrated := get(resumed); migrated.Mode != "local" || migrated.ID != phoneID || len(migrated.Devices) != 1 || migrated.AuthURL != "" {
+		t.Fatal("migration should preserve the pairing without automatically starting the embedded network")
+	}
+	// Exercise the old adapter explicitly in this isolated fixture.
+	if resumed.Command(`{"op":"mode","mode":"tailscale"}`) != "{}" {
+		t.Fatal("restore adapter")
+	}
 	wait("restore", func() bool { return online(resumed) && online(d) })
 	if !query(resumed, computerID) || control.NumNodes() != 2 {
 		t.Fatal("node identity not restored")

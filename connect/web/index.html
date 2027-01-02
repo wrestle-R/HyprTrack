@@ -28,18 +28,14 @@
           </label>
           <label>
             <input type="radio" name="mode" value="local">
-            <span><strong>Local network only</strong>Use the same Wi-Fi or hotspot. No external services.</span>
-          </label>
-          <label>
-            <input type="radio" name="mode" value="tailscale">
-            <span><strong>Embedded Tailscale</strong>Use local Wi-Fi first. Sign in on both devices to use the same private Tailscale network away from home.<span id="meshNote" hidden>This build has no Tailscale support.</span></span>
+            <span><strong>Local network</strong>Shared Wi-Fi, hotspot or system Tailscale.</span>
           </label>
           <label>
             <input type="radio" name="mode" value="direct">
             <span><strong>Direct internet</strong>Try local Wi-Fi first. Over the internet, a relay may forward encrypted reports.<span id="directNote" hidden>This build has no signaling service.</span></span>
           </label>
         </fieldset>
-        <a id="auth" target="_blank" rel="noreferrer noopener" hidden>Sign in to Tailscale</a>
+
         <label class="startup">
           <input id="login" type="checkbox">
           <span><strong>Start Connect at login</strong><span id="loginNote">Only runs when a connection mode is on.</span></span>

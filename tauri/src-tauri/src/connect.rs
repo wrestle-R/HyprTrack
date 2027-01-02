@@ -313,7 +313,16 @@ fn filtered_response(op: &Control, bytes: &[u8]) -> Result<Value> {
             {
                 return Err(UNAVAILABLE);
             }
-            Ok(json!({"image":image,"expires":expires}))
+            let code = value["code"].as_str().filter(|s| {
+                s.len() <= 5500
+                    && s.strip_prefix("HT1.").is_some_and(|body| {
+                        !body.is_empty()
+                            && body
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                    })
+            });
+            Ok(json!({"image":image,"expires":expires,"code":code}))
         }
         _ if value == json!({}) => Ok(value),
         _ => Err(UNAVAILABLE),

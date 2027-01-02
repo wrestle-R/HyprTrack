@@ -811,9 +811,10 @@ function App({ externalSkipLink = false }: { externalSkipLink?: boolean } = {}) 
           onFocusCapture={event => {
             if (editor.current) lastEditorFocus.current = event.target
           }}>
+          <CombinedOverview enabled={nativeShell()} page={isDataPage ? page : undefined} active={isDataPage}
+            initialPhone={requestedPhone} range={range} refreshVersion={refreshVersion}>
           {page === "dataflow" ? <DataflowPage range={range} refreshVersion={refreshVersion} /> : null}
           {page === "overview" ? (
-            <CombinedOverview enabled={nativeShell()} initialPhone={requestedPhone} range={range} refreshVersion={refreshVersion}>
               <OverviewPage
                 range={range}
                 refreshVersion={refreshVersion}
@@ -821,7 +822,6 @@ function App({ externalSkipLink = false }: { externalSkipLink?: boolean } = {}) 
                 onOpenSettings={hasLoginControl ? openSettings : undefined}
                 mappingRules={preferences.mappingRules}
               />
-            </CombinedOverview>
           ) : null}
           {page === "insights" ? (
             <InsightsPage
@@ -846,6 +846,7 @@ function App({ externalSkipLink = false }: { externalSkipLink?: boolean } = {}) 
               mappingRules={preferences.mappingRules}
             />
           ) : null}
+          </CombinedOverview>
           {page === "mappings" ? (
             <MappingsPage
               ref={editor}

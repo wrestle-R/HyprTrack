@@ -67,6 +67,11 @@ function mockConnect(devices = [phone], mode = "local") {
 
   return {
     data, reports, held, dates,
+    setOnline(online: boolean) {
+      status = { ...status, devices: [{ ...phone, online }], revision: status.revision + 1 }
+      watchers.forEach(resolve => resolve(status))
+      watchers.clear()
+    },
     removePhone() {
       status = { ...status, devices: [], revision: status.revision + 1 }
       watchers.forEach(resolve => resolve(status))
@@ -130,7 +135,7 @@ it("waits for opt-in, counts shared minutes once and returns to the desktop", as
 
   await selectCombined()
   expect(await screen.findByRole("img", { name: "Phone only 30 min, Both 15 min, Desktop only 55 min" })).toBeVisible()
-  expect(screen.getByText(/Time on either device/).parentElement).toHaveTextContent("1 h 40 min")
+  expect(screen.getByText("Combined screen time").parentElement).toHaveTextContent("1 h 40 min")
   expect(screen.getByText("Phone total").parentElement).toHaveTextContent("45 min")
   expect(screen.getByText("Desktop total").parentElement).toHaveTextContent("1 h 10 min")
   expect(screen.getByText("Overlap").parentElement).toHaveTextContent("15 min")
@@ -257,4 +262,30 @@ it.each(["remove", "hide", "switch", "unmount", "range change"])("cancels pendin
   expect(screen.queryByText("Pocket Reader")).toBeNull()
   if (action === "range change") expect(screen.getByRole("group", { name: "Select an hour" })).toBeVisible()
   else expect(screen.queryByText("Phone total")).toBeNull()
+})
+
+it("preserves Combined across report pages, disconnect and reconnect, then drops it on removal", async () => {
+  const bridge = mockConnect()
+  const section = (page: string) => <CombinedOverview page={page} range="7d" refreshVersion={0}>
+    <p>Desktop overview</p>
+  </CombinedOverview>
+  const view = render(section("overview"))
+  await selectCombined()
+  await screen.findByText("Pocket Reader")
+  const initial = bridge.reports.length
+  await act(async () => bridge.setOnline(false))
+  expect(screen.getByText("Offline")).toBeVisible()
+  for (const [page,heading] of [["insights","Most active days"],["applications","Screen time by app"],
+    ["dataflow","Traffic by app"],["activity","Sessions"],["overview","Combined screen time"]]) {
+    view.rerender(section(page))
+    expect(screen.getByText(heading)).toBeVisible()
+    expect(screen.getByRole("button",{name:"Combined"})).toHaveAttribute("aria-pressed","true")
+  }
+  expect(bridge.reports).toHaveLength(initial)
+  bridge.data.phoneMinutes = 55
+  await act(async () => bridge.setOnline(true))
+  await screen.findByRole("img", {name:/Both 25 min/})
+  expect(screen.queryByText("Offline")).toBeNull()
+  await act(async () => bridge.removePhone())
+  expect(screen.queryByText("Pocket Reader")).toBeNull()
 })

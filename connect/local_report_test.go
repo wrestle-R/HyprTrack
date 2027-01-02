@@ -125,7 +125,7 @@ func TestLocalReport(t *testing.T) {
 		refused(s.post(t, "/api", token, body(peer, day), 200, nil))
 	}
 	for _, invalid := range []string{
-		strings.Replace(day, "day", "timeline", 1), strings.Replace(day, "day", "year", 1),
+		strings.Replace(day, "day", "raw", 1), strings.Replace(day, "day", "year", 1),
 		strings.Replace(day, "Asia/Kolkata", "Local", 1), strings.Replace(day, `"v":1`, `"v":1,"path":"other.db"`, 1),
 		strings.Replace(day, `"v":1`, `"v":2`, 1), day + day,
 	} {

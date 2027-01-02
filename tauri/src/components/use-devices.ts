@@ -6,7 +6,7 @@ type Peer = { id: string; name: string }
 export type Phone = Peer & {
   online: boolean; paused: boolean; lastConnected: number; latency: number; route: Mode | ""
 }
-export type Invite = { image: string; expires: number }
+export type Invite = { image: string; expires: number; code?: string }
 type State = {
   mode: Mode; name: string; revision: number; devices: Phone[]; pending: Peer[]
   direct: boolean; mesh: boolean; needsSignIn: boolean; login: boolean; loginError: boolean

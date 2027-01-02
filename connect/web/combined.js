@@ -148,7 +148,10 @@ function leaders(sources) {
         }
       }
     }
-    for (const [id, ms] of totals) entries.push({name: labels.get(id) || id, i, ms})
+    for (const [id, ms] of totals) {
+      const name = labels.get(id) || id
+      entries.push({name: name === 'com.t3tools.T3Code' ? 'T3 Code' : name, i, ms})
+    }
   }
   if (!entries.length) block.append(el('p', 'No app breakdown available.'))
   const more = el('details')
@@ -158,6 +161,9 @@ function leaders(sources) {
   entries.sort((a, b) => b.ms - a.ms).forEach(({name, i, ms}, rank) => {
     const row = el('div', '', 'app-row')
     row.append(el('bdi', name), marked(devices[i], colors[i * 2]), el('strong', time(ms)))
+    const meter = svg('svg', {'aria-hidden':'true', class:'rank-line', height:3, width:'100%'})
+    meter.append(svg('rect', {width: (100 * ms / entries[0].ms) + '%', height:3, rx:1.5, class:colors[i * 2]}))
+    row.append(meter)
     const list = rank < 5 ? block : more
     list.append(row)
   })
@@ -210,10 +216,33 @@ function network(sources) {
   return block
 }
 
-export function renderCombined({phone, desktop, comparison, reason}, selection) {
+function dial(total) {
+  const ring = svg('svg', {class:'device-ring',viewBox:'0 0 120 120','aria-hidden':'true'})
+  const circle = {cx:60,cy:60,r:51,fill:'none','stroke-width':11,pathLength:100}
+  ring.append(svg('circle', {...circle, stroke:'var(--muted)'}))
+  let start = 0
+  split(total).forEach((amount, i) => {
+    if (!amount) return
+    const percent = 100 * amount / total.either
+    const gap = percent === 100 ? 0 : Math.min(1.1, percent * .25)
+    ring.append(svg('circle', {...circle,transform:'rotate(-90 60 60)',class:colors[i],
+      stroke:'var(--color)', 'stroke-dasharray':(percent-gap)+' 100', 'stroke-dashoffset':-start}))
+    start += percent
+  })
+  ring.append(svg('path',{d:'M34 43h40v27H34z M46 78h17 M54 70v8 M83 53h6a3 3 0 0 1 3 3v21a3 3 0 0 1-3 3H78a3 3 0 0 1-3-3v-7 M82 75h3',stroke:'currentColor','stroke-linejoin':'round','stroke-linecap':'round',fill:'none','stroke-width':3}))
+  return ring
+}
+
+export function renderCombined({phone, desktop, comparison, reason}, selection, integrated = false) {
   const sources = [phone, desktop]
   const fragment = document.createDocumentFragment()
-  fragment.append(overview(sources, comparison, reason))
+  const summary = overview(sources, comparison, reason)
+  if (integrated && comparison) {
+    summary.querySelector('.metric').prepend(dial(comparison.total))
+    summary.querySelector('.metric span').textContent = 'Combined screen time'
+    summary.querySelector('.metric small').textContent = 'Overlap counts once'
+  }
+  fragment.append(summary)
   if (comparison) fragment.append(activity(comparison, selection))
   const breakdown = el('div', '', 'breakdown')
   breakdown.append(leaders(sources), network(sources))

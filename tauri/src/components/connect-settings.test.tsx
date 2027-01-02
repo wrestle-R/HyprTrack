@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, expect, it, vi } from "vitest"
 import { ConnectSettings } from "./connect-settings"
@@ -33,7 +33,7 @@ function setup(mode: Mode = "off", devices: Phone[] = []) {
     }
     change(cmd)
     if (cmd.op === "mode") event({mode:cmd.mode})
-    if (cmd.op === "invite") return { image:"data:image/png;base64,iVBORw0KGgo=", expires:Date.now()/1000+110 }
+    if (cmd.op === "invite") return { code:"HT1.Zml4dHVyZQ", image:"data:image/png;base64,iVBORw0KGgo=", expires:Date.now()/1000+110 }
     if (cmd.op === "accept") event({pending:[], devices:[pixel]})
     if (cmd.op === "rename") event({devices:[{ ...pixel, name:cmd.name }]})
     if (cmd.op === "revoke") event({devices:[]})
@@ -61,7 +61,7 @@ it("opens Devices on webviews without randomUUID and assigns a fresh ID to each 
 it("uses local sharing on the first explicit click, confirms the incoming phone and opens its report", async () => {
   const user = userEvent.setup()
   const { change, view, event } = setup()
-  await screen.findByText("Local network only")
+  await screen.findByText("Local network")
   expect(change).not.toHaveBeenCalled()
   await user.click(button("Pair a phone"))
   expect(change.mock.calls.map(([cmd]) => cmd)).toEqual([{op:"mode",mode:"local"},{op:"invite"}])
@@ -134,13 +134,16 @@ it("allows renaming and requires a separate confirmation before revoking", async
   expect(screen.queryByRole("article")).toBeNull()
 })
 
-it("never offers pairing during Tailscale sign-in and only asks the native shell to open login", async () => {
-  const {event, change} = setup("tailscale")
-  await screen.findByText("Pair a phone")
-  await act(async () => event({needsSignIn:true}))
-  expect(screen.queryByText("Pair a phone")).toBeNull()
-  fireEvent.click(button("Sign in to Tailscale"))
-  await waitFor(() => expect(change).toHaveBeenCalledWith({op:"signIn"}))
+it("offers only system LAN and Direct, and copies the one-time code on request", async () => {
+  const user = userEvent.setup()
+  setup("local")
+  await user.click(await screen.findByText("Pair a phone"))
+  expect(screen.getAllByRole("radio")).toHaveLength(3)
+  expect(screen.queryByRole("radio", {name:/^Tailscale/})).toBeNull()
+  await user.click(button("Copy pairing code"))
+  expect(await navigator.clipboard.readText()).toBe("HT1.Zml4dHVyZQ")
+  await user.click(button("Cancel pairing"))
+  expect(screen.queryByText("Code copied")).toBeNull()
 })
 
 it("shows a useful failure without silently choosing another route", async () => {
@@ -150,5 +153,5 @@ it("shows a useful failure without silently choosing another route", async () =>
   fireEvent.click(screen.getByRole("radio",{name:/Direct internet/}))
   expect(await screen.findByRole("alert")).toHaveTextContent("Unlock your system keyring.")
   expect(change).toHaveBeenCalledTimes(1)
-  expect(screen.getByRole("radio",{name:/Local network only/})).toBeChecked()
+  expect(screen.getByRole("radio",{name:/Local network/})).toBeChecked()
 })

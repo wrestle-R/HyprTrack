@@ -154,3 +154,5 @@
     .placeholder-plot::after{height:8rem}
   }
 }
+
+.ht-pair .rank-line{display:none}

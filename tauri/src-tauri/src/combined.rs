@@ -293,6 +293,7 @@ impl Report {
         let valid = match q.kind.as_str() {
             "day" => days == 1 && q.cursor == 0,
             "summary" => (1..=31).contains(&days) && i64::from(q.cursor) < days,
+            "timeline" => days == 1 && q.cursor <= 100_000,
             "intervals" => (1..=366).contains(&days) && q.cursor <= 100_000,
             _ => false,
         };
@@ -337,7 +338,7 @@ impl Status {
     fn connection(&self, id: &str) -> Result<u64> {
         self.devices
             .iter()
-            .find(|p| p.id == id)
+            .find(|p| p.id == id && p.online && !p.paused)
             .map(|p| p.last_connected)
             .ok_or(UNAVAILABLE)
     }
@@ -347,8 +348,14 @@ fn off() -> Value {
     json!({"mode":"off", "revision":0, "devices":[]})
 }
 
-// Explicitly select the fields Overview uses, even for a response from an
-// approved phone. In particular a control error or a timeline cannot cross IPC.
+// Only permit named activity for an explicit single-day timeline.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum Span {
+    Anonymous([u64; 2]),
+    Named(u64, u64, String),
+}
+
 #[derive(Deserialize, Serialize)]
 struct Day {
     date: NaiveDate,
@@ -379,7 +386,7 @@ struct Page {
     days: Option<Vec<Day>>,
     labels: Option<HashMap<String, String>>,
     detail: Option<bool>,
-    intervals: Option<Vec<[u64; 2]>>,
+    intervals: Option<Vec<Span>>,
 }
 
 fn label(text: &str) -> bool {
@@ -415,13 +422,26 @@ impl Report {
             }
             out["zone"] = json!(zone);
         }
-        if self.kind == "intervals" {
+        if self.kind == "intervals" || self.kind == "timeline" {
             let spans = page.intervals.ok_or(UNAVAILABLE)?;
-            if spans.len() > 1024 || spans.iter().any(|[a, b]| a >= b || *b > page.now) {
+            let named = self.kind == "timeline";
+            if spans.len() > 1024
+                || spans.iter().any(|span| match span {
+                    Span::Anonymous([a, b]) => named || a >= b || *b > page.now,
+                    Span::Named(a, b, id) => {
+                        !named || a >= b || *b > page.now || !label(id) || id.len() > 1024
+                    }
+                })
+            {
                 return Err(UNAVAILABLE);
             }
             out["detail"] = json!(page.detail.ok_or(UNAVAILABLE)?);
             out["intervals"] = json!(spans);
+            if named {
+                let mut labels = page.labels.unwrap_or_default();
+                labels.retain(|id, name| label(id) && label(name));
+                out["labels"] = json!(labels);
+            }
         } else {
             let mut days = page.days.ok_or(UNAVAILABLE)?;
             if days.is_empty() || days.len() > 31 || out["zone"].is_null() {
@@ -475,8 +495,7 @@ impl Connect {
         };
         match status.mode.as_str() {
             "local" | "direct" | "tailscale" => status.devices.retain(|p| {
-                p.online
-                    && !p.paused
+                !p.paused
                     && (1..=9_007_199_254_740_991).contains(&p.last_connected)
                     && token(&p.id)
                     && p.name.len() <= 96
@@ -808,7 +827,26 @@ mod tests {
     }
 
     #[test]
-    fn single_session_only_returns_live_peers_and_overview_data() {
+    fn timeline_is_scoped_to_one_day_and_validated_separately() {
+        let q = report("query", "timeline");
+        let raw = q["request"].as_str().unwrap();
+        let timeline = Report::parse(raw).unwrap();
+        let mut wide: Value = serde_json::from_str(raw).unwrap();
+        wide["from"] = json!("2026-12-30");
+        assert!(Report::parse(&wide.to_string()).is_err());
+        let page = br#"{"v":1,"now":500,"more":false,"next":1,"detail":true,"intervals":[[2,8,"app"]],"labels":{"app":"Notes","x":"https://example.test"}}"#;
+        assert_eq!(
+            timeline.page(page).unwrap()["labels"],
+            json!({"app":"Notes"})
+        );
+        let anonymous = Report::parse(&raw.replace("timeline", "intervals")).unwrap();
+        assert!(anonymous.page(page).is_err());
+        let offline: Status = serde_json::from_value(json!({"mode":"local","revision":1,"devices":[{"id":phone(),"name":"Away","online":false,"paused":false,"lastConnected":1}]})).unwrap();
+        assert!(offline.connection(&phone()).is_err());
+    }
+
+    #[test]
+    fn single_session_only_returns_paired_peers_and_requested_data() {
         run(async {
             let c = Companion::new().await;
             let query = report("query", "day");
@@ -841,7 +879,8 @@ mod tests {
                 assert_eq!(
                     status,
                     json!({"mode":"local","revision":3,"devices":[
-                    {"id":phone(),"name":"Phone","online":true,"paused":false,"lastConnected":12}]})
+                    {"id":phone(),"name":"Phone","online":true,"paused":false,"lastConnected":12},
+                    {"id":URL_SAFE_NO_PAD.encode([3;32]),"name":"Away","online":false,"paused":false,"lastConnected":1}]})
                 );
                 let page = c.read("2", query.clone()).await.unwrap();
                 assert_eq!(page["now"], 500);
@@ -972,7 +1011,7 @@ mod tests {
             for payload in [
                 json!({"op":"invite"}),
                 json!({"op":"status","mode":"direct"}),
-                report("query", "timeline"),
+                report("query", "raw"),
                 report("localReport", "year"),
                 json!({"op":"query","id":phone(),"request":"x".repeat(1025)}),
             ] {
