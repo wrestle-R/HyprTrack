@@ -8,6 +8,18 @@ class YearStoryTest {
     private val jan = LocalDate.of(2026, 1, 1)
     private fun story(vararg days: Day) = YearStory(Report(days.toList()), 2026, mapOf("notes" to "Notes"))
 
+    @Test fun posterCountsCompletedMinutesAcrossTheWholeReport() {
+        for (seconds in listOf(30L, 59L, 60L)) {
+            val ms = 1245 * MINUTE + seconds * 1000L
+            val year = story(Day(jan, mapOf("notes" to ms)))
+            assertEquals(ms, year.total)
+            assertEquals(ms / MINUTE, year.amount)
+            assertEquals(if (seconds == 60L) "20h 46m" else "20h 45m", duration(ms))
+        }
+        assertEquals(3L, story(Day(jan, mapOf("notes" to 100_000L)),
+            Day(jan.plusDays(1), mapOf("notes" to 100_000L))).amount)
+    }
+
     @Test fun emptyAndFocusOnlyHistoryNeverInventScreenTime() {
         assertEquals(listOf(Chapter.COVER), story().chapters)
         val day = Day(jan, focusMs = MINUTE)

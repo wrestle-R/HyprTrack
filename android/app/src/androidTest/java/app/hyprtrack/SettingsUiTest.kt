@@ -181,6 +181,7 @@ class SettingsUiTest {
         for (action in listOf("Clear local history", "Reset HyprTrack")) {
             tap(action)
             ui.onNodeWithText("$action?").assertExists()
+            ui.onNodeWithText("Imports skip any day that began before this action", substring = true).assertExists()
             visible(ui.onNode(hasText("Cancel") and hasAnyAncestor(isDialog()))).performTouchInput { click() }
             ui.onNodeWithText("$action?").assertDoesNotExist()
         }

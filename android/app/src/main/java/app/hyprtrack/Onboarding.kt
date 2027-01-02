@@ -1,5 +1,6 @@
 package app.hyprtrack
 
+import androidx.compose.ui.res.stringResource
 import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -207,7 +208,7 @@ import androidx.compose.ui.unit.dp
         Note("The scanner needs camera access. Connect uses the network to request reports while both devices are available.")
     }
     Gap(16)
-    Note("Paired devices can view reports while your laptop is locked. Android may pause background connections.")
+    Note(stringResource(R.string.sharing_availability))
     Gap(8)
     Note("You can pair later in Settings under Connected devices.")
 }

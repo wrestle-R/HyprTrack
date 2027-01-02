@@ -7,6 +7,29 @@ import org.junit.Test
 import java.time.LocalDate
 
 class HistoryTest {
+    @Test fun clearAndResetRespectEachArchivedDayStart() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val date = LocalDate.of(2026, 6, 1)
+        val noon = java.time.Instant.parse("2026-06-01T12:00:00Z").toEpochMilli()
+        for (reset in listOf(false, true)) for (zone in listOf("UTC", "Pacific/Kiritimati")) {
+            val name = "cutoff-${java.util.UUID.randomUUID()}.db"
+            try {
+                Ledger(context, name).use { db ->
+                    val archive = java.io.ByteArrayOutputStream()
+                    writeArchive(archive, (0L..2L).asSequence().map { offset ->
+                        SavedDay(Day(date.plusDays(offset), mapOf("reader" to MINUTE), zoneId = zone), emptyList())
+                    })
+                    db.erase(noon, reset = reset)
+                    val end = date.plusDays(2)
+                    db.importHistory(archive.toByteArray().inputStream(), Retention.ALL, end)
+                    // June 2 at UTC+14 started two hours before the cutoff.
+                    val expected = if (zone == "UTC") listOf(date.plusDays(1), end) else listOf(end)
+                    assertEquals(expected, db.days(date, end).map { it.date }.sorted())
+                }
+            } finally { context.deleteDatabase(name) }
+        }
+    }
+
     @Test fun importsAreRepeatableAndEraseSetsABoundary() {
         val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
         val now = LocalDate.now()

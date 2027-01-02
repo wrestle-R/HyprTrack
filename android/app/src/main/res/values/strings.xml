@@ -7,4 +7,11 @@
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#FAFAFC</item>
     </style>
+    <string name="sharing_availability">An awake computer can share reports even when locked. Sleep pauses access. Keep HyprTrack open on your phone to share phone reports. Off stops sharing but keeps pairings. Revoke removes access until you pair again.</string>
+    <string name="restore_cutoff">Imports skip any day that began before this action in its recorded time zone, including today. The export date makes no difference.</string>
+    <string name="delete_day">Delete day</string>
+    <string name="delete_day_title">Delete all of %1$s?</string>
+    <string name="delete_day_scope">This removes the entire day from this phone, including %1$s of screen time and all data transfers. Filters do not limit deletion. You cannot undo this or import this day again.</string>
+    <string name="delete_day_hour">Selected hour (%1$s) only accounts for %2$s of that total.</string>
+    <string name="delete_session_scope">Remove only the %1$s session from %2$s to %3$s on this phone. Data transfers are unchanged. This session cannot be imported again.</string>
 </resources>

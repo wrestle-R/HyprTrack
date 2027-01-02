@@ -1,5 +1,6 @@
 package app.hyprtrack
 
+import androidx.compose.ui.res.stringResource
 import android.content.SharedPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -266,7 +267,7 @@ private fun LazyListScope.timeline(
                         }
                         else Title(day.date.shortName(), 19)
                     }
-                    if (!remote) DeleteDayButton(day)
+                    if (!remote) DeleteDayButton(day, hour)
                 }
                 history?.note?.let { Note(it) }
                 if (history?.loading == true) {
@@ -318,15 +319,24 @@ private fun AppSession.inHour(date: LocalDate, zone: ZoneId, hour: Int): Boolean
     return from < through && start < through && end > from
 }
 
-@Composable private fun DeleteDayButton(day: Day) {
+@Composable internal fun DeleteDayButton(day: Day, hour: Int?) {
     val app = LocalContext.current.tracker
-    var confirm by remember { mutableStateOf(false) }
-    IconButton(onClick = { confirm = true }) {
-        Icon(Icons.Default.Delete, "Delete all history for ${day.date} on this phone", tint = MaterialTheme.colorScheme.error)
+    var confirm by remember(day.date) { mutableStateOf(false) }
+    val label = stringResource(R.string.delete_day)
+    TextButton(onClick = { confirm = true }) {
+        Text(label, color = MaterialTheme.colorScheme.error)
     }
-    if (confirm) HistoryConfirmation("Delete this day?",
-        "Remove all history for ${day.date} from this phone and prevent it from being imported again from Android. This cannot be undone.",
-        "Delete day", { confirm = false }) { app.deleteDay(day.date) }
+    if (confirm) {
+        val date = day.date.format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM))
+        val scope = stringResource(R.string.delete_day_scope, duration(day.total))
+        val selection = if (hour == null) "" else {
+            val time = java.time.LocalTime.of(hour, 0).format(
+                java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT))
+            "\n\n" + stringResource(R.string.delete_day_hour, time, duration(day.hours[hour]))
+        }
+        HistoryConfirmation(stringResource(R.string.delete_day_title, date), scope + selection,
+            label, { confirm = false }) { app.deleteDay(day.date) }
+    }
 }
 
 @Composable private fun DeleteSessionButton(day: Day, session: AppSession, name: String) {
@@ -337,6 +347,6 @@ private fun AppSession.inHour(date: LocalDate, zone: ZoneId, hour: Int): Boolean
             tint = MaterialTheme.colorScheme.error)
     }
     if (confirm) HistoryConfirmation("Delete session?",
-        "Permanently remove only the $name session from ${day.stamp(session.start, true)} to ${day.stamp(session.end, true)} on this phone. Data transfers are unchanged.",
+        stringResource(R.string.delete_session_scope, name, day.stamp(session.start, true), day.stamp(session.end, true)),
         "Delete session", { confirm = false }) { app.deleteSession(day.date, session) }
 }

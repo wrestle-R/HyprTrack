@@ -216,6 +216,17 @@ class ReportInteractionTest {
         ui.onNodeWithText("Reader").assertExists()
     }
 
+    @Test fun hourFilterDoesNotNarrowTheDayWarning() {
+        val day = Day(today, apps = mapOf(id to 35 * MINUTE),
+            hours = List(24) { when (it) { 9 -> 10 * MINUTE; 10 -> 25 * MINUTE; else -> 0L } })
+        ui.setContent { HyprTheme { DeleteDayButton(day, 9) } }
+        ui.onNodeWithText("Delete day").performClick()
+        ui.onNodeWithText("including 35m", substring = true).assertExists()
+        ui.onNodeWithText("only accounts for 10m", substring = true).assertExists()
+        tap("Cancel")
+        ui.onNode(isDialog()).assertDoesNotExist()
+    }
+
     @Test fun timelineDistinguishesDayRemovalFromOneSessionBeforeConfirming() {
         val start = today.start(ZoneOffset.UTC) + 9 * 60 * MINUTE
         val day = Day(today, zoneId = "UTC").withSessions(listOf(AppSession(id, start, start + 10 * MINUTE)))
@@ -228,10 +239,10 @@ class ReportInteractionTest {
         }
         tap("Timeline")
         val list = ui.onNode(hasScrollToIndexAction())
-        val dayButton = hasContentDescription("Delete all history for $today on this phone")
+        val dayButton = hasText("Delete day") and hasClickAction()
         list.performScrollToNode(dayButton)
         ui.onNode(dayButton).performScrollTo().performClick()
-        ui.onNodeWithText("Remove all history for $today", substring = true).assertExists()
+        ui.onNodeWithText("entire day from this phone, including 10m", substring = true).assertExists()
         tap("Cancel")
         val sessionButton = hasContentDescription("Delete Reader session at", substring = true)
         list.performScrollToNode(sessionButton)

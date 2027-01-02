@@ -1,5 +1,6 @@
 package app.hyprtrack
 
+import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -173,7 +174,8 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
                 }
             }
             Gap(10)
-            Note("Each device keeps its own history. Paired devices can read reports while your laptop is locked. Keep HyprTrack open on your phone to share phone reports.")
+            Note("Each device keeps its own history.")
+            Note(stringResource(R.string.sharing_availability))
             for (peer in status.devices) key(peer.id) {
                 Gap()
                 HorizontalDivider()

@@ -160,7 +160,7 @@ internal class YearStory(
     val productive = mix.firstOrNull { it.first == "Productive" }?.second ?: 0L
     val total = overlap?.combined ?: report.total
     val amount = if (total < MINUTE) ((total + 500)/1000).coerceAtLeast(if (total > 0) 1 else 0)
-                 else (total + MINUTE/2)/MINUTE
+                 else total / MINUTE
     val unit = (if (total < MINUTE) "second" else "minute") + if (amount == 1L) "" else "s"
     val totalLabel = when {
         overlap == null -> "$unit on screen"

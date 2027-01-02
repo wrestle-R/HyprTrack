@@ -64,6 +64,26 @@ class WrappedPosterTest {
         if (evidence != null) File(evidence,"calendar.csv").writeText(measurements.toString())
     }
 
+    @Test fun posterHeadlineChangesOnlyAtTheMinuteBoundary() {
+        val art = StoryArt(InstrumentationRegistry.getInstrumentation().targetContext)
+        val date = LocalDate.of(2026, 1, 1)
+        fun headline(seconds: Long): Bitmap {
+            val day = Day(date, mapOf("notes" to 1245 * MINUTE + seconds * 1000))
+            val story = YearStory(Report(listOf(day)), date.year, mapOf("notes" to "Notes"))
+            val poster = art.poster(story, light = false, landscape = false)
+            return try { Bitmap.createBitmap(poster, 0, 137, poster.width, 119) }
+            finally { poster.recycle() }
+        }
+        val baseline = headline(0)
+        try {
+            for (seconds in listOf(30L, 59L, 60L)) {
+                val image = headline(seconds)
+                try { assertEquals(seconds < 60, baseline.sameAs(image)) }
+                finally { image.recycle() }
+            }
+        } finally { baseline.recycle() }
+    }
+
     @Test fun sixDigitTotalsKeepTheLastDigitInBothPosterShapes() {
         val art = StoryArt(InstrumentationRegistry.getInstrumentation().targetContext)
         val first = LocalDate.of(2026, 1, 1)

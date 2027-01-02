@@ -1,5 +1,6 @@
 package app.hyprtrack
 
+import androidx.compose.ui.res.stringResource
 import android.app.usage.StorageStatsManager
 import android.content.Context
 import android.os.Process
@@ -236,7 +237,8 @@ private fun Tracker.manageHistory(action: HistoryAction, start: String, failure:
     var confirmation by rememberSaveable { mutableStateOf<String?>(null) }
     Title("Your records", 19, modifier = Modifier.semantics { heading() })
     Gap(6)
-    Note("This device keeps its own history. HyprTrack leaves it out of Android backups. Paired devices can request reports while connected, even if the laptop is locked.")
+    Note("This device keeps its own history. HyprTrack leaves it out of Android backups.")
+    Note(stringResource(R.string.sharing_availability))
     SettingsDestination(SettingsIcon.Tracking, "Inspect activity", "Select this device to edit its records.") { go(APPS) }
     SettingsDestination(SettingsIcon.Devices, "Connected devices", "Review or revoke access to reports.") { go("Connect") }
     SettingsDestination(SettingsIcon.Transfer, "Data export and import", action = archive)
@@ -261,7 +263,7 @@ private fun Tracker.manageHistory(action: HistoryAction, start: String, failure:
     val history = "This permanently deletes local activity, network data, notification counts, app limits" +
         (if (s.focusEnabled) ", active and saved Focus sessions" else ", saved sessions") +
         " and cached Wrapped images. Android permissions remain in place. Tracking can resume from now on. " +
-        "Your exports and saved images stay where you put them."
+        "Your exports and saved images stay where you put them.\n\n" + stringResource(R.string.restore_cutoff)
     when (confirmation) {
         "history" -> HistoryConfirmation("Clear local history?",
             "$history Settings, goals, exclusions and paired devices stay in place.", "Clear history", { confirmation = null }) {
