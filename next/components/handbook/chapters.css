@@ -113,11 +113,14 @@
 }
 
 .handbook-command pre {
-  white-space: pre;
   overflow-x: auto;
   padding-block: 1rem;
   font-size: .8125rem;
   line-height: 1.7;
+}
+
+#storage .handbook-command pre {
+  white-space: pre-wrap;
 }
 
 .handbook-command > p {

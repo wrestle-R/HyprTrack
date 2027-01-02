@@ -29,6 +29,26 @@ async function followAnchor(page: Page, link: Locator, id: string) {
   await expect(target.getByRole("heading", { level: 2 })).toBeInViewport({ ratio: 1 });
 }
 
+test("handbook installers and database paths fit without horizontal scrolling", async ({page}) => {
+  for (const [slug, command] of [
+    ["start", INSTALL],
+    ["updating", `${INSTALL} --replace`],
+    ["mac", MAC_INSTALL],
+    ["windows", WINDOWS_INSTALL],
+  ]) {
+    await page.goto("/docs/" + slug);
+    const block = page.locator("pre").filter({hasText:command});
+    expect(await block.textContent()).toBe(command);
+    expect.soft(await block.evaluate(el => el.scrollWidth <= el.clientWidth), slug).toBe(true);
+  }
+  await page.goto("/docs/privacy");
+  const paths = page.locator("#storage pre, #storage dd");
+  await expect(paths).toHaveCount(4);
+  for (const path of await paths.all()) {
+    expect.soft(await path.evaluate(el => el.scrollWidth <= el.clientWidth), await path.textContent() ?? "").toBe(true);
+  }
+});
+
 test("Linux setup links to each platform, manual launch and the first session check", async ({ page }) => {
   await page.goto("/docs/start");
   const platforms = page.getByRole("navigation", { name: "Setup by platform" });
