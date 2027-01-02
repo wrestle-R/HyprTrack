@@ -18,7 +18,7 @@ function LatestRelease({id, platform, version, files, requirements, children}: {
       <h2 className="release-version" id={`${id}-title`}>{platform} <span>v{version}</span></h2>
       <div className="release-date">
         <span>Latest release</span>
-        <time dateTime="2027-01-01">1 Jan 2027</time>
+        <time dateTime="2027-01-02">2 Jan 2027</time>
       </div>
       <p className="release-requirements">{requirements}</p>
       <nav className="release-files" aria-label={`${platform} downloads and checksums`}>
@@ -46,9 +46,9 @@ export default function Releases() {
     </nav>
     <LatestRelease id={`v${VERSION}`} platform="Linux" version={VERSION} files={LINUX_FILES}
       requirements="x86_64 · AppImage, DEB or RPM">
-      <h3>Switch themes without freezing the dashboard</h3>
+      <h3>Keep your edits when you switch pages</h3>
       <ul>
-        <li>If graphics acceleration is off, switching between light and dark now uses a short fade. With reduced motion on, the theme changes immediately.</li>
+        <li>Mappings and Keybindings ask before you leave a draft. If saving fails, your changes stay open.</li>
         <li>Using the AppImage? Open Settings → Updates → Check for updates, then choose Install &amp; restart.</li>
         <li>Open Settings → Devices → Pair a phone to <Link href="/docs/connect">connect Android</Link>. Existing pairings carry over.</li>
         <li><a href="/demo">Try the dashboard</a> with sample data. Pairing is available only in the installed app.</li>
@@ -63,9 +63,9 @@ export default function Releases() {
     </LatestRelease>
     <LatestRelease id="mac" platform="macOS" version={MAC_VERSION} files={MAC_FILES}
       requirements={<>No Apple Developer ID or notarization. Read the <Link href="/docs/mac">first launch instructions</Link> before opting in.</>}>
-      <h3>Pair your phone on your Mac</h3>
+      <h3>Pick up where you left off</h3>
       <ul>
-        <li>Choose Connect phone in Settings → General to <Link href="/docs/connect">pair over Wi-Fi</Link> without opening a browser.</li>
+        <li>Save a draft before switching pages or keep editing. Open Settings → Devices to <Link href="/docs/connect">pair over Wi-Fi</Link> without opening a browser.</li>
         <li>Turn on Start sharing at login to reconnect automatically. A paired phone can read reports while your Mac is awake, even when locked or with HyprTrack closed.</li>
         <li>Record app time and network traffic after you sign in. Window titles are optional.</li>
       </ul>
@@ -74,9 +74,9 @@ export default function Releases() {
     </LatestRelease>
     <LatestRelease id="windows" platform="Windows" version={WINDOWS_VERSION} files={WINDOWS_FILES}
       requirements={<>The x64 installer is unsigned. <Link href="/docs/windows">Check the download or install with PowerShell</Link>.</>}>
-      <h3>One installer for tracking and pairing</h3>
+      <h3>Navigate the dashboard with your keyboard</h3>
       <ul>
-        <li>The x64 installer includes phone pairing. Open Settings → Devices to <Link href="/docs/connect">connect an Android phone</Link> or turn sharing off.</li>
+        <li>Date shortcuts now work with shifted digits on US and French keyboards. Wrapped returns focus when you close it. Open Settings → Devices to <Link href="/docs/connect">connect an Android phone</Link> or turn sharing off.</li>
         <li>Open Settings → General → Record at login to record app time and window titles, even with the dashboard closed.</li>
         <li>Choose Enable per-app usage in Dataflow and approve the helper for this recorder session. Adapter totals remain available without approval.</li>
         <li>Close to the tray, then use the icon to reopen, refresh or quit the dashboard. Update alerts work while it runs.</li>
@@ -84,11 +84,11 @@ export default function Releases() {
     </LatestRelease>
     <LatestRelease id="android" platform="Android" version={ANDROID_VERSION} files={ANDROID_FILES}
       requirements={<>Android 10 or later<br />arm64-v8a, armeabi-v7a, x86_64</>}>
-      <h3>Screen time on your phone</h3>
+      <h3>See what gets deleted before you confirm</h3>
       <ul>
         <li>Install the signed APK and follow <Link href="/docs/android">Android setup</Link> to give HyprTrack Usage Access.</li>
         <li>Use Today, Insights, Dataflow and Settings to explore your day. Open Today → All apps for Activity.</li>
-        <li>Dark mode has a deeper background. Settings puts pairing first and app lists show icons from Android.</li>
+        <li>Delete day shows the whole day’s total alongside the selected hour. Clear and Reset explain which days you can import afterward.</li>
         <li id="connect">Track your phone on its own or <Link href="/docs/connect">pair your devices</Link>. In Settings → Connected devices, choose Scan desktop QR code.</li>
       </ul>
       <CodeBlock label="APK SHA-256" code={ANDROID_SHA256} />
@@ -96,6 +96,9 @@ export default function Releases() {
     </LatestRelease>
     <section className="archive" id="archive" aria-labelledby="archive-title">
       <h2 id="archive-title">Previous versions</h2>
+      <Release version="v2.6.1" date="1 Jan 2027" title="Switch themes without freezing on Linux">
+        <p>With graphics acceleration off, theme changes use a short fade. Reduced motion makes them immediate.</p>
+      </Release>
       <Release version="v2.6.0" date="1 Jan 2027" title="Phone reports in Overview">
         <ul>
           <li>Added phone pairing in Settings → Devices. Choose This desktop, your phone or Combined in Overview. Combined counts overlapping screen time once.</li>
@@ -160,7 +163,7 @@ function Release({version,date,title,children}: {
     </summary>
     <div className="release-notes">
       {children}
-      {["v2.3.0", "v2.4.0", "v2.4.1", "v2.5.0", "v2.6.0"].includes(version) && <a className="text-link" href={`${REPO}/releases/tag/${version}`}>Release files</a>}
+      {["v2.3.0", "v2.4.0", "v2.4.1", "v2.5.0", "v2.6.0", "v2.6.1"].includes(version) && <a className="text-link" href={`${REPO}/releases/tag/${version}`}>Release files</a>}
     </div>
   </details>;
 }

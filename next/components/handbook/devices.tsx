@@ -28,6 +28,7 @@ export function Android() {
     </Section>
     <Section id="update" number="04" title="Keep your history when updating">
       <p>Export a copy first and keep it somewhere private. Install the new signed APK over your current copy. If Android rejects the update, check its version and signer before going further. Uninstalling deletes your local data.</p>
+      <p>Skip Clear and Reset when updating. Both actions prevent you from importing days that started before the action in their recorded time zone, including today. An earlier export won’t restore those days.</p>
       <p>Smart storage keeps detailed app sessions for three calendar months and network samples for 30 days. Daily summaries stay on the phone. Read about <a href={`${REPO}/blob/main/android/guide/design.md`}>storage, exports and manufacturer settings</a>.</p>
     </Section>
   </>;

@@ -267,7 +267,8 @@ test("releases show the command, requirements and individual Linux files", async
   await page.goto("/releases");
   const latest = page.getByRole("article").first();
   await expect(latest).toHaveAccessibleName("Linux v" + VERSION);
-  await expect(latest).toContainText("graphics acceleration");
+  await expect(latest).toContainText("Mappings and Keybindings");
+  await expect(page.locator('details[id="v2.6.1"]')).toContainText("graphics acceleration");
   await expect(latest).toContainText("Install & restart");
   await expect(latest.getByText(INSTALL, {exact:true})).toBeVisible();
   await expect(latest.getByText(/glibc/)).toBeVisible();
@@ -324,7 +325,7 @@ test("previous release notes can be read and closed with the keyboard",async({pa
   await page.keyboard.press("Enter");
   const link = entry.getByRole("link",{name:"Release files"});
   await expect(link).toBeVisible();
-  await expect(link).toHaveAttribute("href",/releases\/tag\/v2\.6\.0$/);
+  await expect(link).toHaveAttribute("href",/releases\/tag\/v2\.6\.1$/);
   await page.keyboard.press("Space");
   await expect(link).toBeHidden();
 });

@@ -97,7 +97,7 @@ PY
 # macOS ships its own release, independent of the Linux updater.
 # Use the system Bash 3.2 and tools bundled with macOS.
 mac_install() (
-  version=2.6.0
+  version=2.6.2
   name='HyprTrack Desktop.app'
   release="https://github.com/wrestle-R/HyprTrack/releases/download/macos-v$version"
   launch=true
@@ -240,8 +240,8 @@ main() {
   esac
   local bin="$HOME/.local/bin" auto=false replace=false
   local target="$bin/hyprtrack-desktop.AppImage" recorder="$bin/hyprtrack/collector/hyprtrack-monitor.py"
-  local url='https://github.com/wrestle-R/HyprTrack/releases/download/v2.6.1/HyprTrack.Desktop_2.6.1_amd64.AppImage'
-  local digest='2c1e3372bda2f8e3959ac73123324296b7dbcdc755d7ac4edd5ce8f7db1e678e'
+  local url='https://github.com/wrestle-R/HyprTrack/releases/download/v2.6.2/HyprTrack.Desktop_2.6.2_amd64.AppImage'
+  local digest='d937565aa4dec24943bd5d9bb6e23f52030a0ae657f6cb9cd0bbcfbee564bc5e'
   python3 -c 'import sys,sqlite3; sys.exit(sys.version_info < (3,10))' || die "Install Python 3.10+ with SQLite."
   local option
   for option in "$@"; do
@@ -262,7 +262,7 @@ main() {
   local reused=true
   if [[ ! -e $target || $(sha256sum <"$target") != "$digest  -" ]]; then
     if [[ -e $target && $replace != true ]]; then
-      die "A different AppImage is installed. Quit it and pass --replace to replace it with v2.6.1."
+      die "A different AppImage is installed. Quit it and pass --replace to replace it with v2.6.2."
     fi
     tmp=$(mktemp -d "$bin/.hyprtrack.XXXXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
@@ -273,7 +273,7 @@ main() {
     reused=false
   fi
   chmod u+x "$target"
-  printf 'Verified HyprTrack v2.6.1 at %s\n' "$target"
+  printf 'Verified HyprTrack v2.6.2 at %s\n' "$target"
   # Close the install lock in both children and never feed a shell pipe to them.
   local state="${XDG_STATE_HOME:-$HOME/.local/state}/hyprtrack"
   mkdir -p "$state"
