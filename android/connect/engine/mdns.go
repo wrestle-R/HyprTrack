@@ -90,6 +90,9 @@ func discover(parent context.Context, nets []network, id string, group *net.UDPA
 	results := make(chan net.Conn)
 	active := 0
 	for _, nw := range nets {
+		if nw.overlay() {
+			continue
+		}
 		if active >= 12 {
 			break
 		}

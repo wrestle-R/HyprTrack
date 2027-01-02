@@ -102,7 +102,7 @@ internal fun percent(part: Long, total: Long): String {
             if (readings == 0) {
                 Title("No readings", 26)
                 Gap(6)
-                Note("No screen time was recorded for these dates. Try another date range.")
+                Note("No activity recorded.")
             } else {
                 Title(duration(report.total), 42)
                 Gap(8)
@@ -155,7 +155,6 @@ internal fun percent(part: Long, total: Long): String {
 @Composable internal fun ActivityEntry(open: () -> Unit) {
     Panel {
         ReportHeader("Activity", "All apps", APPS, open)
-        Note("Find installed or excluded apps and review your timeline.")
     }
 }
 
@@ -191,7 +190,7 @@ internal fun percent(part: Long, total: Long): String {
                 PairOfMetrics("Unlocks", report.unlocks?.toString() ?: "Unknown",
                     "Pickups", report.pickups?.toString() ?: "Unknown")
                 Gap(6)
-                Note("Pickups use screen wakes as an estimate. Counts include only days with readings.")
+                Note("Pickups are estimated from screen wakes.")
             }
             if (!remote) {
                 Rule()
@@ -199,8 +198,8 @@ internal fun percent(part: Long, total: Long): String {
                 PairOfMetrics("Productive", if (classified) duration(report.classTime(categories, "Productive")) else "Unset",
                     "Entertainment", if (classified) duration(report.classTime(categories, "Entertainment")) else "Unset")
                 Gap(6)
-                Note(if (classified) "Only time in apps you classified is included."
-                    else "Choose All apps above to classify how you use each app.")
+                Note(if (classified) "Classified apps only."
+                    else "Classify apps in Activity.")
             }
         }
     }, {
@@ -345,17 +344,14 @@ internal fun percent(part: Long, total: Long): String {
 
 @Composable internal fun Insights(
     s: State, report: Report, range: ReportRange, previous: Report?, priorNote: String?,
-    categories: Map<String, Classification>,
-    remote: Boolean, wide: Boolean, inspect: (String) -> Unit
+    remote: Boolean, wide: Boolean
 ) {
     val combined = LocalOverlap.current
     val series = LocalCombinedSeries.current
-    val facts = remember(report, previous, s.today, s.labels, categories, combined, series, range) {
-        if (combined == null) reportFacts(report, previous, s.today, categories, s::label)
-        else combinedFacts(range, combined, series)
-    }
+    val comparison = !remote && previous != null
+    val sessions = s.focusEnabled && combined != null && range.count == 1
     val days = report.days.filter { it.hasUsageReading }
-    Split(wide, {
+    Split(wide && (comparison || sessions), {
         if (combined != null) Panel { SharedTime(range, combined, series) } else Panel {
             Title(if (range.count > 1) "Weekly rhythm" else "Hourly rhythm", 22)
             Gap(4)
@@ -372,7 +368,6 @@ internal fun percent(part: Long, total: Long): String {
                 PairOfMetrics("Active days", "${report.active} of ${range.count}",
                     "App switches", days.sumOf { it.switches }.toString())
                 Gap(6)
-                if (!remote) Note("A switch counts when you change apps within five minutes while unlocked.")
                 if (!remote && s.focusEnabled) {
                     Gap(16)
                     Metric("Focus time", duration(report.focused))
@@ -380,28 +375,11 @@ internal fun percent(part: Long, total: Long): String {
             }
         }
     }, {
-        Panel {
-            Title("What stood out", 21)
-            Gap(12)
-            if (facts.isEmpty()) Note("There are too few recorded sessions to show a pattern for these dates.")
-            facts.forEachIndexed { i, fact ->
-                if (i > 0) Rule()
-                Text(fact.heading, color = ink, style = MaterialTheme.typography.labelLarge)
-                Gap(4)
-                Note(fact.text)
-                fact.id?.let { id ->
-                    Text(s.label(id), color = accent, style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { inspect(id) }
-                            .padding(vertical = 14.dp))
-                }
-            }
-            if (s.focusEnabled && combined != null && range.count == 1) LongDesktopSessions(combined)
-            if (!remote && days.isNotEmpty()) {
-                Rule()
-                Text("Screen time", style = MaterialTheme.typography.labelLarge)
-                Gap(4)
-                UsageComparison(s, range, report.total, previous, priorNote)
-            }
+        if (sessions && combined != null) Panel { LongDesktopSessions(combined) }
+        if (comparison && days.isNotEmpty()) Panel {
+            Text("Screen time", style = MaterialTheme.typography.labelLarge)
+            Gap(4)
+            UsageComparison(s, range, report.total, previous, priorNote)
         }
     })
     if (report.pickups != null || report.unlocks != null) {

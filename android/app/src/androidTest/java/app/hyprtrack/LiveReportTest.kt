@@ -426,7 +426,13 @@ class LiveReportTest {
             ui.onNodeWithContentDescription("Phone only by hour").assertExists()
             ui.onNodeWithTag("tab-$TODAY").performClick()
             list.performScrollToNode(hasTestTag("combined-chart"))
-            rpc(operation("revoke","*"))
+            rpc(operation("disconnect","*"))
+            ui.waitUntil(15000) { ui.onAllNodesWithText("Offline ·", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            combined.assertIsSelected()
+            ui.onNodeWithTag("combined-chart").assertExists()
+            // Remote loss is indistinguishable from going out of range.
+            // Removing the pairing on this device must evict its snapshot.
+            runBlocking { check(Connect.change(operation("revoke","*"))) }
             ui.waitUntil(15000) { !shown(newLabel) && !shown(marker) && shown("Desktop disconnected. Showing this phone.") }
             ui.onNodeWithTag("combined-total").assertDoesNotExist()
             ui.onNodeWithTag("combined-chart").assertDoesNotExist()

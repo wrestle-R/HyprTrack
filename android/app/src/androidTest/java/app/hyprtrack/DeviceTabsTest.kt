@@ -50,11 +50,13 @@ class DeviceTabsTest {
             }
         }
         val scanner = ui.onNodeWithText("Scan desktop QR code")
-        val labels = listOf("Off", "Local network only", "Embedded Tailscale", "Direct internet")
+        val labels = listOf("Off", "Local network", "Direct internet")
         val routes = labels.map { ui.onNodeWithText(it) }
         for (first in listOf(true, false)) {
             ui.runOnIdle { preferences = first }
             ui.onNodeWithText(if (first) "Connection preferences" else "Connected devices").assertIsDisplayed()
+            ui.onNodeWithText("Embedded Tailscale").assertDoesNotExist()
+            ui.onNodeWithText("Paste pairing code").assertExists()
             val positions = routes.map { it.getUnclippedBoundsInRoot().top }
             assertTrue(positions.zipWithNext().all { (a, b) -> a < b })
             val scanTop = scanner.getUnclippedBoundsInRoot().top
@@ -102,7 +104,7 @@ class DeviceTabsTest {
             status = LinkState(mode = "direct")
             offer = invite("Studio")
         }
-        ui.onNodeWithText("Choose Local network only", substring = true).assertExists()
+        ui.onNodeWithText("Choose Local network", substring = true).assertExists()
         ui.onNodeWithText("Pair").assertDoesNotExist()
         ui.onNodeWithText("Got it").performClick()
         ui.runOnIdle {

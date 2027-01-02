@@ -37,9 +37,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         destination.value = savedInstanceState?.getString("tab") ?: intent.entryPage()
         widgetPeriod.value = savedInstanceState?.getString("widgetPeriod") ?: intent.widgetRange()
-        if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         enableEdgeToEdge()
         setContent {
+            prefVersion()
+            val secure = tracker.prefs.getBoolean("secureScreen", false)
+            androidx.compose.runtime.LaunchedEffect(secure) {
+                val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+                if (secure) window.addFlags(flag) else window.clearFlags(flag)
+                if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!secure)
+            }
             val model by tracker.state.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
             // A widget tap opens this phone, even if a live desktop report was in front.
             key(entry.intValue) {

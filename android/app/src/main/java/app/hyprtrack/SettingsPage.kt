@@ -51,7 +51,7 @@ private enum class Section(val label: String, val icon: SettingsIcon, val keywor
     Connection("Connection preferences", SettingsIcon.Connection,
         "choose how your devices connect sync synchronization direct internet Tailscale local only Wi-Fi wifi LAN relay network disable offline"),
     Appearance("Appearance", SettingsIcon.Appearance,
-        "theme original HyprTrack follow system light dark AMOLED mode material you dynamic wallpaper colors colours reduce motion and haptics vibration feedback"),
+        "screenshots screen sharing recents privacy theme original HyprTrack follow system light dark AMOLED mode material you dynamic wallpaper colors colours reduce motion and haptics vibration feedback"),
     Widgets("Widgets", SettingsIcon.Widgets,
         "add edit home screen widget launcher pin goal top apps phone pickups network weekly screen time"),
     Notifications("Notifications", SettingsIcon.Notifications,
@@ -234,8 +234,7 @@ private val sections = linkedMapOf(
                     }
                     Section.Connection -> if (connection.error) "Unavailable" else when (connection.mode) {
                         "off" -> "Sync off"
-                        "local" -> "Local network only"
-                        "tailscale" -> "Embedded Tailscale"
+                        "local" -> "Local network"
                         "direct" -> "Direct internet"
                         else -> null
                     }
@@ -281,16 +280,17 @@ private val sections = linkedMapOf(
     shape: RoundedCornerShape, open: () -> Unit
 ) {
     val requester = remember { FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalInputModeManager.current.inputMode == androidx.compose.ui.input.InputMode.Keyboard
     var focused by remember { mutableStateOf(false) }
     SettingsDestination(item.icon, item.label, detail, value, grouped = true,
-        featured = item == Section.Devices || item == Section.Connection,
+        featured = false,
         modifier = Modifier.focusRequester(requester)
             .onFocusChanged { focused = it.isFocused }
             .focusProperties { canFocus = true }
-            .then(if (focused) Modifier.border(2.dp, accent, shape) else Modifier), action = open)
+            .then(if (keyboard && focused) Modifier.border(2.dp, accent, shape) else Modifier), action = open)
     // Clickable brings the focus target into view without a second scroll.
     LaunchedEffect(restore) {
-        if (restore) {
+        if (keyboard && restore) {
             withFrameNanos { }
             requester.requestFocus()
         }
@@ -341,6 +341,8 @@ private val sections = linkedMapOf(
     ThemeChoices(compact = with(LocalDensity.current) { height.toDp() < 560.dp * fontScale })
     Gap(18)
     HorizontalDivider(color = divider)
+    SettingSwitch("Hide screen previews", "Block screenshots, mirroring and app previews.",
+        prefs.getBoolean("secureScreen", false)) { prefs.edit().putBoolean("secureScreen", it).apply() }
     SettingSwitch("Reduce motion", "Limit animated transitions and story effects.",
         prefs.getBoolean("reduceMotion", false)) { prefs.edit().putBoolean("reduceMotion", it).apply() }
     SettingSwitch("Haptic feedback", "Feel a tap when changing tabs or themes.",

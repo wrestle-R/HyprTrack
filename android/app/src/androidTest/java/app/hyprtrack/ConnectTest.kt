@@ -73,7 +73,10 @@ class ConnectTest {
             assertEquals(invite, scan)
             assertEquals(id, checkedInvite(scan).getString("id"))
             assertTrue(runCatching { checkedInvite(scan,System.currentTimeMillis()+180000) }.isFailure)
-            val pairing = operation("pair").put("qr",scan)
+            val copy = "HT1." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(invite.toByteArray())
+            assertEquals(scan, decodePairCode(copy))
+            assertTrue(runCatching { decodePairCode("invalid") }.isFailure)
+            val pairing = operation("pair").put("qr",decodePairCode(copy))
             val pending = async(Dispatchers.IO) { phone.commandJson(pairing) }
             withTimeout(12000L) {
                 while (server.status().getJSONArray("pending").length() == 0) delay(50)

@@ -10,8 +10,19 @@ import (
 	"time"
 )
 
-// Each socket belongs to a specific on-link RFC1918 address. Never bind a
-// wildcard, guess a gateway, resolve a QR hostname or use an arbitrary VPN.
+// Each socket belongs to a specific LAN or system tunnel address.
+// A carrier's shared address on a cellular adapter is never a LAN.
+var overlayRange = netip.MustParsePrefix("100.64.0.0/10")
+
+func systemTunnel(name string, p netip.Prefix) bool {
+	name = strings.ToLower(name)
+	return p.Bits() == 32 && overlayRange.Contains(p.Addr()) &&
+		(strings.HasPrefix(name, "tailscale") || strings.HasPrefix(name, "utun") || strings.HasPrefix(name, "tun"))
+}
+func (nw network) overlay() bool {
+	return nw.subnet.Bits() == 32 && overlayRange.Contains(nw.subnet.Addr())
+}
+
 type network struct {
 	index  int
 	subnet netip.Prefix // host bits retained for binding
@@ -34,6 +45,9 @@ func allowed(prefix netip.Prefix) bool {
 }
 
 func (nw network) contains(ip netip.Addr) bool {
+	if nw.overlay() {
+		return overlayRange.Contains(ip)
+	}
 	return ip.Is4() && nw.subnet.Contains(ip)
 }
 
@@ -123,13 +137,23 @@ func (l *lan) refresh() {
 		if _, exists := l.bindings[nw]; exists || len(l.bindings) >= 12 {
 			continue
 		}
-		listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: nw.ip()})
+		// Multicast does not traverse the tunnel. Reuse the advertised port
+		// on restart, falling back only if another instance owns it.
+		addr := &net.TCPAddr{IP: nw.ip()}
+		if nw.overlay() {
+			addr.Port = 47821
+		}
+		listener, err := net.ListenTCP("tcp4", addr)
+		if err != nil && addr.Port != 0 {
+			addr.Port = 0
+			listener, err = net.ListenTCP("tcp4", addr)
+		}
 		if err != nil {
 			continue
 		}
 		ctx, cancel := context.WithCancel(l.ctx)
 		b := binding{tcp: listener, cancel: cancel}
-		if l.group != nil {
+		if l.group != nil && !nw.overlay() {
 			b.mdns = respond(nw, l.opts.ID, uint16(listener.Addr().(*net.TCPAddr).Port), l.group)
 		}
 		l.bindings[nw] = b

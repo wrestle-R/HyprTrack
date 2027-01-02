@@ -181,6 +181,28 @@ internal suspend fun loadPeer(
     return LiveReport(merged, labels, Overlap(pTotal, dTotal, together, pTotal + dTotal - together), rows, series, phone)
 }
 
+// Only complete, read-only reports live in process memory. Never cache an
+// invitation, protocol pages, Wrapped or an in-flight half of a comparison.
+internal data class SnapshotKey(val peer: String, val both: Boolean, val from: LocalDate,
+    val through: LocalDate, val zone: ZoneId)
+internal data class ReportSnapshot(val report: LiveReport, val at: Long, val connection: Long)
+internal object ReportCache {
+    private val reports = linkedMapOf<SnapshotKey, ReportSnapshot>()
+    var epoch by mutableIntStateOf(0)
+        private set
+    @Synchronized fun read(key: SnapshotKey?) = key?.let { reports[it] }
+    @Synchronized fun put(key: SnapshotKey?, value: ReportSnapshot, expected: Int) {
+        if (key == null || expected != epoch) return
+        reports.remove(key)
+        reports[key] = value
+        while (reports.size > 6) reports.remove(reports.keys.first())
+    }
+    @Synchronized fun retain(peers: Set<String>) {
+        if (reports.keys.removeAll { it.peer !in peers }) epoch++
+    }
+    @Synchronized fun clear() { reports.clear(); epoch++ }
+}
+
 @Composable fun DeviceReport(s: State, from: LocalDate, through: LocalDate,
     content: @Composable (State,List<Day>,Boolean) -> Unit) {
     DeviceRange(s,from,through,null,content)
@@ -198,18 +220,15 @@ internal suspend fun loadPeer(
     val status by Connect.state.collectAsState(context = Dispatchers.Main.immediate)
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val active = lifecycle.isAtLeast(Lifecycle.State.STARTED)
-    val peers = status.devices.filter { it.online && !it.paused && status.mode != "off" }
+    val peers = status.devices.filter { (it.online || year == null) && !it.paused && status.mode != "off" }
     var selection by remember { mutableStateOf("") }
     var both by remember { mutableStateOf(false) }
     val selected = peers.firstOrNull { it.id == selection }
     var attempt by remember { mutableIntStateOf(0) }
-    val window = androidx.activity.compose.LocalActivity.current?.window
-    if (selected != null && window != null) DisposableEffect(window) {
-        val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
-        val alreadySecure = window.attributes.flags and flag != 0
-        window.addFlags(flag)
-        onDispose { if (!alreadySecure) window.clearFlags(flag) }
-    }
+    val epoch = ReportCache.epoch
+    val zone = ZoneId.systemDefault()
+    val cacheKey = if (selected != null && year == null && ChronoUnit.DAYS.between(from, through) < 31)
+        SnapshotKey(selected.id, both, from, through, zone) else null
     Column(Modifier.fillMaxSize()) {
         if (peers.isNotEmpty()) {
             DeviceTabs(selected == null, selected != null && both, peers.map { it.name }, peers.indexOfFirst { it.id == selection }) { index, combine ->
@@ -229,10 +248,10 @@ internal suspend fun loadPeer(
                 Modifier.padding(vertical = 12.dp))
             return@Column
         }
-        key(from, through, selected?.id, selected?.lastConnected, both, if (selected == null) 0 else status.generation, attempt) {
+        key(from, through, selected?.id, both, zone, if (selected == null) 0 else epoch, attempt) {
             var phone by remember { mutableStateOf<List<Day>?>(null) }
             var failed by remember { mutableStateOf(false) }
-            var live by remember { mutableStateOf<LiveReport?>(null) }
+            var snapshot by remember { mutableStateOf(ReportCache.read(cacheKey)) }
             var manualRefresh by remember { mutableIntStateOf(0) }
             // Keep the same slots across stop/resume. The effect alone owns
             // the range subscription and releases it while the app is hidden.
@@ -247,10 +266,10 @@ internal suspend fun loadPeer(
                 }
             }
             val rows = phone
-            if (selected != null && (!both || rows != null)) {
+            if (selected != null && selected.online && (!both || rows != null)) {
                 val pages = remember { java.util.concurrent.ConcurrentHashMap<String, JSONObject>() }
                 DisposableEffect(pages) { onDispose { pages.clear() } }
-                LaunchedEffect(rows) {
+                LaunchedEffect(rows, selected.lastConnected, status.generation) {
                     // Honor a manual request on every range. A periodic refresh
                     // only affects current reports. Wrapped holds a snapshot.
                     app.reportRefreshes.filter { manual ->
@@ -263,7 +282,9 @@ internal suspend fun loadPeer(
                                 }
                             }
                             withContext(Dispatchers.Main.immediate) {
-                                live = report
+                                val completed = ReportSnapshot(report, System.currentTimeMillis(), selected.lastConnected)
+                                ReportCache.put(cacheKey, completed, epoch)
+                                snapshot = completed
                                 if (manual) manualRefresh++
                                 failed = false
                             }
@@ -272,16 +293,24 @@ internal suspend fun loadPeer(
                         } catch (_: Exception) {
                             pages.clear()
                             withContext(Dispatchers.Main.immediate) {
-                                live = null
                                 failed = true
                             }
                         }
                     }
                 }
             }
-            val result = live
+            val saved = snapshot
+            val result = saved?.report
+            if (selected != null && saved != null && year == null) {
+                val live = selected.online && !failed && selected.lastConnected == saved.connection
+                val stamp = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
+                    java.text.DateFormat.SHORT).format(java.util.Date(saved.at))
+                Note(if (live) "Live · $stamp" else "Offline · $stamp",
+                    Modifier.padding(vertical = 4.dp), color = if (live) accent else hint)
+            }
             when {
-                failed -> Column {
+                selected != null && !selected.online && result == null -> Note("Offline · No saved report for these dates.")
+                failed && result == null -> Column {
                     Note(if (selected == null) "Couldn’t read this range." else "Report unavailable. Check both devices and their clocks.")
                     TextButton(onClick = { attempt++ }) { Text("Try again") }
                 }

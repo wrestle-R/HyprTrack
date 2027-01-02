@@ -2,9 +2,7 @@ package app.hyprtrack
 
 import androidx.compose.ui.res.stringResource
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -33,22 +31,26 @@ import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
 
-private val methods = linkedMapOf("off" to "Off", "local" to "Local network only",
-    "tailscale" to "Embedded Tailscale", "direct" to "Direct internet")
+private val methods = linkedMapOf("off" to "Off", "local" to "Local network", "direct" to "Direct internet")
 private val explanations = mapOf(
-    "off" to "Stop all connections. Your pairings stay on this phone.",
-    "local" to "Use the same private Wi-Fi or hotspot. No internet or external signaling.",
-    "tailscale" to "Sign in to Tailscale on both devices. Only HyprTrack uses this connection. Local Wi-Fi comes first.",
+    "off" to "Keep pairings, stop sharing.",
+    "local" to "Shared Wi-Fi, hotspot or system Tailscale.",
     "direct" to if (BuildConfig.DIRECT_CONFIGURED)
-        "Try Wi-Fi, then encrypted WebRTC through Cloudflare or directly. An encrypted WebSocket is the last fallback. Cloudflare sees connection times and IP addresses."
-    else "Unavailable in this build. The internet signaling service hasn’t been configured."
+        "Encrypted across networks. Cloudflare can see IPs and connection times."
+    else "Unavailable in this build."
 )
+
+internal fun decodePairCode(text: String): String {
+    val code = text.trim()
+    require(code.length in 5..5500 && code.startsWith("HT1."))
+    return String(java.util.Base64.getUrlDecoder().decode(code.substring(4)), Charsets.UTF_8)
+}
 
 internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()): JSONObject {
     require(raw.length in 1..4096)
     val offer = JSONObject(raw)
     require(offer.getInt("version") == 1 && offer.getLong("expires") in (now / 1000 + 1)..(now / 1000 + 150))
-    require(offer.getString("mode") in listOf("local","tailscale","direct"))
+    require(offer.getString("mode") in listOf("local","direct"))
     val token = Regex("[A-Za-z0-9_-]{43}")
     require(token.matches(offer.getString("id")) && token.matches(offer.getString("nonce")))
     val name = offer.getString("name")
@@ -65,6 +67,7 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var routeChange by remember { mutableStateOf(false) }
+    var paste by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf<String?>(null) }
     var rename by remember { mutableStateOf<Peer?>(null) }
@@ -81,7 +84,8 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
                 message = when {
                     ok && paired -> "Paired. Choose the desktop above your report."
                     ok -> null
-                    paired -> "Connection failed. Check both devices, then scan a new code."
+                    paired && status.mode == "direct" -> "Pairing failed. Check internet access and approve a fresh code on the desktop."
+                    paired -> "Can’t reach the desktop. Check Wi-Fi or Tailscale on both devices, or choose Direct internet on both. Use a fresh code."
                     else -> "Couldn’t change the connection. Check network access and try again."
                 }
                 if (ok && paired && scan) close()
@@ -132,15 +136,6 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
                     }
                     RadioButton(key == status.mode, null, enabled = enabled, modifier = Modifier.padding(start = 14.dp))
                 }
-                if (key == "tailscale" && status.mode == key) {
-                    val url = Uri.parse(status.auth)
-                    if (url.scheme == "https" && url.host == "login.tailscale.com" && url.userInfo == null) {
-                        OutlinedButton(onClick = {
-                            Connect.signingIn = true
-                            context.launchSafely(Intent(Intent.ACTION_VIEW,url))
-                        }) { Text("Sign in to Tailscale") }
-                    } else Note("If your network requires approval, authorize this device in Tailscale.")
-                }
             }
         }
         if (routeChange) feedback()
@@ -160,10 +155,12 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
                 Title("Connected devices", 19, modifier = Modifier.semantics { heading() })
             }
             Gap()
-            Note("On your computer, open HyprTrack and choose Settings → Devices → Pair a phone. The camera only scans the code.")
+            Note("Desktop → Settings → Devices → Pair a phone")
             Gap()
             Button(onClick = { requestCamera() }, enabled = !busy && !status.error,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Scan desktop QR code") }
+            OutlinedButton(onClick = { paste = true }, enabled = !busy && !status.error,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Paste pairing code") }
             if (denied) SettingAction("Open camera settings", "Allow Camera, then scan the desktop code again.") {
                 context.launchSafely(context.appDetails())
             }
@@ -174,7 +171,6 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
                 }
             }
             Gap(10)
-            Note("Each device keeps its own history.")
             Note(stringResource(R.string.sharing_availability))
             for (peer in status.devices) key(peer.id) {
                 Gap()
@@ -220,6 +216,25 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
             Gap()
         }
     }
+    if (paste) {
+        var code by remember { mutableStateOf("") }
+        var invalid by remember { mutableStateOf(false) }
+        AlertDialog(onDismissRequest = { paste = false }, title = { Title("Paste pairing code") },
+            text = { Column {
+                OutlinedTextField(code, { code = it.take(5501); invalid = false },
+                    label = { Text("One-time code") }, singleLine = true, isError = invalid,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password))
+                if (invalid) Note("Invalid or expired. Copy a fresh code.")
+            } },
+            confirmButton = { TextButton(enabled = code.isNotBlank(), onClick = {
+                pending = runCatching { checkedInvite(decodePairCode(code)) }.getOrNull()
+                invalid = pending == null
+                if (!invalid) { paste = false; message = null }
+            }) { Text("Continue") } },
+            dismissButton = { TextButton(onClick = { paste = false }) { Text("Cancel") } })
+    }
     pending?.let { offer ->
         InviteConfirmation(offer, status, dismiss = { pending = null }) { startLocal ->
             pending = null
@@ -264,7 +279,7 @@ private fun available(mode: String) = mode != "direct" || BuildConfig.DIRECT_CON
         expired -> "This code has expired. Show a new code on your desktop."
         status.error -> "Secure pairing storage is unavailable. Reset connections before pairing."
         !available(mode) -> "$route is unavailable in this build. Choose another method on both devices."
-        mode != status.mode && !firstLocal -> "Choose $route in Connection preferences, then scan a new code."
+        mode != status.mode && !firstLocal -> "Choose $route in Connection preferences, then use a fresh code."
         else -> null
     }
     AlertDialog(
@@ -280,10 +295,10 @@ private fun available(mode: String) = mode != "direct" || BuildConfig.DIRECT_CON
                 }
                 Gap()
                 if (firstLocal && problem == null) {
-                    Text("Turn on local sharing for this Wi-Fi network or hotspot. No internet connection is needed.")
+                    Text("Enable sharing over Wi-Fi or your system tunnel.")
                     Gap()
                 }
-                Text(problem ?: "Check the computer name. Approve this phone there to let both devices read each other’s reports.")
+                Text(problem ?: "Approve on the desktop to share reports both ways.")
             }
         },
         confirmButton = {

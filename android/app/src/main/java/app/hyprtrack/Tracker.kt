@@ -242,6 +242,7 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
     fun setRetention(mode: Retention) = change {
         prefs.edit().putString("retention", mode.name).commit()
         store.maintain(mode, LocalDate.now())
+        ReportCache.clear()
     }
 
     fun erase(reset: Boolean = false) = change {
@@ -263,6 +264,7 @@ class Tracker : Application(), androidx.work.Configuration.Provider {
     }
 
     private fun clearSnapshots() {
+        ReportCache.clear()
         java.io.File(cacheDir, "wrapped").deleteRecursively()
     }
 

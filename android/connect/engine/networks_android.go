@@ -12,7 +12,7 @@ package engine
 
 static int lan_address(struct ifaddrs *i, unsigned int *ip, unsigned int *mask) {
 	if (!i->ifa_addr || !i->ifa_netmask || i->ifa_addr->sa_family != AF_INET ||
-	    !(i->ifa_flags & IFF_UP) || (i->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT))) return 0;
+	    !(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK)) return 0;
 	*ip = ntohl(((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr);
 	*mask = ntohl(((struct sockaddr_in *)i->ifa_netmask)->sin_addr.s_addr);
 	return if_nametoindex(i->ifa_name);
@@ -40,7 +40,7 @@ func networks() []network {
 		}
 		addr := netip.AddrFrom4([4]byte{byte(ip >> 24), byte(ip >> 16), byte(ip >> 8), byte(ip)})
 		prefix := netip.PrefixFrom(addr, bits.OnesCount32(uint32(mask)))
-		if allowed(prefix) {
+		if systemTunnel(C.GoString(i.ifa_name), prefix) || i.ifa_flags&C.IFF_POINTOPOINT == 0 && allowed(prefix) {
 			result = append(result, network{idx, prefix})
 		}
 	}

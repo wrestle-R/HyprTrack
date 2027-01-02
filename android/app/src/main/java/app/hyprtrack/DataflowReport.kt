@@ -90,8 +90,8 @@ internal fun LazyListScope.dataflow(
                         Gap(6)
                     }
                     Note("${recorded.size} of ${range.count} days measured. " +
-                        if (remote) "Device totals can arrive late. These are historical readings."
-                        else "Android can delay these historical totals. Live speed is unavailable.")
+                        if (remote) "Readings may lag."
+                        else "Android readings may lag.")
                     val last = recorded.last()
                     last.networkThrough?.let { Note("Last reading · ${last.stamp(it, true)}") }
                 } else {
@@ -179,7 +179,7 @@ internal fun LazyListScope.dataflow(
                     Reading("${day.stamp(sample.start)} to ${day.stamp(sample.end)}", day.stamp(sample.start), bytes)
                 }
                 SeriesChart(points, "Transfer readings", ::formatBytes)
-                Note("Each bar covers one measurement interval. Intervals can differ in length.")
+                Note("Intervals vary in length.")
             }
         } else CalendarTrend(range, report.days, listOf(Interval.DAY, Interval.MONTH),
             "Transfer history", ::formatBytes, filter.grouping) { day ->

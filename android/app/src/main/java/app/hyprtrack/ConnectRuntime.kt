@@ -144,7 +144,7 @@ internal object Connect : DefaultLifecycleObserver {
     }
     override fun onStop(owner: LifecycleOwner) {
         visible = false
-        state.value = LinkState()
+        state.value = state.value.copy(devices = state.value.devices.map { it.copy(online = false) })
         val waitForAuth = signingIn
         grace = app.scope.launch {
             if (waitForAuth) delay(120_000)
@@ -177,6 +177,7 @@ internal object Connect : DefaultLifecycleObserver {
 
     private fun fault() {
         closeLocked()
+        ReportCache.clear()
         state.value = LinkState(error = true)
     }
 
@@ -195,6 +196,8 @@ internal object Connect : DefaultLifecycleObserver {
             Peer(d.getString("id"), d.getString("name"), d.optBoolean("online"),
                 d.optBoolean("paused"), d.optString("route"), d.optLong("latency"), d.optString("platform"), d.optLong("lastConnected"))
         }
+        if (snapshot.getString("mode") == "off") ReportCache.retain(emptySet())
+        else ReportCache.retain(peers.filterNot { it.paused }.map { it.id }.toSet())
         if (visible) state.value = LinkState(snapshot.getString("mode"), peers,
             snapshot.optString("authURL"), generation = generation)
     }
@@ -203,6 +206,7 @@ internal object Connect : DefaultLifecycleObserver {
         lock.withLock {
             closeLocked()
             state.value = LinkState()
+            ReportCache.clear()
             storage.clear()
         }
     }

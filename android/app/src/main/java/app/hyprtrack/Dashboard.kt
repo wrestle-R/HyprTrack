@@ -201,11 +201,12 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
         }
         VerticalDivider(color = divider)
     } else {
-        HorizontalDivider(color = divider)
         // The longest label takes just over 51 dp in Outfit at normal size.
         // Keep the user's text size and move the icons beside their labels
         // when four columns would split a word.
-        BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+        val dock = RoundedCornerShape(28.dp)
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
+            .clip(dock).background(sheet).border(1.dp, divider, dock).padding(5.dp).selectableGroup()) {
             if (maxWidth < 55.dp * tabs.size * scale) {
                 Column {
                     for (pair in tabPairs) Row(Modifier.fillMaxWidth()) {
@@ -223,13 +224,13 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
     tab: String, active: Boolean, select: (String) -> Unit, modifier: Modifier,
     short: Boolean = false, beside: Boolean = false
 ) {
-    val color = if (active) accent else hint
-    val highlight = if (active) accent.copy(alpha = .14f) else Color.Transparent
+    val color = if (active) MaterialTheme.colorScheme.onPrimary else hint
+    val highlight = if (active) accent else Color.Transparent
     val labelWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
-    val target = modifier.testTag("tab-$tab").clip(RoundedCornerShape(16.dp))
+    val target = modifier.testTag("tab-$tab").clip(RoundedCornerShape(23.dp)).background(highlight)
         .selectable(active, role = Role.Tab) { select(tab) }
     if (beside) {
-        Row(target.background(highlight).heightIn(min = 52.dp).padding(4.dp),
+        Row(target.heightIn(min = 52.dp).padding(4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Glyph(tab, color, 20)
             Text(tab, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
@@ -238,11 +239,11 @@ private fun tabName(tab: String) = if (tab == APPS) "Activity" else tab
         return
     }
     Column(target
-        .heightIn(min = if (short) 56.dp else 72.dp)
-        .padding(vertical = if (short) 2.dp else 10.dp),
+        .heightIn(min = if (short) 52.dp else 62.dp)
+        .padding(vertical = if (short) 2.dp else 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = if (short) Arrangement.Center else Arrangement.Top) {
-        Box(Modifier.size(54.dp, 32.dp).background(highlight, CircleShape),
+        Box(Modifier.size(42.dp, 25.dp),
             contentAlignment = Alignment.Center) {
             Glyph(tab, color)
         }
@@ -362,7 +363,7 @@ private val listPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
                     item { DashboardStats(s, report, range, categories, remote, wide, go) }
                 }
                 INSIGHTS -> if (!denied || hasUsage) item {
-                    key(range) { Insights(s, report, range, previous, priorNote, categories, remote, wide, inspect) }
+                    key(range) { Insights(s, report, range, previous, priorNote, remote, wide) }
                 }
                 APPS -> applications(effective, report, range, categories, activity, remote, inspect, history, combined)
                 FLOW -> dataflow(s, report, range, past, flowFilters, remote, wide, inspect)

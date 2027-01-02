@@ -184,7 +184,7 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
             Title(duration(total), if (total >= 1000 * 60 * MINUTE) 36 else 42, modifier = Modifier.testTag("combined-total"))
             Gap(4)
             Note(when {
-                split.both > 0L -> "Both device totals include ${duration(split.both)} of shared time. Combined counts it once."
+                split.both > 0L -> "${duration(split.both)} of shared time counted once."
                 total > 0L -> "No time on both screens at once."
                 else -> "Neither device recorded screen time."
             })
@@ -192,8 +192,8 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
             Title("Overlap unavailable", 22, modifier = Modifier.testTag("combined-incomplete"))
             Gap(5)
             Note(if (phone.days.none { it.hasUsageReading } || desktop.days.none { it.hasUsageReading })
-                "Both devices need a reading for these dates. Try a different range."
-                else "Only separate totals are reliable. Check both clocks or try a shorter range with session details.")
+                "Missing readings for these dates."
+                else "Check both clocks or try a shorter range.")
         }
         if (split != null && split.total > 0) {
             Gap(14)
@@ -478,11 +478,6 @@ internal data class DeviceColors(val phone: Color, val both: Color, val desktop:
             Panel {
                 Header("Top apps", "All apps") { go(APPS) }
                 Gap(7)
-                val shared = split?.both
-                if (shared != null && shared >= MINUTE && overlap.phone >= 5 * MINUTE) {
-                    Note("Your desktop was active during ${percent(shared, overlap.phone)} of your phone time.")
-                    Gap(14)
-                }
                 Split(wide, {
                     Leaders(s, phone, true, colors.phone, inspect)
                 }, {

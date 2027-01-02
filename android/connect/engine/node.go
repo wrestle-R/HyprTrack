@@ -103,6 +103,11 @@ func New(host Host, name string, desktop bool, factories map[string]Factory) *No
 	go n.notifications()
 	if s.Mode != "off" {
 		mode := s.Mode
+		// Embedded mode already included local networking. Retain pairings,
+		// but never start a second VPN or opt into internet signaling.
+		if mode == "tailscale" {
+			mode = "local"
+		}
 		s.Mode = "off"
 		// A missing adapter on restore fails closed. Never enable a different route.
 		_ = n.setMode(mode)

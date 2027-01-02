@@ -7,7 +7,7 @@
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#FAFAFC</item>
     </style>
-    <string name="sharing_availability">An awake computer can share reports even when locked. Sleep pauses access. Keep HyprTrack open on your phone to share phone reports. Off stops sharing but keeps pairings. Revoke removes access until you pair again.</string>
+    <string name="sharing_availability">Keep this app open. A locked desktop can share while awake. Sleep pauses sharing. Offline reports stay in memory until you close the app or revoke access.</string>
     <string name="restore_cutoff">Imports skip any day that began before this action in its recorded time zone, including today. The export date makes no difference.</string>
     <string name="delete_day">Delete day</string>
     <string name="delete_day_title">Delete all of %1$s?</string>
