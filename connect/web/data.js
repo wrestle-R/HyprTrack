@@ -20,7 +20,7 @@ const incomplete = 'Only device totals are available. Choose a day with activity
 const skew = 'Couldn’t verify the clocks. Check the time on both devices and their connection.'
 const mismatch = 'Activity intervals don’t match the daily totals. Connect will check again automatically.'
 
-export async function fetchReport(call, id, count, through, signal, pages, combined) {
+export async function fetchReport(call, id, count, through, signal, pages, combined, retry = true) {
   const first = new Date(through + 'T00:00:00Z')
   first.setUTCDate(first.getUTCDate() - count + 1)
   const from = dayKey(first)
@@ -129,6 +129,12 @@ export async function fetchReport(call, id, count, through, signal, pages, combi
     }
     if (!reason && points.length) comparison = {points, total, hourly: count === 1}
     else if (!reason) reason = phone.days.concat(desktop.days).some(d => !d.available) ? missing : incomplete
+    // Today's recorder can checkpoint between the summary and intervals.
+    // Revalidate once with the just-read pages. Never combine two revisions.
+    if (retry && reason === mismatch && through === today()) {
+      const fresh = await fetchReport(call, id, count, through, signal, next, combined, false)
+      return {...fresh, changed: true}
+    }
     // A new current hour also changes which bars can be selected, even
     // when neither device reported any new activity.
     const now = Date.now()

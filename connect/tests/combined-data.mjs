@@ -406,3 +406,19 @@ test('missing usage must stay unavailable in the phone-only view', async t => {
   const result = await read(api, phone, null)
   assert.equal(result.phone.days[0].available, false)
 })
+
+test('a live checkpoint between summary and interval reads gets one bounded retry', async t => {
+  const api = await inZone(t, 'UTC', midnight + 5 * minute)
+  const desktop = single(minute, [[midnight, midnight + 2 * minute]])
+  const result = await read(api, single(), desktop, {edit: (_, q) => {
+    if (q.op === 'localReport' && q.kind === 'intervals') desktop.days[0] = day(date, 2 * minute)
+  }})
+  assert.equal(result.comparison.total.either, 2 * minute)
+  assert.equal(result.calls.length, 8)
+  assert.equal(result.changed, true)
+  assert.ok(result.calls.slice(4).every(q => q.tag))
+  const bad = await read(api, single(), single(2 * minute))
+  assert.equal(bad.calls.length, 8)
+  assert.match(bad.reason, /daily totals/)
+  assert.ok(!bad.comparison)
+})
