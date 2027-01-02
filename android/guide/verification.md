@@ -190,7 +190,9 @@ Each row used an Android 16 emulator and its Linux host on a fresh GitHub runner
 
 A [second local run](https://github.com/wrestle-R/HyprTrack/actions/runs/53021300430) paired in 1.20 seconds. Day median and p95 were 7.51 and 13.91 ms. The first combined read took 17.82 ms and the unchanged refresh 7.66 ms. The reply sizes stayed at 532 and 88 bytes.
 
-### Embedded Tailscale
+### Embedded Tailscale (older versions)
+
+Android 1.4.0 uses the [system VPN through Local network](connect.md#away-from-home). The figures below measure the retired embedded client. For current dashboard transfers, see [encrypted report sizes](connect.md#how-much-data-does-sharing-use).
 
 The [Android 16 test](https://github.com/wrestle-R/HyprTrack/actions/runs/53010356311) ran two embedded tsnet peers in the app process with off-device packets blocked. A local test authority approved synthetic login challenges. The peers paired in 940 ms. Restarting one peer from its Keystore-protected settings restored its identity and connectivity in 1,231 ms. Revocation stopped both directions. The 21 requests each way used 22 ms of process CPU. Median / p95 was 0.51 / 0.76 ms from the phone and 0.39 / 1.34 ms in reverse. Process PSS rose from 56.2 to 86.3 MiB. That includes both peers, the test authority, a relay and instrumentation. The test authority is absent from production builds.
 

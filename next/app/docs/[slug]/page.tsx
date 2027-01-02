@@ -37,7 +37,7 @@ export default async function DocPage({params}:Props) {
 function ChapterFacts({slug}:{slug:string}) {
   switch (slug) {
     case "android": return <><span>Android 10+</span><span>App v{ANDROID_VERSION}</span></>;
-    case "connect": return <><span>Desktop v2.6.0+</span><span>Android v{ANDROID_VERSION}</span></>;
+    case "connect": return <><span>Desktop v2.7.0+</span><span>Android v{ANDROID_VERSION}</span></>;
     case "windows": return <><span>Windows x64</span><span>Desktop v{WINDOWS_VERSION}</span></>;
     case "mac": return <><span>Apple Silicon</span><span>Intel</span><span>Desktop v{MAC_VERSION}</span></>;
     case "performance": return <><span>Covers</span><span>Linux, macOS and Android</span></>;

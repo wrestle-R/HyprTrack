@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { ANDROID_SHA256, ANDROID_VERSION, INSTALL, MAC_INSTALL, MAC_VERSION, VERSION, WINDOWS_INSTALL, WINDOWS_SHA256, WINDOWS_VERSION } from "../lib/site";
+import { ANDROID_SHA256, ANDROID_VERSION, INSTALL, MAC_INSTALL, MAC_VERSION, REPO, VERSION, WINDOWS_INSTALL, WINDOWS_SHA256, WINDOWS_VERSION } from "../lib/site";
 
 const chapters = ["start","collector","appearance","mappings","shortcuts","updating","privacy","performance","mac","windows","android","connect","troubleshooting"];
 
@@ -267,7 +267,8 @@ test("releases show the command, requirements and individual Linux files", async
   await page.goto("/releases");
   const latest = page.getByRole("article").first();
   await expect(latest).toHaveAccessibleName("Linux v" + VERSION);
-  await expect(latest).toContainText("Mappings and Keybindings");
+  await expect(latest).toContainText("Combined once for Overview, Insights, Applications, Dataflow and Activity");
+  await expect(page.locator('details[id="v2.6.2"]')).toContainText("Mappings and Keybindings");
   await expect(page.locator('details[id="v2.6.1"]')).toContainText("graphics acceleration");
   await expect(latest).toContainText("Install & restart");
   await expect(latest.getByText(INSTALL, {exact:true})).toBeVisible();
@@ -320,12 +321,17 @@ test("previous release notes can be read and closed with the keyboard",async({pa
   await page.goto("/releases");
   await page.getByRole("link",{name:"Previous versions"}).click();
   await expect(page).toHaveURL(/#archive$/);
-  const entry = page.locator("details").first();
+  const archive = page.locator("#archive details");
+  for (const item of await archive.all()) {
+    const version = await item.getAttribute("id");
+    await expect(item.locator("a", {hasText: "Release files"})).toHaveAttribute("href", `${REPO}/releases/tag/${version}`);
+  }
+  const entry = archive.first();
   await entry.locator("summary").focus();
   await page.keyboard.press("Enter");
   const link = entry.getByRole("link",{name:"Release files"});
   await expect(link).toBeVisible();
-  await expect(link).toHaveAttribute("href",/releases\/tag\/v2\.6\.1$/);
+  await expect(link).toHaveAttribute("href",/releases\/tag\/v2\.6\.2$/);
   await page.keyboard.press("Space");
   await expect(link).toBeHidden();
 });
@@ -642,7 +648,7 @@ test("Android links reach matching signed release assets, setup and pairing", as
   await expect(android.getByLabel("APK SHA-256 code")).toHaveText(ANDROID_SHA256);
   await android.getByRole("link",{name:/pair your devices/i}).click();
   await expect(page).toHaveURL(/\/docs\/connect$/);
-  await expect(page.locator(".doc-facts span")).toHaveText(["Desktop v2.6.0+", "Android v"+ANDROID_VERSION]);
+  await expect(page.locator(".doc-facts span")).toHaveText(["Desktop v2.7.0+", "Android v"+ANDROID_VERSION]);
 });
 
 test("each handbook chapter identifies the platforms and applicable versions", async ({page}) => {
@@ -653,7 +659,7 @@ test("each handbook chapter identifies the platforms and applicable versions", a
     mac: [["Apple Silicon", "Intel", "Desktop v" + MAC_VERSION], MAC_VERSION],
     windows: [["Windows x64", "Desktop v" + WINDOWS_VERSION], WINDOWS_VERSION],
     android: [["Android 10+", "App v" + ANDROID_VERSION], ANDROID_VERSION],
-    connect: [["Desktop v2.6.0+", "Android v" + ANDROID_VERSION]],
+    connect: [["Desktop v2.7.0+", "Android v" + ANDROID_VERSION]],
     appearance: [["Covers", desktop]],
     mappings: [["Covers", desktop]],
     shortcuts: [["Covers", desktop]],

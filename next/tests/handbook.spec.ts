@@ -211,6 +211,7 @@ test("Android Activity and local pairing use the installed apps", async ({ page 
   await page.goto("/docs/android");
   await expect(page.locator("#track")).toContainText(/Today, Insights, Dataflow and Settings[\s\S]*Today → All apps[\s\S]*Activity/);
   await checkColumn(page);
+  await expect(page.locator("#track")).toContainText("Settings → Appearance → Hide screen previews");
   await page.getByRole("link", { name: "pair your desktop" }).click();
   await expect(page).toHaveURL(/\/docs\/connect$/);
   await expect(page.locator("#download")).toContainText("without internet access or a browser");
@@ -226,6 +227,8 @@ test("Android Activity and local pairing use the installed apps", async ({ page 
   await expect(methods).toContainText(/opt-in.*Local network.*system Tailscale.*Direct internet/);
   await expect(methods).not.toContainText("Embedded Tailscale");
   await expect(methods).toContainText("514, 518 and 781 bytes");
+  await expect(methods).toContainText(/41 KB.*204 KB.*exclude IP, VPN, relay/);
+  await expect(methods).toContainText(/TCP 47821.*fresh code/);
   await expect(page.locator("#pair")).toContainText(/Copy pairing code.*Paste pairing code/);
   await expect(page.locator("#combined")).toContainText(/Offline.*last successful refresh.*in memory/);
   await expect(methods).toContainText(/Start sharing at login.*awake.*desktop app closed.*screen locked/);

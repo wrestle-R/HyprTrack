@@ -77,7 +77,22 @@ These are two runs of [the traffic test](../../connect/reports/traffic_test.go) 
 | Combined, 30 days | 427 | 18,045–18,049 | 18,472–18,476 | 781 |
 | Named sessions, 1 day | 132 | 3,710–3,711 | 3,842–3,843 | — |
 
-The two peers each send a ping every 45 seconds and answer the other peer. Four 9-byte frames plus TLS records cost about 124 bytes per cycle, or about 10 KB per hour on an established local connection. As an illustration, 60 unchanged one-day Combined refreshes plus those heartbeats work out to roughly 41 KB in an hour. If every refresh instead resends the full example, budget roughly 204 KB for that hour. This excludes initial pairing and separate session requests. Both screens can request reports independently, so count both if both are refreshing. An offline snapshot needs no new report bytes, but the connection service may still try to reconnect.
+### When the desktop reads the phone
+
+We also paired the signed Android 1.4.0 app on an Android 15 emulator with a Linux test desktop over the emulator’s local network. The desktop requested one completed day with 62 sessions twice. The totals below were the same in both runs. This time we counted bytes at the desktop end. The phone’s uploads appear under **Desktop received**.
+
+| Operation | Desktop sent | Desktop received | Total | Unchanged refresh |
+| --- | ---: | ---: | ---: | ---: |
+| Pair once | 1,924 | 2,106 | 4,030 | — |
+| Phone only, 1 day | 136 | 1,643 | 1,779 | 254 |
+| Combined, 1 day | 278 | 3,699 | 3,977 | 514 |
+| Named sessions, 1 day | 132 | 1,072 | 1,204 | — |
+
+Combined already includes the phone summary. Opening Activity can request the named sessions separately. If both screens opened the one-day examples above, the two Combined reads would use 7,196 bytes in all, then 1,028 bytes per unchanged refresh across both screens. Counting the same packet at the sender and receiver would double those figures.
+
+### While connected
+
+The two peers each send a ping every 45 seconds and answer the other peer. Four 9-byte frames plus TLS records cost about 124 bytes per cycle, or about 10 KB per hour on an established local connection. For the phone reading the synthetic desktop, 60 unchanged one-day Combined refreshes plus those heartbeats work out to roughly 41 KB in an hour. If every refresh instead resends the full example, budget roughly 204 KB for that hour. This excludes initial pairing and separate session requests. Both screens can request reports independently, so count both if both are refreshing. An offline snapshot needs no new report bytes, but the connection service may still try to reconnect.
 
 These figures are **not a cap or carrier estimate**. App names, day length, number of sessions and changing pages affect the size. Android responses differ from the synthetic desktop provider. The figures exclude IP and TCP headers, retransmissions, discovery, system VPN traffic, signaling, NAT traversal, TURN, WebRTC and WebSocket overhead. Relays and reconnects can add traffic even with no report open. Use Android’s per-app network settings to check actual usage, including any VPN app. Choose Off on both devices to stop Connect.
 
