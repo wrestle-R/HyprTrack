@@ -1,6 +1,17 @@
 import Link from "next/link";
-import { MAC_FILES, MAC_INSTALL, MAC_VERSION, WINDOWS_FILES, WINDOWS_INSTALL, WINDOWS_SHA256 } from "@/lib/site";
+import { MAC_FILES, MAC_INSTALL, MAC_VERSION, REPO, WINDOWS_VERSION, WINDOWS_FILES, WINDOWS_INSTALL, WINDOWS_SHA256 } from "@/lib/site";
 import { Command, macData, Section, windowsDatabase } from "./blocks";
+
+function ChecksumRecovery({ mac = false }: { mac?: boolean }) {
+  const files = mac ? MAC_FILES : WINDOWS_FILES;
+  return <div className="doc-callout" role="note" aria-label="If the checksums differ">
+    <p><strong>Stop if the checksums differ. Do not open the file.</strong> Delete it and download the installer and checksums again for {mac ? `macOS v${MAC_VERSION}` : `Windows x64 v${WINDOWS_VERSION}`}. Compare SHA-256 against the entry with the exact same filename.</p>
+    <div className="handbook-links">{files.map(({ label, path, file }) =>
+      <a key={path} href={path}>{file === "SHA256SUMS" ? "Get fresh checksums" : `Download for ${mac ? label : "Windows x64"}`}</a>
+    )}</div>
+    <p>If they still differ, leave the file unopened and <a href={`${REPO}/issues/new`}>report the mismatch</a> with the filename and both hashes.</p>
+  </div>;
+}
 
 export function Mac() {
   return <>
@@ -14,8 +25,9 @@ export function Mac() {
       <nav className="handbook-links" aria-label="Mac disk images and checksums">
         {MAC_FILES.map(({ label, path }) => <a key={path} href={path}>{label}</a>)}
       </nav>
-      <p>Run <code>shasum -a 256</code> on the downloaded file. Compare the result with the matching entry in Mac checksums. Stop if they differ.</p>
-      <p>Open the disk image, drag HyprTrack Desktop into Applications and eject the disk. Open the installed copy, then <a href="#login">set up recording at login</a>.</p>
+      <p>Run <code>shasum -a 256</code> on the downloaded file. Compare the result with the matching entry in Mac checksums.</p>
+      <ChecksumRecovery mac />
+      <p>If they match, open the disk image, drag HyprTrack Desktop into Applications and eject the disk. Open the installed copy, then <a href="#login">set up recording at login</a>.</p>
       <h3 id="terminal" tabIndex={-1}>Or let the installer choose</h3>
       <p>The <a href="/install.sh">installer</a> detects your chip, checks the disk image against the release checksum and verifies the app's ad hoc signature. Use this command only if you accept the unnotarized build.</p>
       <Command code={MAC_INSTALL} label="Mac / Apple Silicon or Intel">
@@ -58,6 +70,7 @@ export function Windows() {
       <Command code={WINDOWS_SHA256} label="Installer SHA-256">
         Stop if the values differ. If they match, run the installer, finish setup and go to <a href="#login">Start recording</a>.
       </Command>
+      <ChecksumRecovery />
       <h3 id="powershell" tabIndex={-1}>Or use PowerShell</h3>
       <p>Run this in a regular PowerShell window. It downloads the same unsigned installer and checks the file before opening setup.</p>
       <Command code={WINDOWS_INSTALL} label="Install / Windows x64">

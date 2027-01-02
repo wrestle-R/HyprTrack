@@ -579,14 +579,11 @@ test("phone installers keep warnings, commands and related links in reading orde
       }
       const expected = platform === "Linux" ? INSTALL : MAC_INSTALL;
       const command = panel.locator("pre");
-      await expect(command).toHaveText(expected);
-      expect(await command.evaluate(el => {
-        const range = document.createRange();
-        range.selectNodeContents(el.querySelector("code")!);
-        return range.getClientRects().length;
-      })).toBe(1);
-      await command.press("ArrowRight");
-      await expect.poll(() => command.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+      expect(await command.textContent()).toBe(expected);
+      expect(await command.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      if (platform === "macOS") {
+        await expect(panel.getByRole("link",{name:"first launch steps"})).toHaveAttribute("href","/docs/mac");
+      }
       const copy = panel.getByRole("button",{name:/Copy/});
       await expect(copy).toBeInViewport({ratio:1});
       await copy.press("Enter");
@@ -599,6 +596,24 @@ test("phone installers keep warnings, commands and related links in reading orde
   for (let i=1;i<6;i++) {
     await page.keyboard.press("Tab");
     await expect(links.nth(i)).toBeFocused();
+  }
+});
+
+test("installer flags stay visible and selectable when clipboard access is denied", async ({page}) => {
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = async () => { throw new DOMException("Denied", "NotAllowedError"); };
+  });
+  await page.goto("/#download");
+  const panel = page.locator("#download");
+  for (const width of [320, 390, 1366]) {
+    await page.setViewportSize({width, height:844});
+    for (const [platform, command] of [["Linux", INSTALL], ["macOS", MAC_INSTALL]]) {
+      await panel.getByRole("button", {name:platform, exact:true}).click();
+      expect(await panel.locator("pre").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await panel.getByRole("button", {name:/Copy/}).press("Enter");
+      await expect(panel.getByText("Select & copy")).toBeVisible();
+      expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(command);
+    }
   }
 });
 
@@ -629,13 +644,29 @@ test("Android links reach matching signed release assets, setup and pairing", as
   await expect(page.locator(".doc-facts span")).toHaveText(["Desktop v2.6.0+", "Android v"+ANDROID_VERSION]);
 });
 
-test("each handbook chapter points to its own platform version", async ({page}) => {
-  for (const [slug, version] of [["start", VERSION], ["mac", MAC_VERSION], ["windows", WINDOWS_VERSION], ["android", ANDROID_VERSION]]) {
+test("each handbook chapter identifies the platforms and applicable versions", async ({page}) => {
+  const desktop = "Linux, macOS and Windows";
+  const coverage: Record<string, [string[], string?]> = {
+    start: [["Linux x86_64", "Desktop v" + VERSION], VERSION],
+    collector: [["Linux x86_64", "Desktop v" + VERSION], VERSION],
+    mac: [["Apple Silicon", "Intel", "Desktop v" + MAC_VERSION], MAC_VERSION],
+    windows: [["Windows x64", "Desktop v" + WINDOWS_VERSION], WINDOWS_VERSION],
+    android: [["Android 10+", "App v" + ANDROID_VERSION], ANDROID_VERSION],
+    connect: [["Desktop v2.6.0+", "Android v" + ANDROID_VERSION]],
+    appearance: [["Covers", desktop]],
+    mappings: [["Covers", desktop]],
+    shortcuts: [["Covers", desktop]],
+    updating: [["Covers", "Linux steps and links for macOS, Windows and Android"]],
+    privacy: [["Covers", desktop]],
+    performance: [["Covers", "Linux, macOS and Android"]],
+    troubleshooting: [["Covers", desktop]],
+  };
+  for (const slug of chapters) {
+    const [facts, version] = coverage[slug];
     await page.goto("/docs/" + slug);
-    await expect(page.locator(".docs-sidebar-version")).toHaveText("Handbook for v" + version);
+    await expect(page.locator(".doc-facts span")).toHaveText(facts);
+    await expect(page.locator(".docs-sidebar-version")).toHaveText(version ? "Handbook for v" + version : "All releases");
   }
-  await page.goto("/docs/connect");
-  await expect(page.locator(".docs-sidebar-version")).toHaveText("All releases");
   await page.goto("/docs/appearance");
   await expect(page.getByRole("link", {name:"update to 2.6.1 or later"})).toHaveAttribute("href","/docs/updating");
 });

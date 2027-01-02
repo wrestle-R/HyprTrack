@@ -201,6 +201,9 @@
   .code-header .mono { font-size: 9px; letter-spacing: .05em; text-transform: uppercase; }
   .code-header button { display: flex; flex-shrink: 0; min-height: 32px; align-items: center; gap: 6px; padding: 5px; background: transparent; border: none; color: var(--subtle); font-size: 11px; white-space: nowrap; }
   .code-header button:hover { color: var(--accent); }
+  .code-block pre:has(.install-command) { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #chapter-title { scroll-margin-top: 6rem; }
+  #chapter-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
   .code-block pre { padding: 25px 22px 30px; margin: 0; overflow-x: auto; font: 11px/2.2 ui-monospace, SFMono-Regular, Consolas, monospace; scrollbar-width: thin; scrollbar-color: var(--subtle) var(--surface); }
   .code-block .checksum { display: block; white-space: normal; word-break: break-all; text-wrap: balance; }
   .install-terminal p a { text-decoration: underline; text-underline-offset: .2em; }
@@ -477,6 +480,7 @@
     .install-copy > p:not(.eyebrow) { font-size: 17px; }
     .install-copy .hero-actions { gap: 20px; }
     .install-terminal .code-block pre { font-size: 11px; padding: 20px 15px 25px; }
+    @media (max-width: 350px) { .install-terminal .code-block pre:has(.install-command) { padding-inline: 6px; } }
     .code-header { padding: 13px 15px; gap: 12px; }
     .code-header .mono { font-size: 10px; }
     .site-footer { gap: 28px 20px; padding-block: 28px 35px; }

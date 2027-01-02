@@ -21,17 +21,20 @@ export function DocsSidebar() {
   const [query,setQuery] = useState("");
   const [open,setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const destination = useRef<string | null>(null);
+  const previousPath = useRef(pathname);
   const search = query.trim().toLowerCase();
   const filtered = DOCS.filter(doc =>
     `${doc.title} ${doc.description} ${aliases[doc.slug] ?? ""}`.toLowerCase().includes(search));
   const current = DOCS.find(doc => pathname === `/docs/${doc.slug}`);
   const slug = current?.slug;
-  const version = PLATFORM_VERSIONS[slug === "android" || slug === "mac" || slug === "windows" ? slug : "linux"];
+  const version = slug === "android" || slug === "mac" || slug === "windows"
+    ? PLATFORM_VERSIONS[slug]
+    : slug === "start" || slug === "collector" ? PLATFORM_VERSIONS.linux : null;
 
   useEffect(() => {
-    if (open || destination.current !== pathname) return;
-    destination.current = null;
+    if (open || previousPath.current === pathname) return;
+    previousPath.current = pathname;
+    if (location.hash) return;
     const heading = document.getElementById("chapter-title");
     heading?.focus({preventScroll:true});
     heading?.scrollIntoView({block:"start",behavior:"instant"});
@@ -56,13 +59,12 @@ export function DocsSidebar() {
         {filtered.map(doc => <Link key={doc.slug} href={`/docs/${doc.slug}`}
           aria-current={doc === current ? "page" : undefined}
           onNavigate={() => {
-            if (open) destination.current = `/docs/${doc.slug}`;
             setOpen(false);
             setQuery("");
           }}>{doc.title}</Link>)}
       </nav>
       {!filtered.length && <p className="docs-no-results" role="status">No matching chapter. Try “collector” or “focus”.</p>}
     </div>
-    <Link href="/releases" className="mono docs-sidebar-version">{slug === "connect" ? "All releases" : `Handbook for v${version}`}</Link>
+    <Link href="/releases" className="mono docs-sidebar-version">{!version ? "All releases" : `Handbook for v${version}`}</Link>
   </div></aside>;
 }

@@ -208,3 +208,39 @@ test("Android Activity and local pairing use the installed apps", async ({ page 
   await expect(methods).toContainText(/Off to stop sharing and keep your pairings.*Revoke to permanently remove/);
   await checkColumn(page);
 });
+
+test("Next, Previous and sidebar links focus the chapter before its first control", async ({page, isMobile}) => {
+  await page.goto("/docs/start");
+  const pagination = page.getByRole("navigation", {name:"Adjacent documentation chapters"});
+  for (const [action, slug] of [["Next", "collector"], ["Previous", "start"], ["Your data", "privacy"]]) {
+    const sidebar = action === "Your data";
+    if (sidebar && isMobile) await page.getByRole("button", {name:/Chapters/}).press("Enter");
+    const nav = sidebar ? page.getByRole("navigation", {name:"Documentation chapters", exact:true}) : pagination;
+    await nav.getByRole("link", {name:new RegExp(action)}).press("Enter");
+    await expect(page).toHaveURL(new RegExp("/docs/" + slug + "$"));
+    const title = page.getByRole("heading", {level:1});
+    await expect(title).toBeFocused();
+    await expect(title).toBeInViewport({ratio:1});
+    await expect(title).toHaveCSS("outline-style", "solid");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("article").getByRole("link").first()).toBeFocused();
+  }
+});
+
+test("failed checksums lead to the matching downloads and a report link", async ({page}) => {
+  for (const [slug, paths] of [
+    ["mac", ["/mac", "/intel", "/macsums"]],
+    ["windows", ["/windows", "/windowsums"]],
+  ] as const) {
+    await page.goto("/docs/" + slug);
+    const retry = page.getByRole("note", {name:"If the checksums differ"});
+    await expect(retry).toContainText(/Stop.*[Dd]o not open.*Delete.*again.*report the mismatch/);
+    const links = retry.getByRole("link");
+    await links.first().focus();
+    for (const href of [...paths, "https://github.com/wrestle-R/HyprTrack/issues/new"]) {
+      const link = retry.locator(`a[href="${href}"]`);
+      await expect(link).toBeFocused();
+      await page.keyboard.press("Tab");
+    }
+  }
+});

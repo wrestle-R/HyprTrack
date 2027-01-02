@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ANDROID_VERSION, DOCS, REPO, VERSION, WINDOWS_VERSION } from "@/lib/site";
+import { ANDROID_VERSION, DOCS, MAC_VERSION, REPO, VERSION, WINDOWS_VERSION } from "@/lib/site";
 import { DocContent, DOC_HEADINGS } from "@/components/doc-content";
 
 type Props = {params:Promise<{slug:string}>};
@@ -39,7 +39,11 @@ function ChapterFacts({slug}:{slug:string}) {
     case "android": return <><span>Android 10+</span><span>App v{ANDROID_VERSION}</span></>;
     case "connect": return <><span>Desktop v2.6.0+</span><span>Android v{ANDROID_VERSION}</span></>;
     case "windows": return <><span>Windows x64</span><span>Desktop v{WINDOWS_VERSION}</span></>;
-    case "mac": return <><span>Apple Silicon</span><span>Intel</span></>;
-    default: return <><span>Linux x86_64</span><span>Desktop v{VERSION}</span></>;
+    case "mac": return <><span>Apple Silicon</span><span>Intel</span><span>Desktop v{MAC_VERSION}</span></>;
+    case "performance": return <><span>Covers</span><span>Linux, macOS and Android</span></>;
+    case "updating": return <><span>Covers</span><span>Linux steps and links for macOS, Windows and Android</span></>;
+    case "start":
+    case "collector": return <><span>Linux x86_64</span><span>Desktop v{VERSION}</span></>;
+    default: return <><span>Covers</span><span>Linux, macOS and Windows</span></>;
   }
 }

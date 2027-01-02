@@ -81,7 +81,7 @@ test("the demo works with browser storage blocked and narrow navigation", async 
     await page.setViewportSize({width, height: 780});
     for (const label of ["Overview", "Insights", "Dataflow", "Applications", "Mappings", "Keybindings", "Settings"]) {
       await page.getByRole("button", {name:label, exact:true}).click();
-      await expect(page.locator(".page-heading h2")).toHaveText(label);
+      await expect(page.locator(".page-heading h1")).toHaveText(label);
       await expect(page.locator(".content-area [aria-busy=true]")).toHaveCount(0);
       const overflow = await page.locator(".content-area").evaluate(el => el.scrollWidth - el.clientWidth);
       expect(overflow, label + " at " + width).toBeLessThanOrEqual(1);
@@ -245,4 +245,55 @@ test.describe("local time outside India", () => {
     await expect(latest).toHaveText(/1 Mar 2028, 12:03 am/i);
     await expect(page.locator(".overview-metrics")).toContainText("3m");
   });
+});
+
+test("skip comes before the studio controls and every route has one main heading", async ({page}) => {
+  await page.goto("/demo");
+  await expect(page.locator(".overview-metrics")).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", {name:"Skip to content"})).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#main-content")).toBeFocused();
+  for (const label of ["Overview", "Insights", "Applications", "Dataflow", "Activity", "Mappings", "Settings", "Keybindings"]) {
+    await page.getByRole("button", { name: label, exact: true }).click();
+    await expect(page.locator(".content-area [aria-busy=true]")).toHaveCount(0);
+    await expect(page.locator("h1")).toHaveText([label]);
+    await expect(page.getByRole("heading").first()).toHaveText(label);
+  }
+});
+
+test("Wrapped cycles focus in the story and snapshot and restores the launcher", async ({page}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/demo");
+  const launch = page.getByRole("button", {name:"HyprTrack Wrapped"});
+  const dialog = page.getByRole("dialog", {name:"HyprTrack Wrapped"});
+  const close = dialog.getByRole("button", {name:"Close Wrapped"});
+  const next = dialog.getByRole("button", {name:/^Next/});
+  await launch.press("Enter");
+  await next.press("Tab");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(next).toBeFocused();
+  for (let i = 0; i < 16 && await next.isVisible(); i++) await next.click();
+  await dialog.getByRole("button", {name:/^Snapshot/}).click();
+  const back = dialog.getByRole("button", {name:/Back/});
+  const zoom = dialog.getByRole("button", {name:"Enlarge preview"});
+  await back.press("Shift+Tab");
+  await expect(dialog.getByRole("button", {name:"Copy image"})).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(back).toBeFocused();
+  await zoom.press("Enter");
+  const preview = dialog.getByRole("region", {name:"Enlarged snapshot"});
+  await expect(preview).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(back).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(preview).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(zoom).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(launch).toBeFocused();
+  await launch.press("Enter");
+  await close.click();
+  await expect(launch).toBeFocused();
 });

@@ -19,7 +19,7 @@ import "./screen.css";
 // demo store is initialized. Packaged installations wait for explicit opt-in.
 demoStorage.setItem(RELEASE_VERSION_KEY, version);
 writePreferences({ ...DEFAULT_PREFERENCES, focusEnabled: true });
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(<App externalSkipLink />);
 
 const strip = document.querySelector(".simulation");
 const playback = document.querySelector("#playback");

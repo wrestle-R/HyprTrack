@@ -17,6 +17,6 @@ export function CodeBlock({ code, label = "Terminal" }: { code: string; label?: 
   }
   return <div className="code-block">
     <div className="code-header"><span className="mono">{label}</span><button type="button" onClick={copy} aria-label={copyLabel}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="1" stroke="currentColor" strokeWidth="1.5" /><path d="M16 8V3H3v13h5" stroke="currentColor" strokeWidth="1.5" /></svg><span aria-live="polite">{status}</span></button></div>
-    <pre tabIndex={0} aria-label={`${label} code`}><code className={checksum ? "checksum" : undefined} ref={codeRef}>{code}</code></pre>
+    <pre tabIndex={0} aria-label={`${label} code`}><code className={checksum ? "checksum" : code.startsWith("curl ") || code.startsWith("& {") ? "install-command" : undefined} ref={codeRef}>{code}</code></pre>
   </div>;
 }
