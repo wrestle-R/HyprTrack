@@ -247,6 +247,8 @@ internal object ReportCache {
             runCatching { disk.clear() }
         }
     }
+    @Synchronized fun latest(peers: Set<String>, today: LocalDate, zone: ZoneId) =
+        reports.keys.lastOrNull { it.peer in peers && it.through == today && it.zone == zone }
     @Synchronized fun read(key: SnapshotKey?) = key?.let { reports[it] }
         ?.takeIf { System.currentTimeMillis() - it.at in 0..SNAPSHOT_TTL }
     @Synchronized fun put(key: SnapshotKey?, value: ReportSnapshot, expected: Int) {

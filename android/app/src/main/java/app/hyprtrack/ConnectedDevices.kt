@@ -138,6 +138,13 @@ internal fun checkedInvite(raw: String, now: Long = System.currentTimeMillis()):
                 }
             }
         }
+        if (status.mode != "off" && status.devices.any { !it.paused }) {
+            val enabled by SharingService.enabled.collectAsState()
+            SettingSwitch("Background sync", "Keep paired devices connected with a notification. Uses mobile data when needed.", enabled) {
+                if (it) SharingService.enable(context.tracker) else SharingService.disable(context.tracker)
+            }
+            if (SharingService.blocked.collectAsState().value) Note("Android blocked background sync. Try again with the app open.")
+        }
         if (routeChange) feedback()
     }
 

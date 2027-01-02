@@ -106,12 +106,12 @@ internal class PhoneHost(private val app: Tracker, private val store: PairStorag
     }
     @Synchronized fun retire() { retired = true }
     override fun query(request: String): String {
-        if (!Connect.visible || retired || failed) return unavailable
+        if (!Connect.serving || retired || failed) return unavailable
         return try {
             val result = runBlocking(Dispatchers.IO) {
                 withTimeout(15_000L) { app.phoneReport(JSONObject(request)) }
             }
-            if (Connect.visible && !retired && !failed) result else unavailable
+            if (Connect.serving && !retired && !failed) result else unavailable
         } catch (_: Exception) { unavailable }
     }
     override fun changed() {
@@ -127,6 +127,20 @@ internal object Connect : DefaultLifecycleObserver {
     @Volatile private var node: Node? = null
     @Volatile var visible = false
         private set
+    @Volatile private var background = false
+    val serving get() = visible || background
+    fun serviceRunning(running: Boolean) {
+        background = running
+        app.scope.launch {
+            lock.withLock {
+                if (serving && storage.exists()) openLocked()
+                else if (!serving) {
+                    state.value = state.value.copy(devices = state.value.devices.map { it.copy(online = false) })
+                    closeLocked()
+                } else if (background && !storage.exists()) SharingService.disable(app)
+            }
+        }
+    }
     private var generation = 0L
     private var grace: Job? = null
     var signingIn = false
@@ -134,6 +148,7 @@ internal object Connect : DefaultLifecycleObserver {
 
     override fun onStart(owner: LifecycleOwner) {
         visible = true
+        SharingService.restore(app)
         grace?.cancel()
         signingIn = false
         app.scope.launch {
@@ -144,16 +159,17 @@ internal object Connect : DefaultLifecycleObserver {
     }
     override fun onStop(owner: LifecycleOwner) {
         visible = false
+        if (background) return
         state.value = state.value.copy(devices = state.value.devices.map { it.copy(online = false) })
         val waitForAuth = signingIn
         grace = app.scope.launch {
             if (waitForAuth) delay(120_000)
-            lock.withLock { if (!visible) closeLocked() }
+            lock.withLock { if (!serving) closeLocked() }
         }
     }
 
     private fun openLocked(): Node? {
-        if (!visible) return null
+        if (!serving) return null
         try {
             if (node == null) {
                 val bridge = PhoneHost(app, storage)
@@ -177,12 +193,13 @@ internal object Connect : DefaultLifecycleObserver {
 
     private fun fault() {
         closeLocked()
+        SharingService.disable(app)
         ReportCache.clear()
         state.value = LinkState(error = true)
     }
 
     suspend fun refresh(sender: PhoneHost) = lock.withLock {
-        if (sender === host && visible) {
+        if (sender === host && serving) {
             try { publishLocked() } catch (_: Exception) { fault() }
         }
     }
@@ -198,12 +215,14 @@ internal object Connect : DefaultLifecycleObserver {
         }
         if (snapshot.getString("mode") == "off") ReportCache.retain(emptySet())
         else ReportCache.retain(peers.filterNot { it.paused }.map { it.id }.toSet())
-        if (visible) state.value = LinkState(snapshot.getString("mode"), peers,
+        if (snapshot.getString("mode") == "off" || peers.none { !it.paused }) SharingService.disable(app)
+        if (serving) state.value = LinkState(snapshot.getString("mode"), peers,
             snapshot.optString("authURL"), generation = generation)
     }
 
     suspend fun reset() = withContext(Dispatchers.IO) {
         lock.withLock {
+            SharingService.disable(app)
             closeLocked()
             state.value = LinkState()
             ReportCache.clear()
@@ -237,14 +256,14 @@ internal object Connect : DefaultLifecycleObserver {
 
     suspend fun query(id: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         val target = checkNotNull(node)
-        check(visible && state.value.devices.any { it.id == id && it.online })
+        check(serving && state.value.devices.any { it.id == id && it.online })
         val token = UUID.randomUUID().toString()
         val request = operation("query", id).put("token", token).put("request", body.toString())
         suspendCancellableCoroutine { continuation ->
             val job = app.scope.launch {
                 try {
                     val answer = JSONObject(target.command(request.toString()))
-                    check(visible && node === target && !answer.has("error") && answer.getInt("v") == 1)
+                    check(serving && node === target && !answer.has("error") && answer.getInt("v") == 1)
                     continuation.resumeWith(Result.success(answer))
                 } catch (e: Exception) { continuation.resumeWith(Result.failure(e)) }
             }
