@@ -46,12 +46,13 @@ export default function Releases() {
     </nav>
     <LatestRelease id={`v${VERSION}`} platform="Linux" version={VERSION} files={LINUX_FILES}
       requirements="x86_64 · AppImage, DEB or RPM">
-      <h3>See both devices across the dashboard</h3>
+      <h3>Compare the days both devices recorded</h3>
       <ul>
-        <li>Choose Combined once for Overview, Insights, Applications, Dataflow and Activity. Shared screen time counts once.</li>
+        <li>Choose Combined once for Overview, Insights, Applications, Dataflow and Activity. Overlap counts once on shared days. Each device total covers its full history in the selected range.</li>
+        <li>When the recorder updates mid-report, HyprTrack rechecks today on your desktop before fetching the full range again.</li>
         <li>Using the AppImage? Open Settings → Updates → Check for updates, then choose Install &amp; restart.</li>
         <li>Open Settings → Devices → Pair a phone to <Link href="/docs/connect">connect Android</Link>. Scan the QR or paste a one-time code. Local network works with an existing Tailscale tunnel.</li>
-        <li><a href="/demo">Try the dashboard</a> with sample data. Pairing is available only in the installed app.</li>
+        <li><a href="/demo">Try the dashboard</a> with sample data from a phone and a desktop. Pairing is available only in the installed app.</li>
       </ul>
       <p className="release-requirements">Installs the AppImage and starts recording now and at login. Requires glibc, GTK 3, WebKitGTK 4.1 and Python 3.10+. <Link href="/docs/start">Check your desktop setup</Link>.</p>
       <CodeBlock label="Linux x86_64 / AppImage" code={INSTALL} />
@@ -67,7 +68,7 @@ export default function Releases() {
       <ul>
         <li>Choose Combined to compare your Mac and phone in five reports. Offline shows the time of your last successful refresh. <Link href="/docs/connect">Pair by QR or code</Link>.</li>
         <li>Turn on Start sharing at login to reconnect automatically. A paired phone can read reports while your Mac is awake, even when locked or with HyprTrack closed.</li>
-        <li>Record app time and network traffic after you sign in. Window titles are optional.</li>
+        <li>The Mac install command starts recording at sign-in on a fresh install. Window titles are optional.</li>
       </ul>
       <p className="release-requirements">Requires macOS 13 or later. Tested on macOS 15. <Link href="/docs/mac#update">Update an existing installation</Link>.</p>
       <CodeBlock label="Mac / Apple Silicon or Intel" code={MAC_INSTALL} />
@@ -77,18 +78,20 @@ export default function Releases() {
       <h3>Check app time and data on both devices</h3>
       <ul>
         <li>Filter apps by device, compare data usage and see both timelines in Activity. Offline reports show the last refresh time. Open Settings → Devices to <Link href="/docs/connect">connect an Android phone</Link> or turn sharing off.</li>
-        <li>Open Settings → General → Record at login to record app time and window titles, even with the dashboard closed.</li>
+        <li>Choose whether to start recording at sign-in during installation. Change this later in Settings → General → Record at login.</li>
         <li>Choose Enable per-app usage in Dataflow and approve the helper for this recorder session. Adapter totals remain available without approval.</li>
         <li>Close to the tray, then use the icon to reopen, refresh or quit the dashboard. Update alerts work while it runs.</li>
       </ul>
     </LatestRelease>
     <LatestRelease id="android" platform="Android" version={ANDROID_VERSION} files={ANDROID_FILES}
       requirements={<>Android 10 or later<br />arm64-v8a, armeabi-v7a, x86_64</>}>
-      <h3>Keep the last comparison in view</h3>
+      <h3>Keep sharing in the background</h3>
       <ul>
+        <li>Background sync starts on for paired devices. Turn it off in Connection preferences or tap Stop sync in the notification.</li>
+        <li>Combined rechecks today if the desktop recorder updates while a report loads.</li>
         <li>Install the signed APK and follow <Link href="/docs/android">Android setup</Link> to give HyprTrack Usage Access.</li>
-        <li>Use Today, Insights, Dataflow and Settings to explore your day. Open Today → All apps for Activity.</li>
-        <li>Combined keeps the last report and its time in memory if a device goes offline. To block screenshots or mirroring, turn on Hide screen previews in Appearance.</li>
+        <li>Open Settings → Classify apps to choose which apps count as productive or entertainment. Under Data export and import, choose Recover missing days to check the past 30 days. HyprTrack skips saved and deleted days.</li>
+        <li>Combined saves up to six encrypted summaries for seven days on each device. Offline shows the last successful refresh. To block screenshots or mirroring, turn on Hide screen previews in Appearance.</li>
         <li id="connect">Track your phone on its own or <Link href="/docs/connect">pair your devices</Link>. In Settings → Connected devices, scan the QR or paste the pairing code. Use Local network for Wi-Fi or system Tailscale, or choose Direct internet.</li>
       </ul>
       <CodeBlock label="APK SHA-256" code={ANDROID_SHA256} />
@@ -96,6 +99,12 @@ export default function Releases() {
     </LatestRelease>
     <section className="archive" id="archive" aria-labelledby="archive-title">
       <h2 id="archive-title">Previous versions</h2>
+      <Release version="v2.8.0" date="2 Jan 2027" title="Compare shared days and reopen reports offline">
+        <p>Combined calculates overlap on shared dates and saves recent summaries on this device.</p>
+      </Release>
+      <Release version="v2.7.0" date="2 Jan 2027" title="Compare your phone and desktop">
+        <p>Choose Combined across five views. Pair with a QR code or a one-time code over Wi-Fi or an existing Tailscale connection.</p>
+      </Release>
       <Release version="v2.6.2" date="2 Jan 2027" title="Keep your edits when you switch pages">
         <p>Mappings and Keybindings protect unsaved drafts. Date shortcuts work with shifted digits. Wrapped restores focus after closing.</p>
       </Release>

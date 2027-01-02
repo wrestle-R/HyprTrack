@@ -7,9 +7,9 @@ Skip pairing during setup if you just want to track this phone. Nothing signs in
 1. Open [HyprTrack Desktop](../../README.md) 2.7.0 or newer and Android 1.4.0 or newer. Use the same trusted Wi-Fi, a hotspot or an existing system Tailscale connection. Guest network isolation or a firewall can block local connections.
 2. On your computer choose **Settings → Devices → Pair a phone**. The first time, this enables local sharing and shows a QR code. Linux needs an unlocked desktop keyring.
 3. On Android open **Settings → Connected devices → Scan desktop QR code** or use the scanner during setup. For camera-free pairing choose **Copy pairing code** on desktop, transfer it privately and choose **Paste pairing code** on Android. The code contains the same invitation as the QR. Clear any clipboard history afterward. Check the computer’s name and tap **Enable local sharing and pair**. If sharing is already on, choose **Pair**. Check the phone name and choose **Confirm phone** on your computer. Codes expire after two minutes or one use.
-4. Keep HyprTrack open on your phone. Choose the laptop above a report to see its activity, or tap **Combined** to see both devices. If several computers are online, choose one first, then tap **Phone +** and its name.
+4. Keep HyprTrack open through pairing. Choose the laptop above a report to see its activity, or tap **Combined** to see both devices. If several computers are online, choose one first, then tap **Phone +** and its name.
 
-To reconnect automatically when you sign in, enable **Start sharing at login** in desktop Settings → Devices. Approved phones can request reports after you close the window, while the computer is locked or while its lid is closed if it stays awake. Sleep stops access. HyprTrack does not keep the computer awake. Android only serves phone analytics while HyprTrack is visible. **Disconnect** pauses a pairing. **Revoke** requires a new invitation. **Off** shuts down connections and retains encrypted pairing settings.
+To reconnect automatically when you sign in, enable **Start sharing at login** in desktop Settings → Devices. Approved phones can request reports after you close the window, while the computer is locked or while its lid is closed if it stays awake. Sleep stops access. HyprTrack does not keep the computer awake. Android 1.5.1 keeps sharing in the background by default for active pairings. **Disconnect** pauses a pairing. **Revoke** requires a new invitation. **Off** shuts down connections and retains encrypted pairing settings.
 
 ## Read a combined day
 
@@ -50,6 +50,14 @@ Android encrypts the device settings with a Keystore-backed AES-GCM key in app-p
 
 When histories differ, combined screen time and overlap cover only dates with verified sessions on both devices. Phone and desktop totals still include all their respective days. Changing pages can reuse a recent report. A manual refresh still requests new readings. Each separate run of shared dates can require another pair of interval reads.
 
+## Background sync
+
+On Android 1.5.1, **Settings → Connection preferences → Background sync** starts on for active pairings. Paired desktops can request reports even while another app is open or the phone is locked. Allow notifications to see **Stop sync** in the notification shade. Turning the switch off returns to sharing only while HyprTrack is visible. Turning sharing off or disconnecting the last active pairing stops the service.
+
+While the app is hidden, the phone checks for an eligible report after one minute and about every 30 minutes after that. It refreshes at most one saved range ending today, for a connected desktop, when that report is at least 30 minutes old. Open a report for the new date after midnight. The phone keeps the last complete comparison if a refresh fails. It does not transfer your entire database. Desktop sharing can answer without a window, and the desktop dashboard reads from the phone when you open it.
+
+HyprTrack does not request a wake lock for sharing. Android can delay or stop background work, especially during sleep or battery saver. It tries to resume after boot or an update. If you force-stop HyprTrack, open it again. Both devices need a working connection for fresh data.
+
 ## When a device goes offline
 
 The last completed comparison stays on screen. **Offline** shows when that report was successfully read, in the viewer’s local time. A frozen comparison keeps both readings together. Local tracking continues independently. Select **This desktop** or **This phone** for fresh local totals. Detection is not immediate if a network silently drops packets.
@@ -67,6 +75,8 @@ During a live session each side can send an opaque content validator for the pag
 ## How much data does sharing use?
 
 Dataflow totals describe all measured app traffic on the devices. They do **not** measure the cost of sharing a dashboard. HyprTrack requests reports, never the entire history database. Opening a previously unloaded range, changing source, reconnecting, viewing sessions or refreshing a changed report can transfer more data.
+
+If today's totals change while a comparison loads, Android 1.5.1 can request today's desktop summary and interval pages once more. Desktop 2.8.1 checks its own day locally on a multi-day report. If the readings still disagree, it can retry the range once, including the phone requests. The figures below exclude these retries. Opening an already saved report while offline uses no report traffic.
 
 These are two runs of [the traffic test](../../connect/reports/traffic_test.go) with a synthetic 40 MiB desktop fixture, in bytes at the phone end of the encrypted stream. Sent and received include requests, framing, compression and TLS records. The Combined rows include the summary and all overlap pages. In this example the desktop answers and the phone computes its own half locally.
 
@@ -93,6 +103,8 @@ We also paired the signed Android 1.4.0 app on an Android 15 emulator with a Lin
 Combined already includes the phone summary. Opening Activity can request the named sessions separately. If both screens opened the one-day examples above, the two Combined reads would use 7,196 bytes in all, then 1,028 bytes per unchanged refresh across both screens. Counting the same packet at the sender and receiver would double those figures.
 
 ### While connected
+
+In a 95.1-second idle test with Android 1.5.1 in the background on a physical Android 16 phone, the app used 0.11 CPU seconds (about 0.12% of one core). The Linux TCP socket recorded 124 bytes acknowledged and 124 received over an established Tailscale connection. This sample excludes report refreshes, connection setup, IP and tunnel overhead, and CPU time in Tailscale. It does not predict daily battery drain. A changed 30-day report can cost much more than an idle connection. A scheduled check starts without the foreground view’s page validators, so use the full report column when estimating usage.
 
 The two peers each send a ping every 45 seconds and answer the other peer. Four 9-byte frames plus TLS records cost about 124 bytes per cycle, or about 10 KB per hour on an established local connection. For the phone reading the synthetic desktop, 60 unchanged one-day Combined refreshes plus those heartbeats work out to roughly 41 KB in an hour. If every refresh instead resends the full example, budget roughly 204 KB for that hour. This excludes initial pairing and separate session requests. Both screens can request reports independently, so count both if both are refreshing. An offline snapshot needs no new report bytes, but the connection service may still try to reconnect.
 

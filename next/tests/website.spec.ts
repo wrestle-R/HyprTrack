@@ -331,7 +331,7 @@ test("previous release notes can be read and closed with the keyboard",async({pa
   await page.keyboard.press("Enter");
   const link = entry.getByRole("link",{name:"Release files"});
   await expect(link).toBeVisible();
-  await expect(link).toHaveAttribute("href",/releases\/tag\/v2\.6\.2$/);
+  await expect(link).toHaveAttribute("href",/releases\/tag\/v2\.8\.0$/);
   await page.keyboard.press("Space");
   await expect(link).toBeHidden();
 });

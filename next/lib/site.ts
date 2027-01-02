@@ -1,7 +1,7 @@
-export const VERSION = "2.7.0";
-export const WINDOWS_VERSION = "2.7.0";
-export const MAC_VERSION = "2.7.0";
-export const ANDROID_VERSION = "1.4.0";
+export const VERSION = "2.8.1";
+export const WINDOWS_VERSION = "2.8.1";
+export const MAC_VERSION = "2.8.1";
+export const ANDROID_VERSION = "1.5.1";
 export const PLATFORM_VERSIONS = {
   linux: VERSION,
   mac: MAC_VERSION,
@@ -11,7 +11,7 @@ export const PLATFORM_VERSIONS = {
 export const REPO = "https://github.com/wrestle-R/HyprTrack";
 export const RELEASE = `${REPO}/releases/tag/v${VERSION}`;
 export const ANDROID_RELEASE = `${REPO}/releases/tag/android-v${ANDROID_VERSION}`;
-export const ANDROID_SHA256 = "4e729956948cb3ce3e7a3fb5ae1e5693683171c44b20ce8e3397e2a12ba23735";
+export const ANDROID_SHA256 = "4cb623a87ecdf38e85d401fcb33b81d91e981822ee396809bf7b26d13fb6eede";
 export const ANDROID_FILES = [
   { label: "Android APK", path: "/android", file: `HyprTrack-${ANDROID_VERSION}.apk` },
   { label: "APK checksum", path: "/androidsum", file: `HyprTrack-${ANDROID_VERSION}.apk.sha256` },
@@ -37,7 +37,7 @@ export const INSTALL = `curl -fsSL ${SITE_URL}/install.sh | bash -s -- --autosta
 export const MAC_INSTALL = `curl -fsSL ${SITE_URL}/install.sh | HYPRTRACK_ALLOW_UNSIGNED_MAC=1 bash -s -- --autostart`;
 
 // Pin the verified setup digest here when updating the Windows download.
-export const WINDOWS_SHA256 = "23e033a5134c3d9a5848981e64beac6125a2830cf9b43c66838cf29e1288ccc1";
+export const WINDOWS_SHA256 = "0d7cd175c51c99c2ec3fd3dee80eea6657eb0e95d06fd02f51a335e44283e4ed";
 export const WINDOWS_INSTALL = `& {
   $ErrorActionPreference = 'Stop'
   $setup = Join-Path $env:TEMP ([guid]::NewGuid().ToString() + '.exe')

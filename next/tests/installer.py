@@ -26,7 +26,7 @@ echo "HyprTrack collector script is available at $dir/hyprtrack-monitor.py." >&2
 """
 CURL = """#!/usr/bin/env bash
 set -eu
-[[ "$*" = *"/releases/download/v2.7.0/HyprTrack.Desktop_2.7.0_amd64.AppImage"* ]]
+[[ "$*" = *"/releases/download/v2.8.1/HyprTrack.Desktop_2.8.1_amd64.AppImage"* ]]
 echo hit >> "$HOME/downloads"
 cp "$HOME/fixture" "${!#}"
 """
@@ -44,7 +44,7 @@ class Install(unittest.TestCase):
         (self.root/'curl').chmod(0o755)
         (self.root/'fixture').write_bytes(APP)
         self.script = SOURCE.read_text().replace(
-            "ac48701dc99862c5bf5874ab230c2e2afd505bc3d2dc5f52b8a3598eb6fc19d6",
+            "ca54145cd70e96d1118edad3685bcd085479e11aa1861cdf1bbeec1bd7added8",
             hashlib.sha256(APP).hexdigest())
 
     def install(self, *options, ok=True):
@@ -57,6 +57,7 @@ class Install(unittest.TestCase):
                 os.killpg(proc.pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
+        self.stop_session = close_group
         self.addCleanup(close_group)
         out, err = proc.communicate(self.script, timeout=15)
         self.assertEqual(proc.returncode == 0, ok, out + err)
@@ -74,6 +75,32 @@ class Install(unittest.TestCase):
         self.install("--disable-autostart")
         self.assertFalse(self.entry.exists())
         self.assertTrue(self.bin.exists())
+
+    def test_xdg_command_restarts_recorder_at_next_login(self):
+        import shlex
+        import time
+        self.install()
+        command = next(line[5:] for line in self.entry.read_text().splitlines() if line.startswith("Exec="))
+        # End the disposable install session before launching the saved command.
+        self.stop_session()
+        # Wait for the old process to release the recorder lock before login.
+        import fcntl
+        with (self.bin.parent / "hyprtrack/collector/hyprtrack.db.lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        runs = self.root / "runs"
+        self.assertEqual(runs.read_text(), "running\n")
+        worker = subprocess.Popen(shlex.split(command), env=self.env, cwd=self.root)
+        try:
+            deadline = time.monotonic() + 5
+            while worker.poll() is None and time.monotonic() < deadline:
+                if runs.read_text() == "running\nrunning\n":
+                    break
+                time.sleep(0.05)
+            self.assertIsNone(worker.poll())
+            self.assertEqual(runs.read_text(), "running\nrunning\n")
+        finally:
+            worker.terminate()
+            worker.wait(timeout=5)
 
     def test_native_startup_and_removal(self):
         for backend, path, marker in (
@@ -203,14 +230,14 @@ esac''',
         sentinel.write_text("original")
         for cpu, arch in [("arm64", "aarch64"), ("x86_64", "x64")]:
             self.mac(cpu=cpu)
-            name = f"HyprTrack.Desktop_2.7.0_{arch}.dmg"
+            name = f"HyprTrack.Desktop_2.8.1_{arch}.dmg"
             entry = f"{hashlib.sha256(APP).hexdigest()}  {name}\n"
-            for manifest in ("", entry + entry, entry.replace("2.7.0", "2.5.0"), f"{'0'*64}  {name}\n"):
+            for manifest in ("", entry + entry, entry.replace("2.8.1", "2.5.0"), f"{'0'*64}  {name}\n"):
                 with self.subTest(cpu=cpu, manifest=manifest):
                     (self.root/"sums").write_text(manifest)
                     self.assertIn("Checksum failed", self.install("--replace", ok=False))
                     downloads = (self.root/"downloads").read_text().splitlines()
-                    url = "https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.7.0/"
+                    url = "https://github.com/wrestle-R/HyprTrack/releases/download/macos-v2.8.1/"
                     self.assertIn(url + "SHA256SUMS", downloads[-2])
                     self.assertIn(url + name, downloads[-1])
                     self.assertEqual(sentinel.read_text(), "original")
