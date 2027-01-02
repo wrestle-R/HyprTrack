@@ -34,6 +34,15 @@ const result = await build({
   plugins: [{
     name: "demo-platform",
     setup(ctx) {
+      // Only the app version and public changelog should supply local JSON.
+      // Refuse accidental imports of exported reports or collector files.
+      const metadata = new Set(["../tauri/package.json", "../tauri/src/lib/releases.json"]
+        .map(file => resolve(root, file)));
+      ctx.onLoad({ filter: /\.(jsonl?|csv|sqlite3?|db)(-wal|-shm)?$/i }, ({ path }) => {
+        if (!metadata.has(path) && !path.includes("/node_modules/")) {
+          throw new Error("The demo can only use generated activity.");
+        }
+      });
       // The web demo only uses sample data. Native-only views import files
       // from Connect that are intentionally absent from web deployments.
       ctx.onResolve({filter: /\/(login-recording|combined-overview|connect-settings)$/},

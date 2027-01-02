@@ -7,7 +7,8 @@ import type {
 import type { YearData } from "../../tauri/src/lib/wrapped";
 
 export const demoDate = "2026-12-31";
-const now = 21 * 60 + 45;
+export const openingMinute = 16 * 60 + 18;
+export const closingMinute = 23 * 60 + 59;
 const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 const weekdays = "Mon Tue Wed Thu Fri Sat Sun".split(" ");
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -18,22 +19,22 @@ const hourLabel = (hour: number) => `${hour % 12 || 12} ${hour < 12 ? "am" : "pm
 
 // App, fictional source title, download and upload rates in KB per active minute.
 const windows = {
-  editor: ["VS Code", "route-map.tsx · Paper Comet · VS Code", 390, 130],
-  tests: ["VS Code", "palette.test.ts · Paper Comet · VS Code", 235, 90],
-  issues: ["Firefox", "Paper Comet · Issues · GitHub", 930, 220],
-  video: ["Firefox", "Building a tiny planetarium · YouTube", 28600, 430],
-  docs: ["Firefox", "CSS grid layouts · MDN", 510, 71],
-  plans: ["Firefox", "Field guide outline · Notion", 470, 125],
-  design: ["Figma", "Night bus · Map symbols", 2400, 880],
-  draw: ["Krita", "Lantern festival.kra", 22, 12],
-  render: ["Blender", "Rooftop observatory.blend", 75, 20],
-  chat: ["Discord", "Sketch club · #show-and-tell", 3400, 780],
-  music: ["Spotify", "Quiet orbits · Evening mix", 2220, 35],
-  mail: ["Thunderbird", "Inbox · Zine submissions", 730, 210],
-  notes: ["Obsidian", "Ideas for the winter issue", 75, 55],
-  game: ["Minecraft", "Cloud Harbor · Survival", 1300, 490],
-  shell: ["Terminal", "paper-comet · npm test", 6250, 125],
-  call: ["Zoom", "Weekly design critique", 11500, 5400],
+  editor: ["VS Code", "lantern.gd · Mosslight · VS Code", 390, 130],
+  tests: ["VS Code", "collision.test.ts · Mosslight · VS Code", 235, 90],
+  issues: ["Firefox", "Mosslight · Issues · GitHub", 930, 220],
+  video: ["Firefox", "Painting fog with shaders · YouTube", 28600, 430],
+  docs: ["Firefox", "Lighting a scene · Godot Docs", 510, 71],
+  plans: ["Firefox", "Playtest checklist · Notion", 470, 125],
+  design: ["Figma", "Mosslight · Inventory icons", 2400, 880],
+  draw: ["Krita", "Firefly sprites.kra", 22, 12],
+  render: ["Blender", "Glass greenhouse.blend", 75, 20],
+  chat: ["Discord", "Tiny games · #playtesting", 3400, 780],
+  music: ["Spotify", "Rainy arcade · Instrumentals", 2220, 35],
+  mail: ["Thunderbird", "Inbox · Playtest invitations", 730, 210],
+  notes: ["Obsidian", "Puzzle ideas · The lost key", 75, 55],
+  game: ["Godot", "Mosslight · Greenhouse level", 1300, 490],
+  shell: ["Terminal", "mosslight · npm test", 6250, 125],
+  call: ["Zoom", "Level design review", 11500, 5400],
 } as const;
 
 type Slot = { start: number; minutes: number; window: keyof typeof windows; rate: number };
@@ -46,7 +47,7 @@ function makeDay(index: number) {
   const weekday = (date.getUTCDay() + 6) % 7;
   const month = months[date.getUTCMonth()];
   const slots: Slot[] = [];
-  let seed = (index + 1) * 9151;
+  let seed = (index + 1) * 7103;
   function pick(count: number) {
     seed = (seed * 48271) % 2147483647;
     return seed % count;
@@ -54,9 +55,11 @@ function makeDay(index: number) {
 
   const pace = (weekday === 4 ? 58 : 69) + pick(49);
   function block(hour: number, ...tasks: [keyof typeof windows, number][]) {
-    let start = hour * 60 + pick(hour === 8 || hour === 19 ? 6 : 16);
+    const last = slots.at(-1);
+    const planned = hour * 60 + pick(hour === 8 || hour === 19 ? 6 : 16);
+    let start = last ? Math.max(planned, last.start + last.minutes + 1) : planned;
     for (const [window, length] of tasks) {
-      const minutes = Math.min(now - start, Math.round(length * (pace + pick(31) - 15) / 100));
+      const minutes = Math.min(22 * 60 - start, Math.round(length * (pace + pick(31) - 15) / 100));
       if (minutes <= 0) break;
       slots.push({ start, minutes, window, rate: 50 + pick(120) });
       start += minutes + 2 + pick(4);
@@ -83,9 +86,41 @@ function makeDay(index: number) {
 }
 
 type Day = ReturnType<typeof makeDay>;
-const calendar = Array.from({ length: 365 }, (_, i) => makeDay(i));
-const end = timestamp(demoDate, now);
-const streakDays = calendar.reduce((streak, day) => day.slots.length ? streak + 1 : 0, 0);
+// A fictional game studio on launch day. Only completed minutes enter reports.
+// Earlier days are seeded once, so advancing the clock only clips today's slots.
+const history = Array.from({ length: 364 }, (_, i) => makeDay(i));
+const launch = makeDay(history.length);
+const schedule = ([
+  [485, 12, "mail"], [500, 19, "plans"], [523, 15, "issues"],
+  [542, 73, "editor"], [616, 8, "shell"], [625, 28, "game"],
+  [660, 14, "docs"], [678, 43, "design"], [723, 9, "chat"],
+  [793, 24, "call"], [822, 46, "draw"], [872, 16, "issues"],
+  [890, 32, "tests"], [926, 8, "shell"], [938, 29, "editor"],
+  [973, 9, "game"], [982, 6, "chat"], [988, 14, "design"],
+  [1002, 28, "editor"], [1030, 7, "shell"], [1037, 39, "game"],
+  [1085, 12, "mail"], [1100, 19, "music"], [1178, 23, "chat"],
+  [1205, 42, "render"], [1250, 30, "video"], [1290, 36, "game"],
+  [1330, 16, "notes"], [1360, 38, "draw"], [1400, 39, "music"],
+] satisfies [number, number, Slot["window"]][]).map(([start, minutes, window], i) => ({ start, minutes, window, rate: 70 + i * 37 % 85 }));
+const streakDays = history.reduce((streak, day) => day.slots.length ? streak + 1 : 0, 0) + 1;
+
+export function frameAt(minute: number) {
+  const now = Math.min(closingMinute, Math.max(openingMinute, Math.floor(minute)));
+  const slots = schedule.filter(slot => slot.start < now)
+    .map(slot => ({ ...slot, minutes: Math.min(slot.minutes, now - slot.start) }));
+  const latest = slots[slots.length - 1];
+  const active = latest.start + latest.minutes === now;
+  const next = schedule.find(slot => slot.start >= now);
+  return {
+    now, end: timestamp(demoDate, now),
+    time: `${pad(Math.floor(now / 60))}:${pad(now % 60)}`,
+    app: active ? windows[latest.window][0] : "On a break",
+    next: next ? next.start + 1 : closingMinute,
+    today: { ...launch, slots },
+  };
+}
+
+const opening = frameAt(openingMinute);
 const rangeDays = { today: 1, "7d": 7, "30d": 30 };
 
 function eachHour(slot: Pick<Slot, "start" | "minutes">, visit: (hour: number, minutes: number) => void) {
@@ -95,7 +130,7 @@ function eachHour(slot: Pick<Slot, "start" | "minutes">, visit: (hour: number, m
   }
 }
 
-function buckets(days: Day[]) {
+function buckets(days: Day[], now: number) {
   if (days.length === 1) {
     return Array.from({ length: Math.ceil(now / 60) }, (_, h) =>
       ({ bucket: `${demoDate}T${pad(h)}`, label: hourLabel(h) }));
@@ -143,25 +178,27 @@ function topFive(rows: Session[]): RankedApplication[] {
   return applications(rows).slice(0, 5).map(({ appClass, windowTitle, minutes }) => ({ appClass, windowTitle, minutes }));
 }
 
-function overview(range: EffectiveRange, days: Day[], rows: Session[]): OverviewData {
+function overview(range: EffectiveRange, days: Day[], rows: Session[], now: number): OverviewData {
   const hourly = range.key === "today";
-  const timeline = buckets(days).map(({ bucket, label }, i) => ({
+  const timeline = buckets(days, now).map(({ bucket, label }, i) => ({
     bucket, label: hourly ? `${pad(i)}:00` : label, minutes: 0,
     topApplications: hourly ? [] : topFive(rows.filter(row => row.index === i)),
   }));
   for (const row of rows) {
     eachHour(row, (h, minutes) => { timeline[hourly ? h : row.index].minutes += minutes; });
   }
-  timeline[timeline.length - 1].label = "31 Dec · 9:45 pm";
+  const hour = Math.floor(now / 60);
+  timeline[timeline.length - 1].label = `31 Dec · ${hour % 12 || 12}:${pad(now % 60)} ${hour < 12 ? "am" : "pm"}`;
+  const last = rows[rows.length - 1];
   const trackedMinutes = total(rows);
   return {
     range, trackedMinutes, applicationMinutes: trackedMinutes, applications: topFive(rows), timeline, streakDays,
     averageTrackedMinutes: round(trackedMinutes / (hourly ? timeline.length : activeDays(rows))),
-    latestSampleAt: timestamp(demoDate, rows[rows.length - 1].start),
+    latestSampleAt: timestamp(demoDate, last.start + last.minutes),
   };
 }
 
-function activity(range: EffectiveRange, rows: Session[], search: string, args: Record<string, unknown>): ActivityData {
+function activity(range: EffectiveRange, rows: Session[], search: string, args: Record<string, unknown>, now: number): ActivityData {
   const page = Math.max(1, Math.floor(Number(args.page)) || 1);
   const pageSize = Math.max(1, Math.floor(Number(args.pageSize)) || 15);
   const filtered = rows.filter(row => (!args.app || row.appClass === args.app) && matches(row, search)).reverse();
@@ -176,7 +213,7 @@ function activity(range: EffectiveRange, rows: Session[], search: string, args: 
     pagination: { page, pageSize, totalItems: filtered.length, totalPages: Math.max(1, Math.ceil(filtered.length / pageSize)) },
     lastHourCoverage: {
       trackedMinutes, untrackedMinutes: 60 - trackedMinutes, coveragePercent: round(trackedMinutes * 100 / 60),
-      windowStart: timestamp(demoDate, now - 60), windowEnd: end,
+      windowStart: timestamp(demoDate, now - 60), windowEnd: range.end,
     },
   };
 }
@@ -210,7 +247,7 @@ function comparison(current: number, previous: number) {
   return { current, previous, percentChange: previous ? round((current - previous) * 100 / previous) : null };
 }
 
-function insights(range: EffectiveRange, days: Day[], rows: Session[], previous: Session[], threshold: number): InsightsData {
+function insights(range: EffectiveRange, days: Day[], rows: Session[], previous: Session[], threshold: number, now: number): InsightsData {
   const hourly = range.key === "today";
   const current = quality(rows, threshold);
   const prior = quality(previous, threshold);
@@ -219,7 +256,7 @@ function insights(range: EffectiveRange, days: Day[], rows: Session[], previous:
     const dayIndex = Math.floor(i / 24);
     return { dayIndex, dayLabel: hourly ? "Today" : weekdays[dayIndex], hour: i % 24, trackedMinutes: 0, focusedMinutes: 0 };
   });
-  const dailyTrend = buckets(days).map(point => ({ ...point, trackedMinutes: 0, focusedMinutes: 0 }));
+  const dailyTrend = buckets(days, now).map(point => ({ ...point, trackedMinutes: 0, focusedMinutes: 0 }));
   for (const row of rows) {
     eachHour(row, (hour, minutes) => {
       const cell = rhythm[hourly ? hour : row.weekday * 24 + hour];
@@ -253,11 +290,11 @@ function insights(range: EffectiveRange, days: Day[], rows: Session[], previous:
   };
 }
 
-function network(days: Day[], rangeLabel: string): NetworkData {
+function network(days: Day[], rangeLabel: string, now: number): NetworkData {
   const hourly = days.length === 1;
-  const monthly = days.length === calendar.length;
+  const monthly = days.length === history.length + 1;
   const points = monthly ? months.map((month, i) => ({ bucket: `2026-${pad(i + 1)}`, label: `${month} 2026` }))
-    : buckets(days).map(({ bucket, label }, i) => ({
+    : buckets(days, now).map(({ bucket, label }, i) => ({
       bucket, label: hourly ? label.toUpperCase() : `${bucket.slice(-2)} ${days[i].month}`,
     }));
   const timeline = points.map(point => ({ ...point, rxBytes: 0, txBytes: 0, observedSeconds: 0 }));
@@ -294,12 +331,12 @@ function network(days: Day[], rangeLabel: string): NetworkData {
     txBytes: timeline.reduce((sum, point) => sum + point.txBytes, 0),
     timeline: timeline.map(point => point.observedSeconds ? point : { ...point, rxBytes: null, txBytes: null }),
     applications: [...apps.values()].sort((a, b) => (b.rxBytes + b.txBytes) - (a.rxBytes + a.txBytes)),
-    health: { state: "recording", detail: "Simulated activity", updatedAt: end },
+    health: { state: "recording", detail: "Simulated activity", updatedAt: timestamp(demoDate, now) },
     archivedDays: 0, archivedActivityDays: 0,
   };
 }
 
-function wrapped(): YearData {
+function wrapped(calendar: Day[], now: number): YearData {
   const days: Record<string, number> = {};
   const apps: Record<string, number> = {};
   const hours: number[] = Array(24).fill(0);
@@ -311,21 +348,23 @@ function wrapped(): YearData {
       eachHour(slot, (hour, minutes) => { hours[hour] += minutes * 60; });
     }
   }
-  const { rxBytes: rx, txBytes: tx } = network(calendar, "All recorded history");
+  const { rxBytes: rx, txBytes: tx } = network(calendar, "All recorded history", now);
   return { year: 2026, days, apps, hours, detailDays: Object.keys(days).length, rx, tx };
 }
 
-export function demoReport(command: string, args: Record<string, unknown>): unknown {
-  if (command === "get_wrapped") return wrapped();
-  if (command === "get_network" && args.range === "all") return network(calendar, "All recorded history");
+export function demoReport(command: string, args: Record<string, unknown> = {}, frame = opening): unknown {
+  const { now, end, today } = frame;
+  const calendar = [...history, today];
+  if (command === "get_wrapped") return wrapped(calendar, now);
+  if (command === "get_network" && args.range === "all") return network(calendar, "All recorded history", now);
 
   const key: RangeKey = args.range === "7d" || args.range === "30d" ? args.range : "today";
   const count = rangeDays[key];
   const days = calendar.slice(-count);
   const range = { key, start: timestamp(days[0].day, 0), end, label: count === 1 ? "Today" : `${count} days` };
-  if (command === "get_network") return network(days, range.label);
+  if (command === "get_network") return network(days, range.label, now);
   if (command === "get_network_summary") {
-    const { rxBytes, txBytes } = network(days, range.label);
+    const { rxBytes, txBytes } = network(days, range.label, now);
     return { rxBytes, txBytes, measured: true, setupRequired: false } satisfies NetworkSummaryData;
   }
 
@@ -333,13 +372,13 @@ export function demoReport(command: string, args: Record<string, unknown>): unkn
   const rows = sessions(days, rules);
   const search = String(args.search ?? "").trim().toLowerCase();
   switch (command) {
-    case "get_overview": return overview(range, days, rows);
-    case "get_activity": return activity(range, rows, search, args);
+    case "get_overview": return overview(range, days, rows, now);
+    case "get_activity": return activity(range, rows, search, args, now);
     case "get_applications":
       return { range, items: applications(rows).filter(row => matches(row, search)) } satisfies ApplicationsData;
     case "get_insights":
       return insights(range, days, rows, sessions(calendar.slice(-2 * count, -count), rules),
-        args.focusThresholdMinutes === null ? Infinity : Number(args.focusThresholdMinutes ?? 25));
+        args.focusThresholdMinutes === null ? Infinity : Number(args.focusThresholdMinutes ?? 25), now);
     default: throw new Error(`Unknown demo report: ${command}`);
   }
 }

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { demoReport } from "./reports";
+import { demoReport, frameAt, openingMinute } from "./reports";
 import { version } from "../../tauri/package.json";
 
 export const isWindows = false;
@@ -11,7 +11,19 @@ export const CombinedOverview = ({ children }: { children: ReactNode }) => child
 
 let history = "summarize";
 let notifications = false;
-export async function listen() { return () => {}; }
+let frame = frameAt(openingMinute);
+const refresh = new Set<() => void>();
+
+export function showMinute(minute: number) {
+  frame = frameAt(minute);
+  refresh.forEach(update => update());
+  return frame;
+}
+
+export async function listen(event: string, update: () => void) {
+  if (event === "hyprtrack://refresh") refresh.add(update);
+  return () => refresh.delete(update);
+}
 export async function openUrl() { window.location.assign("/releases"); }
 
 export async function invoke(command: string, args: Record<string, unknown> = {}) {
@@ -39,6 +51,6 @@ export async function invoke(command: string, args: Record<string, unknown> = {}
       return link.download;
     }
     default:
-      return demoReport(command, args);
+      return demoReport(command, args, frame);
   }
 }

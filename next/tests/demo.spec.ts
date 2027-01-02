@@ -10,7 +10,7 @@ async function screenshot(page: Page, name: string) {
 test("the demo stays on sample data even inside a desktop webview", async ({page}) => {
   await page.addInitScript(() => Object.defineProperty(window, "isTauri", {value:true}));
   await page.goto("/demo");
-  await expect(page.locator(".overview-metrics")).toContainText("7h 28m");
+  await expect(page.locator(".overview-metrics")).toContainText("6h 21m");
   await expect(page.getByRole("button", {name:/^(This desktop|Combined)$/})).toHaveCount(0);
   await page.getByRole("button", {name:"Settings", exact:true}).click();
   const sections = page.getByRole("navigation", {name:"Settings sections"});
@@ -32,7 +32,7 @@ test("the homepage opens the interactive app with isolated sample reports", asyn
   const button = (name: string) => page.getByRole("button", {name, exact:true});
   await expect(page.locator(".demo-strip")).toContainText("Sample data");
   await expect(page.locator(".overview-metrics")).toBeVisible();
-  await expect(page.locator(".overview-metrics")).toContainText("7h 28m");
+  await expect(page.locator(".overview-metrics")).toContainText("6h 21m");
   await page.evaluate(() => document.fonts.ready);
   await screenshot(page,"overview");
   await button("Insights").click();
@@ -45,8 +45,8 @@ test("the homepage opens the interactive app with isolated sample reports", asyn
   await expect(page.locator("tbody tr")).toHaveCount(1);
   await expect(page.locator("tbody")).toContainText("Figma");
   await button("Activity").click();
-  await page.getByLabel("Search activity").fill("Night bus");
-  await expect(page.locator("tbody")).toContainText("Night bus");
+  await page.getByLabel("Search activity").fill("Inventory icons");
+  await expect(page.locator("tbody")).toContainText("Inventory icons");
   await button("Dataflow").click();
   await expect(page.getByRole("table")).toBeVisible();
   await button("30 days").click();
@@ -93,7 +93,7 @@ test("sample mappings, timer and theme work in memory and reset on reload", asyn
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await button("Mappings").click();
   await button("Add mapping").click();
-  await page.getByLabel("Match text").first().fill("Paper Comet");
+  await page.getByLabel("Match text").first().fill("Mosslight");
   await page.getByLabel("Display label").first().fill("Studio day");
   await button("Save mappings").click();
   await button("Applications").click();
@@ -113,6 +113,7 @@ test("sample mappings, timer and theme work in memory and reset on reload", asyn
 test("the optional timer can be turned off without losing screen time", async ({page}) => {
   await page.goto("/demo");
   const button = (name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" });
+  await page.getByRole("button", { name: "Pause simulation" }).click();
   await expect(button(/^Pomodoro timer/)).toBeVisible();
   await button("Settings").click();
   await button("Focus").click();
@@ -124,7 +125,7 @@ test("the optional timer can be turned off without losing screen time", async ({
   await button("Insights").click();
   await expect(page.getByText("Hourly rhythm")).toBeVisible();
   await expect(page.getByText("Focus quality")).toHaveCount(0);
-  await expect(page.locator(".comparison-grid")).toContainText("7h 28m");
+  await expect(page.locator(".comparison-grid")).toContainText("6h 21m");
   await page.reload();
   await expect(button(/^Pomodoro timer/)).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -191,4 +192,32 @@ test("Wrapped can export both sample layouts without a desktop app", async ({ pa
     expect(bytes.length).toBeGreaterThan(10000);
     await download.delete();
   }
+});
+
+test("the studio runs offline, pauses, advances to another app and resets", async ({page}) => {
+  await page.clock.install();
+  await page.goto("/demo");
+  const time = page.locator(".simulation time");
+  const metrics = page.locator(".overview-metrics");
+  await expect(metrics).toContainText("6h 21m");
+  await expect(page.locator(".current-app")).toHaveText("Godot");
+  await expect(page.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute("content", /connect-src 'none'/);
+  await page.context().setOffline(true);
+  await page.clock.fastForward(6000);
+  await expect(time).toHaveText("16:19");
+  await expect(metrics).toContainText("6h 22m");
+  await page.getByRole("button", {name:"Pause simulation"}).click();
+  await page.clock.fastForward(12000);
+  await expect(time).toHaveText("16:19");
+  await page.getByRole("button", {name:"Next app"}).click();
+  await expect(time).toHaveText("16:23");
+  await expect(page.locator(".current-app")).toHaveText("Discord");
+  await expect(metrics).toContainText("6h 26m");
+  await page.getByRole("button", {name:"Resume simulation"}).click();
+  await page.clock.fastForward(6000);
+  await expect(metrics).toContainText("6h 27m");
+  await page.context().setOffline(false);
+  await page.getByRole("link", {name:"Reset demo"}).click();
+  await expect(time).toHaveText("16:18");
+  await expect(metrics).toContainText("6h 21m");
 });

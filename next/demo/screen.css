@@ -16,10 +16,27 @@
 .demo-strip nav { display: flex; justify-self: end; gap: 18px; }
 #root, #root .desktop-shell { height: calc(100dvh - var(--demo-height)); }
 .sidebar-footer, .auto-refresh-control { display: none; }
+.simulation { display: flex; align-items: center; gap: 12px; }
+.simulation time { font-variant-numeric: tabular-nums; }
+.current-app { width: 82px; color: var(--foreground); }
+.simulation strong { display: inline-flex; align-items: center; gap: 6px; }
+.simulation strong::before { content: ""; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
+.simulation[data-paused] strong::before { background: var(--muted-foreground); }
+.simulation button { background: transparent; font: inherit; color: var(--foreground); cursor: pointer; border: 1px solid var(--border); border-radius: 7px; padding: 0 9px; height: 32px; }
+.simulation button:hover { background: var(--background); }
+.simulation button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+#playback { min-width: 68px; }
+@media (max-width: 940px) {
+  .studio { display: none; }
+}
 @media (max-width: 720px) {
+  :root { --demo-height: 74px; }
+  .demo-strip .simulation { grid-column: 1 / -1; grid-row: 2; justify-content: center; gap: clamp(4px, 2vw, 14px); }
+  .demo-strip nav { grid-column: 3; gap: 10px; }
+  .current-app { width: 72px; text-align: left; }
+  .simulation button { padding: 0 5px; }
+  #playback { min-width: 54px; }
   .demo-strip { grid-template-columns: auto 1fr auto; font-size: 12px; text-align: center; }
-  .demo-date { display: none; }
-  .demo-strip nav { gap: 10px; }
   .sidebar .nav-stack { align-items: center; }
   .sidebar .nav-item { width: 38px; min-height: 40px; }
   .sidebar .nav-item strong { display: none; }
@@ -27,9 +44,9 @@
 }
 @media (max-width: 460px) {
   .demo-strip { font-size: 11px; padding-inline: 8px; }
-  .demo-strip > span { font-size: 0; }
   .demo-strip strong { font-size: 11px; }
-  .demo-strip strong::after { content: " · Sample"; }
+  .simulation strong::before { display: none; }
+  .current-app { width: 61px; }
   .desktop-shell .sidebar { padding: 4px; gap: 2px; }
   .sidebar .nav-stack { gap: 1px; }
   .sidebar .nav-item, .sidebar .wrap-launch { width: min(10.1vw, 41px); min-width: 0; min-height: 39px; }

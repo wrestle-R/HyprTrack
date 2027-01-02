@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { demoDate, demoReport } from "../demo/reports";
+import { demoDate, demoReport, frameAt, openingMinute } from "../demo/reports";
 import type { ActivityData, ApplicationsData, InsightsData, OverviewData } from "../../tauri/src/lib/types";
 import type { NetworkData, NetworkSummaryData } from "../../tauri/src/lib/network";
 import type { YearData } from "../../tauri/src/lib/wrapped";
@@ -26,8 +26,8 @@ for (const range of ["today", "7d", "30d"]) {
     const insights = report("get_insights", { range, focusThresholdMinutes: 25 });
     const { sessions, pagination } = report("get_activity", { range, pageSize: 2000 });
     const { items } = report("get_applications", { range });
-    expect(overview.range.end).toBe("2026-12-31T21:45:00+05:30");
-    expect(overview.timeline).toHaveLength(range === "today" ? 22 : parseInt(range));
+    expect(overview.range.end).toBe("2026-12-31T16:18:00+05:30");
+    expect(overview.timeline).toHaveLength(range === "today" ? 17 : parseInt(range));
     expect(sessions).toHaveLength(pagination.totalItems);
     expect(sessions.every((s, i) =>
       Date.parse(s.endAt) - Date.parse(s.startAt) === s.durationMinutes * 60000 &&
@@ -157,4 +157,24 @@ test("Wrapped uses IST dates and seconds from the same deterministic year", () =
     expect(year.days[day.bucket] ?? 0).toBe(day.minutes * 60);
   }
   expect(report("get_wrapped")).toEqual(year);
+});
+
+test("the studio clock advances across breaks without creating activity or future sessions", () => {
+  let previous = 0;
+  for (let minute = openingMinute; minute < 1440; minute++) {
+    const frame = frameAt(minute);
+    const overview = demoReport("get_overview", {}, frame) as OverviewData;
+    const flow = demoReport("get_network", {}, frame) as NetworkData;
+    const activity = demoReport("get_activity", { pageSize: 100 }, frame) as ActivityData;
+    const latest = activity.sessions[0];
+    expect(latest.endAt <= frame.end).toBe(true);
+    expect(overview.latestSampleAt).toBe(latest.endAt);
+    expect(overview.trackedMinutes).toBe(sum(overview.timeline.map(p => p.minutes)));
+    expect(flow.observedSeconds).toBe(overview.trackedMinutes * 60);
+    if (previous) expect(overview.trackedMinutes - previous).toBe(frame.app === "On a break" ? 0 : 1);
+    previous = overview.trackedMinutes;
+  }
+  const last = frameAt(1440);
+  expect(last.time).toBe("23:59");
+  expect((demoReport("get_wrapped", {}, last) as YearData).days[demoDate]).toBe(previous * 60);
 });
