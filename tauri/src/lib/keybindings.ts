@@ -41,7 +41,7 @@ export const DEFAULT_KEYBINDINGS: Keybinding[] = [
 type KeyboardShortcutEvent = Pick<
   KeyboardEvent,
   "key" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey"
->
+> & Partial<Pick<KeyboardEvent, "code" | "getModifierState">>
 
 const NAMED_KEYS: Record<string, string> = {
   ArrowUp: "ArrowUp",
@@ -54,13 +54,18 @@ const NAMED_KEYS: Record<string, string> = {
 }
 
 export function shortcutFromKeyboardEvent(event: KeyboardShortcutEvent) {
-  if (event.metaKey || (!event.ctrlKey && !event.altKey)) {
+  if (event.metaKey || (!event.ctrlKey && !event.altKey) || event.getModifierState?.("AltGraph")) {
     return null
   }
 
+  // Shift+2 reports "@" on US and "2" on French keyboards. Prefer the
+  // layout's actual letter or digit, falling back only for shifted symbols.
+  const shiftedDigit = event.shiftKey && event.key.length === 1
+    ? /^Digit([0-9])$/.exec(event.code ?? "")?.[1]
+    : null
   const normalizedKey =
     NAMED_KEYS[event.key] ??
-    (/^[a-z0-9]$/i.test(event.key) ? event.key.toLocaleUpperCase() : null)
+    (/^[a-z0-9]$/i.test(event.key) ? event.key.toLocaleUpperCase() : shiftedDigit)
   if (!normalizedKey) {
     return null
   }

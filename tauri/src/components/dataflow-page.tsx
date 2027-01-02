@@ -145,7 +145,7 @@ export const DataflowPage = memo(function DataflowPage({ range, refreshVersion }
   return <div className="page-stack dataflow-page" aria-busy={query.refreshing}>
     <RefreshStatus refreshing={query.refreshing} error={query.error} />
     <header className="dataflow-intro">
-      <h1>Internet usage{allHistory && <span> · {data.rangeLabel}</span>}</h1>
+      <h2>Internet usage{allHistory && <span> · {data.rangeLabel}</span>}</h2>
       <span className={`dataflow-status ${data.health.state}`} role="status"><i />{recordingStatus(data.health)}</span>
       {data.health.updatedAt && <span>Last report {formatTimestamp(data.health.updatedAt, true)}</span>}
       <button type="button" className="button secondary" aria-pressed={allHistory} onClick={() => setAllHistory(value => !value)}>

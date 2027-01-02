@@ -44,6 +44,7 @@ import {
   RefreshStatus,
 } from "./components/data-loading"
 import { HyprTrackMark } from "./components/hyprtrack-mark"
+import { LeaveEditorDialog, type EditorDraft } from "./components/editor-draft"
 import { KeybindingsPage } from "./components/keybindings-page"
 import { MappingsPage } from "./components/mappings-page"
 import { DataflowPage } from "./components/dataflow-page"
@@ -518,7 +519,7 @@ function SettingsPage({preferences, updatePreferences, update, onViewPhone}: {
   </div>
 }
 
-function App() {
+function App({ externalSkipLink = false }: { externalSkipLink?: boolean } = {}) {
   const { preferences, updatePreferences } = useDesktopPreferences()
   React.useEffect(() => {
     if (!preferences.focusEnabled) cancelSavedPomodoro()
@@ -526,6 +527,14 @@ function App() {
   const update = useAppUpdate()
   const releaseNotice = useReleaseNotice(update.infoLoaded ? update.info.version : null, update.info.hasExistingActivity ?? false)
   const [page, setPage] = React.useState<DesktopPage>("overview")
+  const [destination, setDestination] = React.useState<DesktopPage | null>(null)
+  const editor = React.useRef<EditorDraft>(null)
+  const lastEditorFocus = React.useRef<HTMLElement | null>(null)
+  const navigate = React.useCallback((next: DesktopPage) => {
+    if (next === page) return
+    if (editor.current?.dirty) setDestination(next)
+    else setPage(next)
+  }, [page])
   const [requestedPhone, setRequestedPhone] = React.useState<string>()
   const [rangeOverride, setRangeOverride] = React.useState<RangeKey | null>(null)
   const [refreshVersion, setRefreshVersion] = React.useState(0)
@@ -592,22 +601,22 @@ function App() {
     (action: ShortcutActionId) => {
       switch (action) {
         case "navigate.overview":
-          setPage("overview")
+          navigate("overview")
           return
         case "navigate.applications":
-          setPage("applications")
+          navigate("applications")
           return
         case "navigate.activity":
-          setPage("activity")
+          navigate("activity")
           return
         case "navigate.mappings":
-          setPage("mappings")
+          navigate("mappings")
           return
         case "navigate.settings":
-          setPage("settings")
+          navigate("settings")
           return
         case "navigate.keybindings":
-          setPage("keybindings")
+          navigate("keybindings")
           return
         case "dashboard.refresh":
           requestRefresh()
@@ -635,7 +644,7 @@ function App() {
           })
       }
     },
-    [requestRefresh, updatePreferences]
+    [navigate, requestRefresh, updatePreferences]
   )
 
   React.useEffect(() => {
@@ -693,7 +702,7 @@ function App() {
         key={item.id}
         className={`nav-item ${page === item.id ? "active" : ""}`}
         type="button"
-        onClick={() => setPage(item.id)}
+        onClick={() => navigate(item.id)}
         aria-label={item.label}
         aria-current={page === item.id ? "page" : undefined}
         aria-keyshortcuts={shortcut ? shortcut.replace("Ctrl+", "Control+") : undefined}
@@ -718,8 +727,25 @@ function App() {
 
   return (
     <div className="desktop-shell">
+      {destination && <LeaveEditorDialog
+        title={pageTitle}
+        onKeep={() => {
+          setDestination(null)
+          const field = lastEditorFocus.current
+          if (field?.isConnected) field.focus()
+          else contentAreaRef.current?.focus({ preventScroll: true })
+        }}
+        onDiscard={() => {
+          setDestination(null)
+          setPage(destination)
+        }}
+        onSave={() => {
+          setDestination(null)
+          if (editor.current?.save()) setPage(destination)
+        }}
+      />}
       {releaseNotice.notice ? <ReleaseNoticeDialog notice={releaseNotice.notice} onDismiss={releaseNotice.dismiss} /> : null}
-      <a className="skip-link" href="#main-content">Skip to content</a>
+      {!externalSkipLink && <a className="skip-link" href="#main-content">Skip to content</a>}
       <aside className="sidebar" onKeyDown={moveNavigationFocus}>
         <div className="brand-block">
           <HyprTrackMark className="brand-mark" title="HyprTrack" />
@@ -743,7 +769,7 @@ function App() {
       <main className="workspace">
         <header className="topbar">
           <div className="page-heading">
-            <h2 aria-live="polite">{pageTitle}</h2>
+            <h1 aria-live="polite">{pageTitle}</h1>
             <UpdateControl update={update} compact />
           </div>
           {isDataPage && (
@@ -781,7 +807,10 @@ function App() {
           </div>
         </header>
 
-        <section className="content-area" id="main-content" aria-label={pageTitle} tabIndex={-1} ref={contentAreaRef}>
+        <section className="content-area" id="main-content" aria-label={pageTitle} tabIndex={-1} ref={contentAreaRef}
+          onFocusCapture={event => {
+            if (editor.current) lastEditorFocus.current = event.target
+          }}>
           {page === "dataflow" ? <DataflowPage range={range} refreshVersion={refreshVersion} /> : null}
           {page === "overview" ? (
             <CombinedOverview enabled={nativeShell()} initialPhone={requestedPhone} range={range} refreshVersion={refreshVersion}>
@@ -819,6 +848,7 @@ function App() {
           ) : null}
           {page === "mappings" ? (
             <MappingsPage
+              ref={editor}
               rules={preferences.mappingRules}
               onSave={(mappingRules) => updatePreferences({ mappingRules })}
             />
@@ -827,7 +857,7 @@ function App() {
             <SettingsPage
               onViewPhone={id => {
                 setRequestedPhone(id)
-                setPage("overview")
+                navigate("overview")
                 contentAreaRef.current?.focus({ preventScroll: true })
               }}
               preferences={preferences}
@@ -837,6 +867,7 @@ function App() {
           ) : null}
           {page === "keybindings" ? (
             <KeybindingsPage
+              ref={editor}
               bindings={preferences.keybindings}
               onSave={(keybindings) => updatePreferences({ keybindings })}
             />

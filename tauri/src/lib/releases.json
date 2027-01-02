@@ -1,5 +1,15 @@
 [
   {
+    "version": "2.6.2",
+    "date": "2027-01-02",
+    "title": "Keep your edits when switching pages",
+    "highlights": [
+      "If you leave Mappings or Keybindings with unsaved changes, you can save, discard or keep editing. A failed save leaves your draft open.",
+      "The three date shortcuts work with shifted digits on US and French keyboards.",
+      "Wrapped keeps keyboard focus inside the story and returns it to the launch button when you close it."
+    ]
+  },
+  {
     "version": "2.6.1",
     "date": "2027-01-01",
     "title": "Fix a freeze when switching themes on Linux",

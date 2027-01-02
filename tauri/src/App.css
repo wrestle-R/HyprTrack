@@ -280,23 +280,23 @@ select:focus-visible {
   z-index: 20;
 }
 
-.topbar h2,
-.hero-panel h1,
+.topbar h1,
+.hero-panel h2,
 .panel h2,
 .empty-state h3,
 .error-state strong {
   margin: 0;
 }
 
-.topbar h2,
-.hero-panel h1,
+.topbar h1,
+.hero-panel h2,
 .panel h2,
 .editor-intro h2 {
   font-family: "Bricolage Grotesque", "Outfit", sans-serif;
   letter-spacing: -0.035em;
 }
 
-.topbar h2 {
+.topbar h1 {
   font-size: 1.5rem;
 }
 
@@ -614,7 +614,7 @@ select:focus-visible {
   padding: 1.5rem;
 }
 
-.hero-panel h1 {
+.hero-panel h2 {
   font-size: clamp(1.9rem, 3vw, 2.7rem);
 }
 
@@ -1703,7 +1703,7 @@ select:focus-visible {
     grid-template-columns: 1fr;
   }
 
-  .hero-panel h1 {
+  .hero-panel h2 {
     font-size: clamp(1.75rem, 4vw, 2.35rem);
   }
 }
@@ -1920,7 +1920,7 @@ select:focus-visible {
     padding: 1.05rem;
   }
 
-  .hero-panel h1 {
+  .hero-panel h2 {
     font-size: 1.72rem;
   }
 

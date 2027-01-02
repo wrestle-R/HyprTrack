@@ -41,6 +41,16 @@ describe("keybindings", () => {
     ).toBeNull()
   })
 
+  it("only interprets shifted number-row symbols with shortcut modifiers", () => {
+    const chord = { key: "@", code: "Digit2", ctrlKey: true, altKey: true, shiftKey: true, metaKey: false }
+    expect(shortcutFromKeyboardEvent(chord)).toBe("Ctrl+Alt+Shift+2")
+    expect(shortcutFromKeyboardEvent({ ...chord, key: "5" })).toBe("Ctrl+Alt+Shift+5")
+    expect(shortcutFromKeyboardEvent({ ...chord, code: "Quote" })).toBeNull()
+    expect(shortcutFromKeyboardEvent({ ...chord, shiftKey: false })).toBeNull()
+    expect(shortcutFromKeyboardEvent({ ...chord, ctrlKey: false, altKey: false })).toBeNull()
+    expect(shortcutFromKeyboardEvent({ ...chord, getModifierState: key => key === "AltGraph" })).toBeNull()
+  })
+
   it("rejects duplicate assigned shortcuts", () => {
     const bindings: Keybinding[] = DEFAULT_KEYBINDINGS.map((binding) => ({
       ...binding,

@@ -19,13 +19,13 @@
   color: var(--muted-foreground);
 }
 .dataflow-intro { justify-content: flex-start; }
-.dataflow-intro h1 {
+.dataflow-intro h2 {
   margin: 0;
   color: var(--foreground);
   font: 600 1.55rem/1.2 "Bricolage Grotesque", sans-serif;
   letter-spacing: -.04em;
 }
-.dataflow-intro h1 span {
+.dataflow-intro h2 span {
   white-space: nowrap;
   color: var(--muted-foreground);
   font-size: .85rem;
@@ -128,7 +128,7 @@
   .dataflow-rank { display: none; }
 }
 @container (max-width: 22rem) {
-  .dataflow-intro h1 { font-size: 1.3rem; }
+  .dataflow-intro h2 { font-size: 1.3rem; }
   .dataflow-filters .select { flex-basis: 100%; }
   .dataflow-apps .data-table :is(td,th):last-child { width: 5.75rem; }
   .dataflow-chart-panel .segmented-control .dataflow-dot { width: .7rem; }
@@ -139,7 +139,7 @@
   .dataflow-page .panel { padding-inline: .45rem; overflow-wrap: anywhere; }
   .dataflow-chart-panel .segmented-control { grid-auto-flow: row; grid-template-columns: 1fr; }
   .dataflow-intro .button { margin-inline-start: 0; }
-  .dataflow-intro h1 span { white-space: normal; }
+  .dataflow-intro h2 span { white-space: normal; }
   .dataflow-stats { grid-template-columns: 1fr; }
   .dataflow-stats > div { border: 0; padding-left: 0; }
 }

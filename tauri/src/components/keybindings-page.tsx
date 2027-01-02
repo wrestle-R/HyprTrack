@@ -10,25 +10,26 @@ import {
   type ShortcutActionId,
   type ShortcutGroup,
 } from "../lib/keybindings"
+import { useEditorDraft, type EditorDraft } from "./editor-draft"
 import "./editor-pages.css"
 
 type KeybindingsPageProps = {
+  ref?: React.Ref<EditorDraft>
   bindings: Keybinding[]
   onSave: (bindings: Keybinding[]) => void
 }
 
 const GROUPS: ShortcutGroup[] = ["Navigation", "Dashboard", "Display"]
 
-export function KeybindingsPage({ bindings, onSave }: KeybindingsPageProps) {
-  const [draftBindings, setDraftBindings] = React.useState(bindings)
+export function KeybindingsPage({ bindings, onSave, ref }: KeybindingsPageProps) {
+  const page = React.useRef<HTMLDivElement>(null)
   const [capturing, setCapturing] = React.useState<ShortcutActionId | null>(null)
   const [captureError, setCaptureError] = React.useState("")
-  const [saved, setSaved] = React.useState(false)
+  const { draft: draftBindings, edit, save, message, feedback, saved } = useEditorDraft(bindings, onSave, ref, (): boolean => {
+    if (hasErrors) page.current?.querySelector<HTMLButtonElement>('.shortcut-recorder.invalid')?.focus()
+    return !hasErrors
+  })
   const hasErrors = Object.keys(validateKeybindings(draftBindings)).length > 0
-
-  React.useEffect(() => {
-    setDraftBindings(bindings)
-  }, [bindings])
 
   function stopCapture() {
     setCapturing(null)
@@ -36,11 +37,10 @@ export function KeybindingsPage({ bindings, onSave }: KeybindingsPageProps) {
   }
 
   function assign(action: ShortcutActionId, shortcut: string) {
-    setDraftBindings((current) => current.map((binding) =>
+    edit(draftBindings.map((binding) =>
       binding.action === action ? { ...binding, shortcut } : binding
     ))
     stopCapture()
-    setSaved(false)
   }
 
   function capture(event: React.KeyboardEvent<HTMLButtonElement>) {
@@ -64,7 +64,7 @@ export function KeybindingsPage({ bindings, onSave }: KeybindingsPageProps) {
   }
 
   return (
-    <div className="page-stack keybindings-page">
+    <div className="page-stack keybindings-page" ref={page}>
       <section className="panel editor-intro">
         <p>
           Shortcuts work only while HyprTrack is focused.
@@ -74,9 +74,8 @@ export function KeybindingsPage({ bindings, onSave }: KeybindingsPageProps) {
           className="button secondary header-button"
           type="button"
           onClick={() => {
-            setDraftBindings(cloneDefaultKeybindings())
+            edit(cloneDefaultKeybindings())
             stopCapture()
-            setSaved(false)
           }}
         >
           <HugeiconsIcon icon={RestoreBinIcon} strokeWidth={1.8} />
@@ -114,6 +113,7 @@ export function KeybindingsPage({ bindings, onSave }: KeybindingsPageProps) {
                       type="button"
                       data-shortcut-capture={recording}
                       aria-label={`${label}, ${chord}`}
+                      aria-invalid={Boolean(error)}
                       aria-describedby={message ? descriptionId : undefined}
                       onClick={(event) => {
                         event.currentTarget.focus()
@@ -150,21 +150,16 @@ export function KeybindingsPage({ bindings, onSave }: KeybindingsPageProps) {
       ))}
 
       <div className="editor-footer panel">
-        <p aria-live="polite">
+        <p ref={feedback} tabIndex={-1} aria-live="polite">
           {hasErrors
             ? "Resolve duplicate shortcuts before saving."
-            : saved
-              ? "Keybindings saved."
-              : "Select a shortcut, then press your new combination."}
+            : message ?? (saved ? "Keybindings saved." : "Select a shortcut, then press your new combination.")}
         </p>
         <button
           className="button primary"
           type="button"
           disabled={hasErrors || capturing !== null}
-          onClick={() => {
-            onSave(draftBindings)
-            setSaved(true)
-          }}
+          onClick={save}
         >
           Save keybindings
         </button>

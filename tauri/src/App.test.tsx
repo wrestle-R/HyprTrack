@@ -731,3 +731,139 @@ describe("App", () => {
     expect(content.scrollTop).toBe(0)
   })
 })
+
+describe("Editor navigation", () => {
+  const button = (name: string) => screen.getByRole("button", { name })
+  beforeEach(() => {
+    localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ ...DEFAULT_PREFERENCES, mappingRules: [] }))
+    // jsdom doesn't implement native dialog methods.
+    const proto = HTMLDialogElement.prototype
+    for (const method of ["showModal", "close"] as const) {
+      if (typeof proto[method] === "function") continue
+      Object.defineProperty(proto, method, { configurable: true, value(this: HTMLDialogElement) {
+        this.open = method === "showModal"
+      } })
+      onTestFinished(() => { Reflect.deleteProperty(proto, method) })
+    }
+    render(<App />)
+  })
+
+  it("keeps a mapping on cancel, validates before leaving and saves to the requested page", async () => {
+    const user = userEvent.setup()
+    await user.click(button("Mappings"))
+    await user.click(button("Add mapping"))
+    const match = screen.getByRole("textbox", { name: "Match text" })
+    await user.type(match, "notes")
+    await user.click(button("Overview"))
+    const dialog = screen.getByRole("dialog", { name: "Save changes to Mappings?" })
+    expect(button("Keep editing")).toHaveFocus()
+    fireEvent(dialog, new Event("cancel", { cancelable: true }))
+    expect(match).toHaveFocus()
+    expect(match).toHaveValue("notes")
+    await user.click(button("Overview"))
+    await user.click(button("Save and leave"))
+    const label = screen.getByRole("textbox", { name: "Display label" })
+    expect(label).toHaveFocus()
+    expect(label).toHaveAccessibleDescription(/required/)
+    await user.type(label, "Work")
+    await user.click(button("Settings"))
+    await user.click(button("Save and leave"))
+    expect(button("Settings")).toHaveAttribute("aria-current", "page")
+    await user.click(button("Mappings"))
+    expect(screen.getByRole("textbox", { name: "Display label" })).toHaveValue("Work")
+  })
+
+  it("doesn’t prompt for untouched or reverted values, the current page, or after saving", async () => {
+    const user = userEvent.setup()
+    await user.click(button("Keybindings"))
+    await user.click(button("Mappings"))
+    await user.click(button("Add mapping"))
+    await user.click(button("Mappings"))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await user.click(button("Delete mapping"))
+    await user.click(button("Keybindings"))
+    await user.click(button("Clear Open Overview"))
+    await user.click(button("Restore defaults"))
+    await user.click(button("Overview"))
+    expect(button("Overview")).toHaveAttribute("aria-current", "page")
+    await user.click(button("Keybindings"))
+    await user.click(button("Clear Open Applications"))
+    await user.click(button("Save keybindings"))
+    await user.click(button("Overview"))
+    expect(button("Overview")).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("returns to a duplicate, preserves the draft after a failed write and retries the custom binding", async () => {
+    const user = userEvent.setup()
+    await user.click(button("Keybindings"))
+    await user.click(button("Open Overview, Ctrl+Alt+1"))
+    await user.keyboard("{Control>}{Alt>}2{/Alt}{/Control}")
+    await user.click(button("Overview"))
+    await user.click(button("Save and leave"))
+    const conflict = button("Open Overview, Ctrl+Alt+2")
+    expect(conflict).toHaveFocus()
+    expect(conflict).toHaveAccessibleDescription(/Open Applications/)
+    await user.click(conflict)
+    const chord = { key: "$", code: "Digit4", ctrlKey: true, altKey: true, shiftKey: true }
+    fireEvent.keyDown(conflict, chord)
+    await user.click(button("Mappings"))
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("Storage full", "QuotaExceededError")
+    })
+    onTestFinished(() => write.mockRestore())
+    await user.click(button("Save and leave"))
+    expect(screen.getByText(/Couldn’t save to local storage/)).toHaveFocus()
+    expect(button("Open Overview, Ctrl+Alt+Shift+4")).toBeVisible()
+    await user.click(button("Mappings"))
+    await user.click(button("Save and leave"))
+    expect(button("Mappings")).toHaveAttribute("aria-current", "page")
+    fireEvent.keyDown(window, chord)
+    expect(button("Overview")).toHaveAttribute("aria-current", "page")
+  })
+
+  it("protects a cleared binding from shortcuts, then discards only on request", async () => {
+    const user = userEvent.setup()
+    await user.click(button("Keybindings"))
+    const clear = button("Clear Open Applications")
+    await user.click(clear)
+    await user.keyboard("{Control>}{Alt>}1{/Alt}{/Control}")
+    expect(screen.getByRole("dialog", { name: "Save changes to Keybindings?" })).toBeVisible()
+    await user.keyboard("{Control>}{Alt>}5{/Alt}{/Control}")
+    await user.click(button("Keep editing"))
+    expect(clear).toHaveFocus()
+    expect(button("Open Applications, Unassigned")).toBeVisible()
+    await user.keyboard("{Control>}{Alt>}1{/Alt}{/Control}")
+    await user.click(button("Discard"))
+    expect(button("Overview")).toHaveAttribute("aria-current", "page")
+    await user.click(button("Keybindings"))
+    expect(button("Open Applications, Ctrl+Alt+2")).toBeVisible()
+  })
+})
+
+describe("Date shortcuts", () => {
+  it.each([
+    ["US", ["!", "@", "#"]],
+    ["French", ["1", "2", "3"]],
+  ] as const)("uses the same ranges and report requests as clicks on %s keyboards", async (_, keys) => {
+    localStorage.clear()
+    render(<App />)
+    const user = userEvent.setup()
+    const ranges = ["Today", "7 days", "30 days"]
+    const controls = within(screen.getByRole("group", { name: "Dashboard date range" }))
+    const clickRange = (index: number) => user.click(controls.getByRole("button", { name: ranges[index] }))
+    const latestReport = () => invokeMock.mock.calls.filter(([command]) => command === "get_overview").slice(-1)[0]
+    for (const [index, key] of keys.entries()) {
+      await clickRange((index + 1) % 3)
+      await clickRange(index)
+      const clickedReport = latestReport()
+      expect(clickedReport?.[1].range).toBe(["today", "7d", "30d"][index])
+      await clickRange((index + 1) % 3)
+      await act(async () => {
+        fireEvent.keyDown(window, { key, code: `Digit${index + 1}`, ctrlKey: true, altKey: true, shiftKey: true })
+      })
+      expect(controls.getByRole("button", { pressed: true })).toHaveTextContent(ranges[index])
+      expect(latestReport()).toEqual(clickedReport)
+    }
+  })
+})

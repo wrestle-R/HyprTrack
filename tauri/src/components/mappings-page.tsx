@@ -12,9 +12,11 @@ import {
   validateMappingRules,
   type MappingRule,
 } from "../lib/mappings"
+import { useEditorDraft, type EditorDraft } from "./editor-draft"
 import "./editor-pages.css"
 
 type MappingsPageProps = {
+  ref?: React.Ref<EditorDraft>
   rules: MappingRule[]
   onSave: (rules: MappingRule[]) => void
 }
@@ -70,12 +72,16 @@ function MappingField({ label, value, hint, example, error, submitted, onChange 
   )
 }
 
-export function MappingsPage({ rules, onSave }: MappingsPageProps) {
-  const [draftRules, setDraftRules] = React.useState(() => prioritizeMappingRules(rules))
-  const [status, setStatus] = React.useState<"ready" | "dirty" | "saved">("ready")
+export function MappingsPage({ rules, onSave, ref }: MappingsPageProps) {
   const [submitted, setSubmitted] = React.useState(false)
   const [focusTarget, setFocusTarget] = React.useState<"new" | "invalid" | null>(null)
   const list = React.useRef<HTMLDivElement>(null)
+  const original = React.useMemo(() => prioritizeMappingRules(rules), [rules])
+  const { draft: draftRules, edit, save, message, feedback, saved } = useEditorDraft(original, onSave, ref, () => {
+    setSubmitted(hasErrors)
+    if (hasErrors) setFocusTarget("invalid")
+    return !hasErrors
+  })
   const errors = validateMappingRules(draftRules)
   const hasErrors = Object.keys(errors).length > 0
   // The validator flags later duplicates. Also show the error beside a new
@@ -85,11 +91,6 @@ export function MappingsPage({ rules, onSave }: MappingsPageProps) {
     const message = errors[rule.id]?.matchText
     if (message) matchErrors.set(rule.matchText.trim().toLocaleLowerCase(), message)
   }
-
-  React.useEffect(() => {
-    setDraftRules(prioritizeMappingRules(rules))
-    setSubmitted(false)
-  }, [rules])
 
   React.useLayoutEffect(() => {
     if (!focusTarget) return
@@ -102,22 +103,7 @@ export function MappingsPage({ rules, onSave }: MappingsPageProps) {
   }, [focusTarget])
 
   function updateRule(id: string, update: Partial<MappingRule>) {
-    setStatus("dirty")
-    setDraftRules((current) =>
-      current.map((rule) => (rule.id === id ? { ...rule, ...update } : rule))
-    )
-  }
-
-  function save(event: React.FormEvent) {
-    event.preventDefault()
-    if (hasErrors) {
-      setSubmitted(true)
-      setFocusTarget("invalid")
-      return
-    }
-    onSave(prioritizeMappingRules(draftRules))
-    setSubmitted(false)
-    setStatus("saved")
+    edit(draftRules.map((rule) => (rule.id === id ? { ...rule, ...update } : rule)))
   }
 
   return (
@@ -132,9 +118,8 @@ export function MappingsPage({ rules, onSave }: MappingsPageProps) {
             className="button secondary header-button"
             type="button"
             onClick={() => {
-              setStatus("dirty")
               setSubmitted(false)
-              setDraftRules(cloneDefaultMappingRules())
+              edit(cloneDefaultMappingRules())
             }}
           >
             <HugeiconsIcon icon={RestoreBinIcon} strokeWidth={1.8} />
@@ -145,9 +130,8 @@ export function MappingsPage({ rules, onSave }: MappingsPageProps) {
             type="button"
             onClick={() => {
               const rule = createMappingRule()
-              setStatus("dirty")
               setSubmitted(false)
-              setDraftRules((current) => [rule, ...current])
+              edit([rule, ...draftRules])
               setFocusTarget("new")
             }}
           >
@@ -157,7 +141,7 @@ export function MappingsPage({ rules, onSave }: MappingsPageProps) {
         </div>
       </section>
 
-      <form className="panel editor-panel" noValidate onSubmit={save}>
+      <form className="panel editor-panel" noValidate onSubmit={event => { event.preventDefault(); save() }}>
         <div className="editor-table-heading mapping-grid">
           <span>Match text</span>
           <span>Display label</span>
@@ -208,10 +192,7 @@ export function MappingsPage({ rules, onSave }: MappingsPageProps) {
                 type="button"
                 aria-label={`Delete ${rule.displayLabel || "mapping"}`}
                 onClick={() => {
-                  setStatus("dirty")
-                  setDraftRules((current) =>
-                    current.filter((candidate) => candidate.id !== rule.id)
-                  )
+                  edit(draftRules.filter((candidate) => candidate.id !== rule.id))
                 }}
               >
                 <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.8} />
@@ -219,15 +200,11 @@ export function MappingsPage({ rules, onSave }: MappingsPageProps) {
             </div>
           ))}
         </div>
-        <div className={`editor-footer${status === "ready" ? "" : " has-changes"}`}>
-          <p aria-live="polite">
+        <div className={`editor-footer${message || saved ? " has-changes" : ""}`}>
+          <p ref={feedback} tabIndex={-1} aria-live="polite">
             {submitted && hasErrors
               ? "Check the highlighted fields."
-              : status === "saved"
-                ? "Mappings saved."
-                : status === "dirty"
-                  ? "Unsaved changes"
-                  : `${draftRules.length} mapping rules`}
+              : message ?? (saved ? "Mappings saved." : `${draftRules.length} mapping rules`)}
           </p>
           <button className="button primary" type="submit">
             Save mappings

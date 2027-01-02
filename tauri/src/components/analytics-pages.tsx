@@ -828,7 +828,7 @@ export const OverviewPage = memo(function OverviewPage({
       <section className="hero-panel overview-hero">
         <div>
           <p className="eyebrow"><span className="hero-kicker-line" />{data.range.label}</p>
-          <h1>Your screen time</h1>
+          <h2>Your screen time</h2>
           <p className="hero-copy">
             See when you were active and which apps you used most.
           </p>
@@ -1010,7 +1010,7 @@ export function InsightsPage({
       <section className="hero-panel insights-hero">
         <div>
           <p className="eyebrow">{data.range.label}</p>
-          <h1>Find your own rhythm.</h1>
+          <h2>Find your own rhythm.</h2>
           <p className="hero-copy">
             {focusEnabled
               ? "See when you focus and how your days compare."

@@ -1,7 +1,7 @@
 import { HyprTrackMark } from "./hyprtrack-mark"
 import { activityPrint, dayLabel, duration, screenTime, wrappedNumber } from "../lib/activity-print"
 import { WrappedSnapshot } from "./wrapped-snapshot"
-import { useEffect, useRef, useState, useMemo } from "react"
+import { useLayoutEffect, useEffect, useRef, useState, useMemo } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { formatBytes } from "../lib/network"
 import { wrappedLive, yearStats, type YearData } from "../lib/wrapped"
@@ -11,6 +11,7 @@ import "./wrapped.css"
 export function WrappedEntry() {
   const [live,setLive] = useState(() => wrappedLive(new Date()))
   const [open,setOpen] = useState(false)
+  const launcher = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const check = () => {
       const available = wrappedLive(new Date())
@@ -30,7 +31,7 @@ export function WrappedEntry() {
   },[])
   if (!live) return null
   return <>
-    <button className="wrap-launch" title="HyprTrack Wrapped" aria-label="HyprTrack Wrapped" onClick={() => setOpen(true)}>
+    <button ref={launcher} className="wrap-launch" title="HyprTrack Wrapped" aria-label="HyprTrack Wrapped" onClick={() => { launcher.current?.focus(); setOpen(true) }}>
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
         <path d="M4 4h16a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3a3 3 0 0 0 0-6V6a2 2 0 0 1 2-2Z"/>
         <path fill="currentColor" stroke="none" d="m12 6.5 1.6 3.6 3.9.4-3 2.6.9 3.9-3.4-2-3.4 2 .9-3.9-3-2.6 3.9-.4Z"/>
@@ -46,7 +47,7 @@ function WrappedDialog({ close }: {close: () => void}) {
   const [attempt, retry] = useState(0)
   const [data, setData] = useState<YearData>()
   const [failed, setFailed] = useState(false)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = ref.current!
     node.showModal()
     return () => node.close()
@@ -57,7 +58,24 @@ function WrappedDialog({ close }: {close: () => void}) {
       .catch(() => { if (active) setFailed(true) })
     return () => { active = false }
   }, [attempt])
-  return <dialog className="wrap-dialog" ref={ref} aria-label="HyprTrack Wrapped" onCancel={close} onKeyDown={e => e.stopPropagation()}>
+  return <dialog className="wrap-dialog" ref={ref} aria-label="HyprTrack Wrapped" onCancel={close}
+    onKeyDownCapture={event => {
+      // A native modal still lets Tab reach browser chrome. Include the
+      // scrollable preview and ignore controls hidden during enlargement.
+      if (event.key !== "Tab") return
+      const stops = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+        'button:enabled, [tabindex="0"]',
+      )).filter(node => !node.closest("[hidden]") && node.getClientRects().length)
+      const first = stops[0]
+      const last = stops[stops.length - 1]
+      if (!first || !last) return
+      if (event.target === (event.shiftKey ? first : last) || !stops.includes(event.target as HTMLElement)) {
+        event.preventDefault()
+        if (event.shiftKey) last.focus()
+        else first.focus()
+      }
+    }}
+    onKeyDown={e => e.stopPropagation()}>
     <Story data={data} failed={failed} close={close} retry={() => {
       setFailed(false)
       retry(n => n + 1)

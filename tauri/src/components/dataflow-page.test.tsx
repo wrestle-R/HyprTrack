@@ -230,7 +230,7 @@ it("keeps coverage and the active period with the selected transfer series", asy
   expect(graph).toHaveAccessibleName(/800 B downloaded and 20 B uploaded/)
   await user.click(screen.getByRole("button", { name: "All history" }))
   expect(await screen.findByText(/All recorded history · IST · 12.5% recorded/)).toBeVisible()
-  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("All recorded history")
+  expect(screen.getByRole("heading", { level: 2, name: /Internet usage/ })).toHaveTextContent("All recorded history")
   await user.click(screen.getByRole("button", { name: "Back to 7 days" }))
   expect(await screen.findByText(/7 days · IST · 5% recorded/)).toBeVisible()
   expect(load.mock.calls).toEqual([["7d"], ["all"], ["7d"]])
